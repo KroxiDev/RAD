@@ -1051,7 +1051,8 @@ pub fn collect_ipc_in(
     uid: u32,
     liveness: &(impl crate::cleanup::Liveness + ?Sized),
 ) -> Result<usize, Error> {
-    use crate::cleanup::ProcessState;
+    use crate::cleanup::{ProcessState, entry_metadata, open_at, unlink};
+    use rustix::fs::{AtFlags, Mode, OFlags};
     let anchor = crate::cleanup::private_directory_anchor(directory, uid)?;
     let namespace = crate::cleanup::pid_namespace()?;
     let entries = std::fs::read_dir(format!("/proc/self/fd/{}", anchor.as_raw_fd()))?;
@@ -1061,31 +1062,21 @@ pub fn collect_ipc_in(
             continue;
         };
         let name = entry.file_name();
-        let Some((pid, name)) = name
-            .to_str()
-            .and_then(|name| ipc_creator(name, &namespace).map(|pid| (pid, name)))
-        else {
+        let Some(pid) = name.to_str().and_then(|name| ipc_creator(name, &namespace)) else {
             continue;
         };
         if liveness.state(pid) != ProcessState::Dead {
             continue;
         }
-        let name = std::ffi::CString::new(name)
-            .map_err(|_| Error("invalid updater IPC filename".into()))?;
-        // SAFETY: anchor is a live owned directory fd and name has no embedded NUL.
         // NOFOLLOW rejects links, NONBLOCK makes a forged FIFO non-blocking.
-        let fd = unsafe {
-            libc::openat(
-                anchor.as_raw_fd(),
-                name.as_ptr(),
-                libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC,
-            )
-        };
-        if fd < 0 {
+        let Ok(file) = open_at(
+            &anchor,
+            &name,
+            OFlags::RDONLY | OFlags::NONBLOCK,
+            Mode::empty(),
+        ) else {
             continue;
-        }
-        // SAFETY: openat returned a new descriptor transferred exactly once.
-        let file = unsafe { File::from_raw_fd(fd) };
+        };
         let Ok(metadata) = file.metadata() else {
             continue;
         };
@@ -1096,22 +1087,9 @@ pub fn collect_ipc_in(
         {
             continue;
         }
-        let mut current = std::mem::MaybeUninit::<libc::stat>::uninit();
-        // SAFETY: fstatat initializes current on success; AT_SYMLINK_NOFOLLOW
-        // checks the directory entry, never its target.
-        if unsafe {
-            libc::fstatat(
-                anchor.as_raw_fd(),
-                name.as_ptr(),
-                current.as_mut_ptr(),
-                libc::AT_SYMLINK_NOFOLLOW,
-            )
-        } != 0
-        {
+        let Ok(current) = entry_metadata(&anchor, &name) else {
             continue;
-        }
-        // SAFETY: successful fstatat initialized every stat field.
-        let current = unsafe { current.assume_init() };
+        };
         if current.st_dev != metadata.dev()
             || current.st_ino != metadata.ino()
             || current.st_uid != uid
@@ -1122,9 +1100,7 @@ pub fn collect_ipc_in(
         {
             continue;
         }
-        // SAFETY: unlinkat removes only this exact non-directory entry from the
-        // pinned private directory. No recursive removal or followed links.
-        if unsafe { libc::unlinkat(anchor.as_raw_fd(), name.as_ptr(), 0) } == 0 {
+        if unlink(&anchor, &name, AtFlags::empty()).is_ok() {
             removed += 1;
         }
     }

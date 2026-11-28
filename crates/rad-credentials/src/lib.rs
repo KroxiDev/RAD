@@ -1,3 +1,4 @@
+use rustix::fs::OFlags;
 use std::{collections::BTreeMap, fmt, path::Path};
 use zeroize::Zeroizing;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,7 +79,7 @@ impl Vault {
         let root = files::root(path)?;
         let dir = files::directory(&root, "credentials", true)?.ok_or(Error::Io)?;
         let lock =
-            files::child(&dir, "vault.lock", libc::O_RDWR | libc::O_CREAT)?.ok_or(Error::Io)?;
+            files::child(&dir, "vault.lock", OFlags::RDWR | OFlags::CREATE)?.ok_or(Error::Io)?;
         files::private(&lock, false)?;
         lock.try_lock().map_err(|_| Error::Busy)?;
         let mut v = Self {
@@ -100,7 +101,7 @@ impl Vault {
         self.publication(result)?;
         let durable: Result<(), Error> = (|| {
             let file =
-                files::child(&self.dir, "master.key", libc::O_RDONLY)?.ok_or(Error::Unavailable)?;
+                files::child(&self.dir, "master.key", OFlags::RDONLY)?.ok_or(Error::Unavailable)?;
             files::private(&file, false)?;
             files::sync_file(&file)?;
             files::sync_directory(&self.dir)?;
@@ -279,7 +280,7 @@ impl Vault {
         let Some(dir) = files::directory(&self.dir, plugin, false)? else {
             return Ok(());
         };
-        if let Some(file) = files::child(&dir, &format!("{slot}.radc"), libc::O_RDONLY)? {
+        if let Some(file) = files::child(&dir, &format!("{slot}.radc"), OFlags::RDONLY)? {
             files::private(&file, false)?;
         }
         let result = files::unlink(&dir, &format!("{slot}.radc"))
@@ -334,7 +335,7 @@ impl Vault {
                 continue;
             }
             if name == "master.key" {
-                if let Some(f) = files::child(&self.dir, &name, libc::O_RDONLY)? {
+                if let Some(f) = files::child(&self.dir, &name, OFlags::RDONLY)? {
                     files::private(&f, false)?;
                     files::sync_file(&f)?;
                 }
@@ -348,7 +349,7 @@ impl Vault {
                 }
                 let slot_id = slot.strip_suffix(".radc").ok_or(Error::Unavailable)?;
                 id(slot_id)?;
-                if let Some(f) = files::child(&dir, &slot, libc::O_RDONLY)? {
+                if let Some(f) = files::child(&dir, &slot, OFlags::RDONLY)? {
                     files::private(&f, false)?;
                     files::sync_file(&f)?;
                 }
