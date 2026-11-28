@@ -43,6 +43,47 @@ fn installation_creates_exact_private_key_and_preserves_it_on_restart() {
     let _v = Vault::open(&f.0).unwrap();
     assert_eq!(fs::read(f.0.join("credentials/master.key")).unwrap(), key);
 }
+
+#[test]
+fn reconcile_rejects_a_non_utf8_vault_entry() {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+    let f = Fixture::new();
+    let mut vault = Vault::open(&f.0).unwrap();
+    let name = OsStr::from_bytes(b".pending-\xff");
+    fs::write(f.0.join("credentials").join(name), b"pending").unwrap();
+    assert_eq!(vault.reconcile(), Err(rad_credentials::Error::UnsafePath));
+}
+
+#[test]
+fn reconcile_keeps_inspecting_the_open_directory_after_it_is_renamed() {
+    let f = Fixture::new();
+    let mut vault = Vault::open(&f.0).unwrap();
+    let original = f.0.join("credentials");
+    let moved = f.0.join("moved");
+    fs::rename(&original, &moved).unwrap();
+    fs::create_dir(&original).unwrap();
+    fs::write(original.join(".pending-decoy"), b"decoy").unwrap();
+
+    let invalid_plugin = moved.join("plugin");
+    fs::write(&invalid_plugin, b"a file where a directory is required").unwrap();
+    assert_eq!(vault.reconcile(), Err(rad_credentials::Error::UnsafePath));
+    fs::remove_file(invalid_plugin).unwrap();
+    vault.reconcile().unwrap();
+}
+
+#[test]
+fn removing_an_absent_slot_in_an_existing_plugin_succeeds() {
+    use rad_credentials::{Secret, Status};
+    let f = Fixture::new();
+    let mut vault = Vault::open(&f.0).unwrap();
+    vault
+        .replace("p", "kept", Secret::new("value".into()).unwrap())
+        .unwrap();
+    assert_eq!(vault.status("p", "missing"), Ok(Status::Absent));
+    vault.remove("p", "missing").unwrap();
+    assert_eq!(vault.status("p", "kept"), Ok(Status::Present));
+}
+
 #[test]
 fn authenticated_roundtrip_empty_value_random_nonce_and_declared_only() {
     use rad_credentials::{Secret, Status};

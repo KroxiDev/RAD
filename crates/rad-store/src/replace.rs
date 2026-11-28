@@ -1,9 +1,10 @@
 use crate::{Store, StoreError};
+use rustix::fs::{CWD, RenameFlags, renameat_with};
 use std::{
-    ffi::{CString, OsStr},
+    ffi::OsStr,
     fs::{self, File},
     io,
-    os::unix::{ffi::OsStrExt, fs::PermissionsExt},
+    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
 };
 
@@ -53,11 +54,11 @@ pub fn replace_damaged(
         discard(&names.temporary);
         return Err(not_applied(error));
     }
-    if rename(&names.temporary, path, libc::RENAME_EXCHANGE).is_err() {
+    if rename(&names.temporary, path, RenameFlags::EXCHANGE).is_err() {
         discard(&names.temporary);
         return Err(not_applied(StoreError::Io));
     }
-    rename(&names.temporary, &names.evidence, libc::RENAME_NOREPLACE)
+    rename(&names.temporary, &names.evidence, RenameFlags::NOREPLACE)
         .map_err(|_| ReplaceError::AfterExchange)?;
     sync_directory(path).map_err(|_| ReplaceError::AfterExchange)?;
     Ok(Replaced {
@@ -104,7 +105,7 @@ impl Names {
                 Some(true) => rename(
                     &sidecar,
                     &self.sidecar(&self.evidence, suffix),
-                    libc::RENAME_NOREPLACE,
+                    RenameFlags::NOREPLACE,
                 )
                 .map_err(|_| StoreError::Io)?,
                 None => return Err(StoreError::Io),
@@ -127,23 +128,8 @@ fn discard(temporary: &Path) {
     journal.push("-journal");
     let _ = fs::remove_file(journal);
 }
-fn rename(from: &Path, to: &Path, flags: u32) -> io::Result<()> {
-    let cstring = |path: &Path| CString::new(path.as_os_str().as_bytes()).map_err(io::Error::other);
-    let (from, to) = (cstring(from)?, cstring(to)?);
-    // SAFETY: both arguments are NUL-terminated and live for the call.
-    let result = unsafe {
-        libc::renameat2(
-            libc::AT_FDCWD,
-            from.as_ptr(),
-            libc::AT_FDCWD,
-            to.as_ptr(),
-            flags,
-        )
-    };
-    if result < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(())
+fn rename(from: &Path, to: &Path, flags: RenameFlags) -> io::Result<()> {
+    renameat_with(CWD, from, CWD, to, flags).map_err(io::Error::from)
 }
 fn sync_directory(path: &Path) -> io::Result<()> {
     let directory = match path.parent() {

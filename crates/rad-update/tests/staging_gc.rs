@@ -69,6 +69,21 @@ fn collects_only_proven_dead_owned_directory_with_known_contents_and_free_lease(
     assert!(!path.exists());
     assert_eq!(report.inspected, 1);
 }
+
+#[test]
+fn collecting_abandoned_directories_preserves_non_utf8_siblings() {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+    let parent = Parent::new();
+    let unrelated = parent.0.join(OsStr::from_bytes(b"rad-update-fetch-\xff"));
+    file(&unrelated, b"keep");
+    let abandoned = parent.directory("fetch", 1, 12345);
+    let report = cleanup::collect_in(&parent.0, uid(), &State(ProcessState::Dead)).unwrap();
+    assert_eq!(report.inspected, 1);
+    assert_eq!(report.removed, 1);
+    assert!(!abandoned.exists());
+    assert_eq!(fs::read(unrelated).unwrap(), b"keep");
+}
+
 #[test]
 fn live_reused_or_unknown_owner_and_shared_consumers_are_retained_without_signals() {
     use std::os::fd::AsRawFd;
