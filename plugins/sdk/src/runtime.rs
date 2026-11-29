@@ -8,6 +8,7 @@ use crate::{
 use std::{
     io::{BufReader, Read, Write},
     ops::RangeInclusive,
+    os::fd::AsFd,
     panic::{AssertUnwindSafe, catch_unwind},
     sync::Arc,
 };
@@ -141,7 +142,8 @@ where
 }
 
 pub fn run_stdio<P: Plugin>(config: Config, plugin: P) -> Result<(), Error> {
-    let output = crate::output::HostOutput::open(1).unwrap_or_else(|_| std::process::exit(74));
+    let output = crate::output::HostOutput::open(std::io::stdout().as_fd())
+        .unwrap_or_else(|_| std::process::exit(74));
     run(config, plugin, std::io::stdin(), output)
 }
 

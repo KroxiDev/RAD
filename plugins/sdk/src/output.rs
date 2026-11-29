@@ -1,32 +1,23 @@
+use rustix::{
+    event::{PollFd, PollFlags, Timespec, poll},
+    io::{Errno, ioctl_fionbio},
+};
 use std::{
     fs::File,
     io::{self, Write},
-    os::fd::{AsRawFd, FromRawFd},
+    os::{fd::BorrowedFd, unix::fs::FileTypeExt},
     time::{Duration, Instant},
 };
 pub(crate) struct HostOutput(File);
 impl HostOutput {
-    pub(crate) fn open(fd: i32) -> io::Result<Self> {
-        // SAFETY: fstat receives initialized storage; duplicate owns a new descriptor.
-        unsafe {
-            let mut stat = std::mem::zeroed::<libc::stat>();
-            if libc::fstat(fd, &mut stat) < 0 {
-                return Err(io::Error::last_os_error());
-            }
-            if ![libc::S_IFIFO, libc::S_IFSOCK].contains(&(stat.st_mode & libc::S_IFMT)) {
-                return Err(io::ErrorKind::InvalidInput.into());
-            }
-            let owned = libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 3);
-            if owned < 0 {
-                return Err(io::Error::last_os_error());
-            }
-            let out = File::from_raw_fd(owned);
-            let flags = libc::fcntl(owned, libc::F_GETFL);
-            if flags < 0 || libc::fcntl(owned, libc::F_SETFL, flags | libc::O_NONBLOCK) < 0 {
-                return Err(io::Error::last_os_error());
-            }
-            Ok(Self(out))
+    pub(crate) fn open(fd: BorrowedFd<'_>) -> io::Result<Self> {
+        let file = File::from(fd.try_clone_to_owned()?);
+        let kind = file.metadata()?.file_type();
+        if !kind.is_fifo() && !kind.is_socket() {
+            return Err(io::ErrorKind::InvalidInput.into());
         }
+        ioctl_fionbio(&file, true)?;
+        Ok(Self(file))
     }
     fn frame(&mut self, bytes: &[u8]) -> io::Result<()> {
         let deadline = Instant::now() + Duration::from_millis(50);
@@ -49,15 +40,12 @@ impl HostOutput {
             if left.is_zero() {
                 return Err(io::ErrorKind::TimedOut.into());
             }
-            let mut poll = libc::pollfd {
-                fd: self.0.as_raw_fd(),
-                events: libc::POLLOUT,
-                revents: 0,
-            };
-            // SAFETY: poll points to one initialized descriptor and uses a bounded timeout.
-            let ready = unsafe { libc::poll(&mut poll, 1, left.as_millis().max(1) as i32) };
-            if ready < 0 && io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
-                return Err(io::Error::last_os_error());
+            let timeout =
+                Timespec::try_from(left.max(Duration::from_millis(1))).map_err(|_| Errno::INVAL)?;
+            let mut fds = [PollFd::new(&self.0, PollFlags::OUT)];
+            match poll(&mut fds, Some(&timeout)) {
+                Ok(_) | Err(Errno::INTR) => continue,
+                Err(error) => return Err(error.into()),
             }
         }
         Ok(())
@@ -77,25 +65,30 @@ impl Write for HostOutput {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{io::Read, os::unix::net::UnixStream};
+    use rustix::io::{FdFlags, fcntl_getfd};
+    use std::{
+        io::Read,
+        os::{fd::AsFd, unix::net::UnixStream},
+    };
+    #[test]
+    fn open_rejects_regular_files() {
+        let file = File::open(std::env::current_exe().unwrap()).unwrap();
+        assert!(matches!(
+            HostOutput::open(file.as_fd()),
+            Err(error) if error.kind() == io::ErrorKind::InvalidInput
+        ));
+    }
+    #[test]
+    fn pipe_output_duplicate_is_close_on_exec() {
+        let (_reader, writer) = io::pipe().unwrap();
+        let output = HostOutput::open(writer.as_fd()).unwrap();
+        assert!(fcntl_getfd(&output.0).unwrap().contains(FdFlags::CLOEXEC));
+    }
     #[test]
     fn full_frame_survives_partial_writes_when_reader_drains() {
         let (a, mut b) = UnixStream::pair().unwrap();
-        let mut out = HostOutput::open(a.as_raw_fd()).unwrap();
-        let size = 4096i32;
-        // SAFETY: valid socket and pointer to initialized socket-option integer.
-        assert_eq!(
-            unsafe {
-                libc::setsockopt(
-                    a.as_raw_fd(),
-                    libc::SOL_SOCKET,
-                    libc::SO_SNDBUF,
-                    (&size as *const i32).cast(),
-                    size_of::<i32>() as _,
-                )
-            },
-            0
-        );
+        let mut out = HostOutput::open(a.as_fd()).unwrap();
+        rustix::net::sockopt::set_socket_send_buffer_size(&a, 4096).unwrap();
         let payload = vec![37; 65540];
         let expected = payload.clone();
         let reader = std::thread::spawn(move || {
@@ -136,7 +129,7 @@ mod tests {
     #[test]
     #[ignore = "child-only fail-closed probe, run by nonreading_host test"]
     fn stalled_output_child() {
-        let mut output = HostOutput::open(1).unwrap();
+        let mut output = HostOutput::open(io::stdout().as_fd()).unwrap();
         output.write_all(&vec![1; 1024 * 1024]).unwrap();
         panic!("terminal write unexpectedly returned");
     }
