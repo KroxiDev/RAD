@@ -25,26 +25,10 @@ pub fn format_time(unix_ms: u64, offset_s: i64) -> String {
 
 /// Seconds east of UTC that the system's time zone has at that moment; 0 if it cannot say.
 pub fn local_offset(unix_ms: u64) -> i64 {
-    /// The head of glibc's and musl's `struct tm`; only `tm_gmtoff` is read.
-    #[repr(C)]
-    struct Tm {
-        fields: [i32; 9],
-        gmtoff: i64,
-        zone: *const u8,
-    }
-    unsafe extern "C" {
-        fn localtime_r(time: *const i64, out: *mut Tm) -> *mut Tm;
-    }
-    let time = (unix_ms / 1000) as i64;
-    let mut tm = Tm {
-        fields: [0; 9],
-        gmtoff: 0,
-        zone: std::ptr::null(),
-    };
-    // SAFETY: `time` and `tm` are valid for the call, and `Tm` has the layout of the C
-    // struct on Linux; `localtime_r` writes only into `tm`.
-    let filled = unsafe { localtime_r(&time, &mut tm) };
-    if filled.is_null() { 0 } else { tm.gmtoff }
+    let seconds = (unix_ms / 1000) as i64;
+    let zone = gio::glib::TimeZone::local();
+    let interval = zone.find_interval(gio::glib::TimeType::Universal, seconds);
+    i64::from(zone.offset(interval))
 }
 
 /// The user's local time for a Unix time in milliseconds sent as a decimal string.
