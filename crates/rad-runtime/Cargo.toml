@@ -30,7 +30,7 @@ rad-package = { path = "../rad-package" }
 [dev-dependencies]
 rad-client = { path = "../rad-client" }
 [features]
-fixture-tests = ["rad-plugin-host/fixture-tests", "rad-plugin-manager/fixture-tests", "rad-store/fixture-tests"]
+fixture-tests = ["rad-plugin-host/fixture-tests", "rad-plugin-manager/fixture-tests", "rad-store/fixture-tests", "rustix/param"]
 [[test]]
 name = "server_native"
 path = "tests/server_native.rs"
