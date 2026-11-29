@@ -22,8 +22,7 @@ fn name(s: &str) -> Result<CString, Error> {
 }
 pub fn private(f: &File, dir: bool) -> Result<(), Error> {
     let m = f.metadata().map_err(|_| Error::Io)?;
-    // SAFETY: geteuid has no preconditions.
-    if m.uid() != unsafe { libc::geteuid() }
+    if m.uid() != rustix::process::geteuid().as_raw()
         || m.mode() & 0o7777 != if dir { 0o700 } else { 0o600 }
         || if dir {
             !m.is_dir()

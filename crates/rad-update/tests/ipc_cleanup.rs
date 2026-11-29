@@ -16,8 +16,7 @@ fn namespace() -> String {
     format!("{:016x}{:016x}", metadata.dev(), metadata.ino())
 }
 fn uid() -> u32 {
-    // SAFETY: geteuid has no preconditions.
-    unsafe { libc::geteuid() }
+    rustix::process::geteuid().as_raw()
 }
 struct NeverProbe;
 impl Liveness for NeverProbe {

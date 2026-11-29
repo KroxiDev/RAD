@@ -1,6 +1,7 @@
 use crate::Error;
 use rustix::fs::{
-    AtFlags, Mode, OFlags, RenameFlags, mkdirat, openat, renameat, renameat_with, unlinkat,
+    AtFlags, FlockOperation, Mode, OFlags, RenameFlags, flock, mkdirat, openat, renameat,
+    renameat_with, unlinkat,
 };
 use std::{
     ffi::CString,
@@ -55,16 +56,12 @@ impl Directory {
             }
         }
         dir.private()?;
-        // SAFETY: owned directory descriptor is live for the call.
-        if unsafe { libc::flock(dir.0.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-            return Err(Error::Busy);
-        }
+        flock(&dir.0, FlockOperation::NonBlockingLockExclusive).map_err(|_| Error::Busy)?;
         Ok(dir)
     }
     fn private(&self) -> Result<(), Error> {
         let m = self.0.metadata()?;
-        // SAFETY: geteuid has no memory or ownership preconditions.
-        if m.uid() != unsafe { libc::geteuid() } || m.mode() & 0o7777 != 0o700 {
+        if m.uid() != rustix::process::geteuid().as_raw() || m.mode() & 0o7777 != 0o700 {
             return Err(Error::Io);
         }
         Ok(())
@@ -115,7 +112,7 @@ impl Directory {
         let f = File::from(fd);
         let m = f.metadata()?;
         if !m.is_file()
-            || m.uid() != unsafe { libc::geteuid() }
+            || m.uid() != rustix::process::geteuid().as_raw()
             || m.nlink() != 1
             || m.mode() & 0o7077 != 0
         {

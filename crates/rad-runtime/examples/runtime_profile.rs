@@ -342,15 +342,7 @@ fn drain(socket: &mut UnixStream) {
 }
 
 fn monotonic_ns() -> u64 {
-    let mut time = libc::timespec {
-        tv_sec: 0,
-        tv_nsec: 0,
-    };
-    // SAFETY: clock_gettime writes one valid timespec; CLOCK_MONOTONIC is fixed.
-    assert_eq!(
-        unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut time) },
-        0
-    );
+    let time = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
     u64::try_from(time.tv_sec)
         .unwrap()
         .checked_mul(1_000_000_000)

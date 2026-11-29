@@ -92,8 +92,7 @@ pub(crate) fn pid_namespace() -> Result<String, Error> {
     Ok(format!("{:016x}{:016x}", namespace.dev(), namespace.ino()))
 }
 pub(crate) fn current_uid() -> u32 {
-    // SAFETY: geteuid has no preconditions.
-    unsafe { libc::geteuid() }
+    rustix::process::geteuid().as_raw()
 }
 fn name(value: &OsStr) -> Result<CString, Error> {
     if value.as_bytes().contains(&b'/') || value.is_empty() {

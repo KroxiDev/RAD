@@ -46,8 +46,7 @@ fn namespace() -> String {
     format!("{:016x}{:016x}", meta.dev(), meta.ino())
 }
 fn uid() -> u32 {
-    // SAFETY: geteuid has no preconditions.
-    unsafe { libc::geteuid() }
+    rustix::process::geteuid().as_raw()
 }
 fn file(path: &Path, bytes: &[u8]) {
     fs::write(path, bytes).unwrap();
@@ -93,7 +92,6 @@ fn collecting_abandoned_directories_preserves_non_utf8_siblings() {
 
 #[test]
 fn live_reused_or_unknown_owner_and_shared_consumers_are_retained_without_signals() {
-    use std::os::fd::AsRawFd;
     let parent = Parent::new();
     let path = parent.directory("fetch", 2, std::process::id());
     file(&path.join("response"), b"keep this transfer");
@@ -111,11 +109,7 @@ fn live_reused_or_unknown_owner_and_shared_consumers_are_retained_without_signal
         .write(true)
         .open(path.join(".lease"))
         .unwrap();
-    // SAFETY: lease is live and LOCK_SH acquires a nonblocking shared lock only.
-    assert_eq!(
-        unsafe { libc::flock(lease.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB) },
-        0
-    );
+    rustix::fs::flock(&lease, rustix::fs::FlockOperation::NonBlockingLockShared).unwrap();
     assert_eq!(
         cleanup::collect_in(&parent.0, uid(), &State(ProcessState::Dead))
             .unwrap()

@@ -112,8 +112,7 @@ pub fn open(directory: &Path, session: NonZeroU128, now: u64) -> Result<Bootstra
         Err(_) => return Err(StartupError::UnsafeDirectory),
     }
     let meta = fs::symlink_metadata(directory).map_err(|_| StartupError::UnsafeDirectory)?;
-    // SAFETY: geteuid has no pointer arguments or side effects.
-    let uid = unsafe { libc::geteuid() };
+    let uid = rustix::process::geteuid().as_raw();
     if !meta.is_dir() || meta.uid() != uid || meta.permissions().mode() & 0o077 != 0 {
         return Err(StartupError::UnsafeDirectory);
     }

@@ -3,6 +3,18 @@ use rad_plugin_manager::{Manager, ManagerState};
 use support::{Directory, TARGET};
 
 #[test]
+fn directory_is_busy_until_the_manager_is_dropped() {
+    let dir = Directory::new();
+    let manager = Manager::create(&dir.0, 1, TARGET).unwrap();
+    assert!(matches!(
+        Manager::open(&dir.0, 1, TARGET),
+        Err(rad_plugin_manager::Error::Busy)
+    ));
+    drop(manager);
+    Manager::open(&dir.0, 1, TARGET).unwrap();
+}
+
+#[test]
 fn prepared_install_does_not_publish_until_durable_commit_and_survives_reopen() {
     use rad_plugin_manager::{CommitOutcome, Operation};
     let dir = Directory::new();
