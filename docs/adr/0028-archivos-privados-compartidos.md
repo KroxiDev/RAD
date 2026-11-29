@@ -4,8 +4,9 @@
 
 El editor y el runtime mantenían por separado el mismo protocolo para publicar
 archivos privados pequeños. Una corrección de durabilidad debía llegar a ambos.
-Los crates de contratos que comparten son puros y el actualizador tiene sus
-propias reglas para publicar permisos de instalación ([ADR 0018](0018-distribucion-y-actualizacion-de-la-instalacion.md)).
+Se descartó la capa 0 porque se reserva a formatos y contratos puros, y
+`rad-update` porque el subsistema de instalación ofrece otras garantías de
+escritura al publicar permisos ([ADR 0018](0018-distribucion-y-actualizacion-de-la-instalacion.md)).
 
 `rad-private-file` concentra la publicación atómica y la lectura acotada en un
 adapter de capa 3 que usa solo la biblioteca estándar. Escribe en un temporal

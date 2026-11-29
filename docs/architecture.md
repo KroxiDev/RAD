@@ -148,9 +148,11 @@ Reglas:
 2. Las capas 0 a 2 no dependen de crates de I/O (`rusqlite`, `mio`, `libc`, `ureq`,
    `gio`, `glib`, `eframe`). `rad-core` no tiene dependencias.
 3. Los adapters no dependen entre sí; solo `rad-runtime` los compone.
-4. Los clientes dependen solo de contratos y de `rad-client`. La tabla admite dos
-   excepciones para adapters. `rad-update` administra la instalación ([ADR 0018](adr/0018-distribucion-y-actualizacion-de-la-instalacion.md)).
-   El editor usa `rad-private-file` para publicar y leer sus propios archivos ([ADR 0028](adr/0028-archivos-privados-compartidos.md)).
+4. Los clientes dependen solo de contratos y de `rad-client`, nunca del dominio, la
+   autoridad ni los adapters. Excepción explícita: `rad-update` administra solo
+   la instalación, sin autoridad sobre datos del deck ([ADR 0018](adr/0018-distribucion-y-actualizacion-de-la-instalacion.md)).
+   Como segunda excepción, el editor puede usar `rad-private-file` para publicar y
+   leer sus propios archivos privados pequeños ([ADR 0028](adr/0028-archivos-privados-compartidos.md)).
 5. Las extensiones dependen solo del SDK y del contrato.
 
 Un test de arquitectura lee los manifiestos y falla si una dependencia normal no
