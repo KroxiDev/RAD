@@ -2,7 +2,9 @@ mod host;
 mod raw;
 mod scenario;
 use rad_plugin_package::Candidate;
-use rustix::process::{Pid, Signal, WaitOptions, kill_process, waitpgid, waitpid};
+use rustix::process::{
+    Pid, Signal, WaitOptions, getpid, kill_process, set_child_subreaper, waitpgid, waitpid,
+};
 use scenario::Scenario;
 use serde::Serialize;
 use std::{
@@ -57,9 +59,7 @@ fn read_bounded(path: &Path, limit: usize) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 fn run(report: &mut Report) -> Result {
-    if unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) } != 0 {
-        return Err("subreaper_unavailable");
-    }
+    set_child_subreaper(Some(getpid())).map_err(|_| "subreaper_unavailable")?;
     let _descendants = Descendants;
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     if args.len() != 2 {
