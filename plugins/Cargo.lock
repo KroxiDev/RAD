@@ -623,8 +623,8 @@ dependencies = [
 name = "rad-plugin-sdk"
 version = "0.3.0"
 dependencies = [
- "libc",
  "rad-plugin-contract",
+ "rustix",
  "serde",
  "serde_json",
  "zeroize",
