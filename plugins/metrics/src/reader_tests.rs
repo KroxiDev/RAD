@@ -34,11 +34,12 @@ fn cpu_and_ram_demand_do_not_touch_other_sources_and_release_resets_cpu() {
         let mut result = Vec::new();
         let mut offset = 0;
         while offset < n as usize {
-            let event = unsafe {
-                std::ptr::read_unaligned(events.as_ptr().add(offset).cast::<libc::inotify_event>())
-            };
-            result.push(event.wd);
-            offset += std::mem::size_of::<libc::inotify_event>() + event.len as usize;
+            let event = &events[offset..n as usize];
+            let wd = std::mem::offset_of!(libc::inotify_event, wd);
+            let len = std::mem::offset_of!(libc::inotify_event, len);
+            result.push(i32::from_ne_bytes(event[wd..wd + 4].try_into().unwrap()));
+            let name_len = u32::from_ne_bytes(event[len..len + 4].try_into().unwrap());
+            offset += std::mem::size_of::<libc::inotify_event>() + name_len as usize;
         }
         result
     };

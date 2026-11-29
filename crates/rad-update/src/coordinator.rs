@@ -684,6 +684,7 @@ impl SessionControl for NativeControl {
     }
 }
 fn wait_editor(pid: u32) -> Result<(), Error> {
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
     // SAFETY: pidfd_open returns a new owned descriptor, never sends a signal.
     let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid as libc::pid_t, 0) };
     if fd < 0 {
@@ -696,20 +697,17 @@ fn wait_editor(pid: u32) -> Result<(), Error> {
     }
     // SAFETY: the successful syscall transfers this descriptor exactly once.
     let fd = unsafe { OwnedFd::from_raw_fd(fd as i32) };
-    let mut poll = libc::pollfd {
-        fd: fd.as_raw_fd(),
-        events: libc::POLLIN,
-        revents: 0,
+    let mut fds = [PollFd::new(&fd, PollFlags::IN)];
+    let interval = Timespec {
+        tv_sec: 0,
+        tv_nsec: 100_000_000,
     };
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
-        // SAFETY: poll points at one initialized live pollfd.
-        let result = unsafe { libc::poll(&mut poll, 1, 100) };
-        if result > 0 && poll.revents & libc::POLLIN != 0 {
-            return Ok(());
-        }
-        if result < 0 && std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
-            return Err(std::io::Error::last_os_error().into());
+        match poll(&mut fds, Some(&interval)) {
+            Ok(ready) if ready > 0 && fds[0].revents().contains(PollFlags::IN) => return Ok(()),
+            Ok(_) | Err(rustix::io::Errno::INTR) => {}
+            Err(error) => return Err(std::io::Error::from(error).into()),
         }
         if Instant::now() >= deadline {
             return Err(Error(
@@ -1143,6 +1141,17 @@ fn collect_ipc_opportunistically(state: &Path, runtime: Option<&Path>) {
 #[cfg(test)]
 mod recovery_tests {
     use super::*;
+    #[test]
+    fn handover_waits_for_editor_exit_and_accepts_a_reaped_pid() {
+        let mut editor = Command::new("/bin/sleep").arg("0.05").spawn().unwrap();
+        let pid = editor.id();
+        wait_editor(pid).unwrap();
+        let exited = editor.try_wait().unwrap().is_some();
+        assert!(editor.wait().unwrap().success());
+        assert!(exited);
+        wait_editor(pid).unwrap();
+    }
+
     #[test]
     fn failed_launcher_and_late_ready_cannot_reuse_missing_expired_or_foreign_grants() {
         let root =

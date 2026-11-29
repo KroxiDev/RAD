@@ -1,8 +1,12 @@
 use rad_plugin_sdk::FailureCode;
+use rustix::{
+    io::Errno,
+    net::{self, AddressFamily, SocketFlags, SocketType},
+};
 use std::{
     io,
     net::{SocketAddrV4, TcpStream},
-    os::fd::{AsRawFd, FromRawFd},
+    os::fd::AsRawFd,
 };
 use tungstenite::{
     HandshakeError, Message, WebSocket,
@@ -28,38 +32,19 @@ impl Transport {
         if !endpoint.ip().is_loopback() || endpoint.port() == 0 {
             return Err(FailureCode::InvalidParameters);
         }
-        // SAFETY: fresh owned fd, initialized sockaddr, correct length; ownership transfers once.
-        let stream = unsafe {
-            let fd = libc::socket(
-                libc::AF_INET,
-                libc::SOCK_STREAM | libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC,
-                0,
-            );
-            if fd < 0 {
-                return Err(FailureCode::Unavailable);
-            }
-            let stream = TcpStream::from_raw_fd(fd);
-            let address = libc::sockaddr_in {
-                sin_family: libc::AF_INET as _,
-                sin_port: endpoint.port().to_be(),
-                sin_addr: libc::in_addr {
-                    s_addr: u32::from_ne_bytes(endpoint.ip().octets()),
-                },
-                sin_zero: [0; 8],
-            };
-            if libc::connect(
-                fd,
-                (&address as *const libc::sockaddr_in).cast(),
-                size_of::<libc::sockaddr_in>() as _,
-            ) < 0
-                && io::Error::last_os_error().raw_os_error() != Some(libc::EINPROGRESS)
-            {
-                return Err(FailureCode::Unavailable);
-            }
-            stream
-        };
+        let fd = net::socket_with(
+            AddressFamily::INET,
+            SocketType::STREAM,
+            SocketFlags::NONBLOCK | SocketFlags::CLOEXEC,
+            None,
+        )
+        .map_err(|_| FailureCode::Unavailable)?;
+        match net::connect(&fd, &endpoint) {
+            Ok(()) | Err(Errno::INPROGRESS) => {}
+            Err(_) => return Err(FailureCode::Unavailable),
+        }
         Ok(Self {
-            state: State::Tcp(stream),
+            state: State::Tcp(TcpStream::from(fd)),
             endpoint,
         })
     }
