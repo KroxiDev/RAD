@@ -1,7 +1,4 @@
-use crate::{
-    private_file::{read_bounded, write_atomic},
-    server::RuntimeError,
-};
+use crate::server::RuntimeError;
 use serde::Deserialize;
 use std::{
     io,
@@ -120,14 +117,14 @@ pub fn record(data: &Path, reason: Reason, at_unix_ms: u64) -> io::Result<()> {
     let bytes = serde_json::to_vec(
         &serde_json::json!({"version":1,"code":reason.code(),"at_unix_ms":at_unix_ms}),
     )?;
-    write_atomic(data, FILE, &bytes)
+    rad_private_file::write(&data.join(FILE), &bytes)
 }
 
 /// Reads and removes the record: whoever starts next consumes it. An unreadable record
 /// is ignored and removed too; it never prevents the start.
 pub fn take_previous(data: &Path) -> Option<rad_api::PreviousExit> {
     let path = data.join(FILE);
-    let bytes = read_bounded(&path, FILE_LIMIT);
+    let bytes = rad_private_file::read(&path, FILE_LIMIT);
     let removed = std::fs::remove_file(&path);
     let record: Record = serde_json::from_slice(&bytes.ok()??).ok()?;
     if removed.is_err() || record.version != 1 {

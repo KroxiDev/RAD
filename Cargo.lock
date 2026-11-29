@@ -2231,6 +2231,7 @@ dependencies = [
  "rad-api",
  "rad-client",
  "rad-plugin-contract",
+ "rad-private-file",
  "rad-update",
  "resvg",
  "serde_json",
@@ -2320,6 +2321,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "rad-private-file"
+version = "0.1.0"
+
+[[package]]
 name = "rad-protocol"
 version = "0.1.0"
 dependencies = [
@@ -2351,6 +2356,7 @@ dependencies = [
  "rad-plugin-host",
  "rad-plugin-manager",
  "rad-plugin-package",
+ "rad-private-file",
  "rad-protocol",
  "rad-store",
  "rad-transport",

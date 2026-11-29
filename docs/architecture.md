@@ -124,6 +124,7 @@ El usuario ve el funcionamiento, no el mecanismo: principios S1–S5 en [ux.md](
 | 3 · Adapters | `rad-store` | SQLite, identidades, revisiones, medios, recuperación y GC | core, codec, media |
 | 3 | `rad-update` | Subsistema independiente de instalación: contrato cliente, releases, descarga y coordinador/instalador limitado; sin datos del deck | ninguna |
 | 3 | `rad-credentials` | Vault cifrado privado y reconciliación | ninguna |
+| 3 | `rad-private-file` | Publicación atómica de archivos pequeños con modo 0600 y lectura acotada | ninguna |
 | 3 | `rad-package` | Copias: exportar, restaurar y staging | core, codec, media |
 | 3 | `rad-plugin-manager` | Preparación, descarga, selector durable y journal | plugin-contract, plugin-package |
 | 3 | `rad-plugin-host` | Procesos, handshake, pipes, generaciones y residuales | plugin-contract |
@@ -134,7 +135,7 @@ El usuario ve el funcionamiento, no el mecanismo: principios S1–S5 en [ux.md](
 | 4 | `rad-runtime` | Composición, event loop, efectos y ajustes de la máquina; único que compone adapters | todas las anteriores |
 | 5 · Clientes | `rad-client` | Conexión, consultas consistentes y CLI | wire, api |
 | 5 | `rad-tray` | Bandeja de sesión, activación del editor y parada del servicio | update |
-| 5 | `rad-editor` | Presentación, catálogos de textos, preferencias, borradores y workers cliente | plugin-contract, client, api, update |
+| 5 | `rad-editor` | Presentación, catálogos de textos, preferencias, borradores y workers cliente | plugin-contract, client, api, update, private-file |
 | Extensiones (workspace `plugins/`) | `rad-plugin-sdk` | Handshake, framing, correlación, respuestas, suscripciones y límites | plugin-contract ([ADR 0007](adr/0007-contrato-de-plugins-v1.md)) |
 | Extensiones | plugins oficiales | Semántica de cada integración | SDK |
 
@@ -147,9 +148,9 @@ Reglas:
 2. Las capas 0 a 2 no dependen de crates de I/O (`rusqlite`, `mio`, `libc`, `ureq`,
    `gio`, `glib`, `eframe`). `rad-core` no tiene dependencias.
 3. Los adapters no dependen entre sí; solo `rad-runtime` los compone.
-4. Los clientes dependen solo de contratos y de `rad-client`, nunca del dominio, la
-   autoridad ni los adapters. Excepción explícita: `rad-update` administra solo
-   la instalación, sin autoridad sobre datos del deck ([ADR 0018](adr/0018-distribucion-y-actualizacion-de-la-instalacion.md)).
+4. Los clientes dependen solo de contratos y de `rad-client`. La tabla admite dos
+   excepciones para adapters. `rad-update` administra la instalación ([ADR 0018](adr/0018-distribucion-y-actualizacion-de-la-instalacion.md)).
+   El editor usa `rad-private-file` para publicar y leer sus propios archivos ([ADR 0028](adr/0028-archivos-privados-compartidos.md)).
 5. Las extensiones dependen solo del SDK y del contrato.
 
 Un test de arquitectura lee los manifiestos y falla si una dependencia normal no
@@ -254,3 +255,4 @@ Estas piezas parecen simplificables y no lo son:
 | [0025](adr/0025-observacion-en-los-plugins-oficiales.md) | Observación y recursos de los plugins oficiales |
 | [0026](adr/0026-aislamiento-y-evidencia-de-pruebas.md) | Aislamiento y evidencia de las pruebas |
 | [0027](adr/0027-politica-de-comentarios.md) | Política de comentarios y excepciones del trinquete |
+| [0028](adr/0028-archivos-privados-compartidos.md) | Publicación y lectura compartidas de archivos privados pequeños |
