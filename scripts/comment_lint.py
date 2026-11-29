@@ -34,7 +34,7 @@ BLOCK_DELIMITER = re.compile(r'/\*|\*/')
 PLUGIN_API_SOURCES = (Path("plugins/sdk/src"), Path("crates/rad-plugin-contract/src"))
 LINE_RUSTDOC = re.compile(r'///(?!/)|//!')
 SAFETY_PROOF = re.compile(
-    r'//[ \t]*SAFETY:[^\n]*\n(?:[ \t]*//(?![/!])[^\n]*\n)*(?:[ \t]*\n)*')
+    r'//[ \t]*SAFETY:[^\n]*\n(?:[ \t]*//(?![/!])[^\n]*\n)*')
 ACTION_PIN = re.compile(
     r"""[ \t]*(?:-[ \t]+)?uses:[ \t]+(?P<quote>['"]?)[A-Za-z0-9][A-Za-z0-9-]*"""
     r'(?:/[\w.-]+)+@[0-9A-Fa-f]{40}(?P=quote)[ \t]+# v[0-9]+\.[0-9]+\.[0-9]+[ \t]*')

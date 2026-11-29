@@ -134,8 +134,11 @@ let r#unsafe = 1;
 // SAFETY: An intervening call.
 prepare();
 unsafe { read() };
+// SAFETY: Separated from the read.
+
+unsafe { read() };
 // SAFETY: End of file."""
-        self.assert_ratchet({"lib.rs": code}, [f"lib.rs:{line}" for line in (1, 2, 3, 4, 6, 9)])
+        self.assert_ratchet({"lib.rs": code}, [f"lib.rs:{line}" for line in (1, 2, 3, 4, 6, 9, 12)])
 
     def test_action_pins_accept_new_actions_and_version_bumps(self):
         path = ".github/workflows/gate.yml"
