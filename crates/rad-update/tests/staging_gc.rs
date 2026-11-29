@@ -60,6 +60,13 @@ impl Liveness for State {
     }
 }
 #[test]
+fn process_liveness_recognizes_its_own_pid_and_keeps_invalid_pids_unknown() {
+    let probe = cleanup::ProcessLiveness;
+    assert_eq!(probe.state(std::process::id()), ProcessState::Alive);
+    assert_eq!(probe.state(0), ProcessState::Unknown);
+    assert_eq!(probe.state(u32::MAX), ProcessState::Unknown);
+}
+#[test]
 fn collects_only_proven_dead_owned_directory_with_known_contents_and_free_lease() {
     let parent = Parent::new();
     let path = parent.directory("fetch", 1, 12345);

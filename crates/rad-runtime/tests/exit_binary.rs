@@ -74,6 +74,7 @@ fn exit_code(command: &mut Command) -> (Option<i32>, String) {
 #[cfg(feature = "fixture-tests")]
 mod serving {
     use super::*;
+    use rustix::process::{Pid, Signal, kill_process};
 
     fn start(sandbox: &Sandbox) -> (Running, Client) {
         let helper = Path::new(BINARY).with_file_name("rad-launcher-helper");
@@ -93,7 +94,7 @@ mod serving {
     }
 
     fn stop(mut child: Running) -> Option<i32> {
-        assert_eq!(unsafe { libc::kill(child.0.id() as i32, libc::SIGTERM) }, 0);
+        kill_process(Pid::from_child(&child.0), Signal::TERM).unwrap();
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
             if let Some(status) = child.0.try_wait().unwrap() {

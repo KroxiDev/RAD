@@ -1,10 +1,14 @@
 use crate::{Diagnostic, Error, OptionsOutcome, State, TARGET};
 use mio::unix::pipe::{Receiver, Sender};
 use rad_plugin_contract::*;
+use rustix::process::{
+    Pid, PidfdFlags, Signal, WaitId, WaitIdOptions, WaitIdStatus, kill_process_group, pidfd_open,
+    waitid,
+};
 use std::{
     collections::{BTreeMap, VecDeque},
     io::{Read, Write},
-    os::fd::{AsFd, BorrowedFd, FromRawFd, OwnedFd},
+    os::fd::{AsFd, BorrowedFd, OwnedFd},
     os::unix::process::CommandExt,
     process::{Child, Command, Stdio},
 };
@@ -171,45 +175,25 @@ fn configure_command(command: &mut Command, id: &str) {
         });
     }
 }
+fn peek_exit(pid: Pid) -> rustix::io::Result<Option<WaitIdStatus>> {
+    waitid(
+        WaitId::Pid(pid),
+        WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT,
+    )
+}
 fn leader_exited(child: &Child) -> bool {
-    // SAFETY: zeroed siginfo_t is a valid out-parameter; WNOWAIT leaves the child unreaped.
-    unsafe {
-        let mut info = std::mem::zeroed::<libc::siginfo_t>();
-        let r = libc::waitid(
-            libc::P_PID,
-            child.id() as libc::id_t,
-            &mut info,
-            libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
-        );
-        r != 0 || info.si_pid() != 0
-    }
+    !matches!(peek_exit(Pid::from_child(child)), Ok(None))
 }
 fn kill_group(child: &mut Child) {
-    // SAFETY: zeroed siginfo_t is a valid out-parameter; WNOWAIT leaves the child unreaped.
-    let unreaped = unsafe {
-        let mut info = std::mem::zeroed::<libc::siginfo_t>();
-        libc::waitid(
-            libc::P_PID,
-            child.id() as libc::id_t,
-            &mut info,
-            libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
-        ) == 0
-    };
-    if unreaped {
-        // SAFETY: plain signal to the group this Host created for the child.
-        unsafe { libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL) };
+    let pid = Pid::from_child(child);
+    if peek_exit(pid).is_ok() {
+        let _ = kill_process_group(pid, Signal::KILL);
     }
     let _ = child.kill();
 }
 fn process_exit(pid: u32) -> Option<OwnedFd> {
-    // SAFETY: caller retains this unreaped child; syscall returns a new owned fd.
-    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
-    if fd < 0 {
-        None
-    } else {
-        // SAFETY: successful syscall returned an exclusive valid descriptor.
-        Some(unsafe { OwnedFd::from_raw_fd(fd as i32) })
-    }
+    let pid = i32::try_from(pid).ok().and_then(Pid::from_raw)?;
+    pidfd_open(pid, PidfdFlags::empty()).ok()
 }
 impl Worker {
     pub fn reserved(manifest: Manifest, generation: u64, deadline: u64) -> Self {

@@ -1,5 +1,6 @@
 use rad_plugin_contract::*;
 use rad_plugin_host::Host;
+use rustix::process::{Pid, Signal, kill_process};
 use std::{
     io::{BufRead, BufReader},
     process::{Command, Stdio},
@@ -60,9 +61,8 @@ impl Drop for Cleanup {
     fn drop(&mut self) {
         let _ = self.parent.kill();
         let _ = self.parent.wait();
-        if let Some(pid) = self.plugin {
-            // SAFETY: plain signal to a pid this test learned from its own child.
-            unsafe { libc::kill(pid, libc::SIGKILL) };
+        if let Some(pid) = self.plugin.filter(|pid| *pid > 0).and_then(Pid::from_raw) {
+            let _ = kill_process(pid, Signal::KILL);
         }
     }
 }
@@ -121,8 +121,7 @@ fn plugin_dies_with_the_runtime_that_launched_it() {
         !is_dead(pid),
         "plugin should be running before the runtime dies"
     );
-    // SAFETY: signal to the child process this test spawned.
-    unsafe { libc::kill(cleanup.parent.id() as i32, libc::SIGKILL) };
+    let _ = cleanup.parent.kill();
     let deadline = Instant::now() + Duration::from_secs(3);
     while !is_dead(pid) {
         assert!(

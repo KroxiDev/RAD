@@ -6,7 +6,7 @@ use std::{
     fs::{File, OpenOptions},
     io::{Read, Write},
     os::{
-        fd::{AsRawFd, FromRawFd, OwnedFd},
+        fd::AsRawFd,
         unix::fs::{MetadataExt, OpenOptionsExt},
     },
     path::{Path, PathBuf},
@@ -685,18 +685,17 @@ impl SessionControl for NativeControl {
 }
 fn wait_editor(pid: u32) -> Result<(), Error> {
     use rustix::event::{PollFd, PollFlags, Timespec, poll};
-    // SAFETY: pidfd_open returns a new owned descriptor, never sends a signal.
-    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid as libc::pid_t, 0) };
-    if fd < 0 {
-        let error = std::io::Error::last_os_error();
-        return if error.raw_os_error() == Some(libc::ESRCH) {
-            Ok(())
-        } else {
-            Err(error.into())
-        };
-    }
-    // SAFETY: the successful syscall transfers this descriptor exactly once.
-    let fd = unsafe { OwnedFd::from_raw_fd(fd as i32) };
+    use rustix::io::Errno;
+    use rustix::process::{Pid, PidfdFlags, pidfd_open};
+    let pid = i32::try_from(pid)
+        .ok()
+        .and_then(Pid::from_raw)
+        .ok_or_else(|| std::io::Error::from(Errno::INVAL))?;
+    let fd = match pidfd_open(pid, PidfdFlags::empty()) {
+        Ok(fd) => fd,
+        Err(Errno::SRCH) => return Ok(()),
+        Err(error) => return Err(std::io::Error::from(error).into()),
+    };
     let mut fds = [PollFd::new(&fd, PollFlags::IN)];
     let interval = Timespec {
         tv_sec: 0,
@@ -1141,6 +1140,11 @@ fn collect_ipc_opportunistically(state: &Path, runtime: Option<&Path>) {
 #[cfg(test)]
 mod recovery_tests {
     use super::*;
+    #[test]
+    fn handover_rejects_an_unrepresentable_editor_pid() {
+        assert!(wait_editor(u32::MAX).is_err());
+    }
+
     #[test]
     fn handover_waits_for_editor_exit_and_accepts_a_reaped_pid() {
         let mut editor = Command::new("/bin/sleep").arg("0.05").spawn().unwrap();

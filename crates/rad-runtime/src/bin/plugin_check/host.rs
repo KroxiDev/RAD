@@ -1,6 +1,7 @@
 use super::{Result, SECRET, scenario::Scenario};
 use rad_plugin_contract::*;
 use rad_plugin_host::{CredentialState, Host, InvokeContext, OptionsOutcome, OptionsQuery, State};
+use rustix::process::{Pid, Signal, kill_process_group};
 use std::{
     os::unix::process::CommandExt,
     path::Path,
@@ -69,9 +70,8 @@ impl Drop for Session {
     fn drop(&mut self) {
         // Only our isolated process group; cleanup is not evidence of normal EOF.
         if self.pid > 0 {
-            unsafe {
-                libc::kill(-self.pid, libc::SIGKILL);
-            }
+            let pgid = Pid::from_raw(self.pid).expect("positive process group ID");
+            let _ = kill_process_group(pgid, Signal::KILL);
         }
         self.host.shutdown();
         let end = Instant::now() + Duration::from_secs(2);

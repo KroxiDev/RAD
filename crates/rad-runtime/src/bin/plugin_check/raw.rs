@@ -5,6 +5,7 @@ use super::{
 };
 use mio::unix::pipe::{Receiver, Sender};
 use rad_plugin_contract::*;
+use rustix::process::{Pid, Signal, kill_process_group, test_kill_process_group};
 use std::{
     io::{Read, Write},
     os::{fd::AsRawFd, unix::process::CommandExt},
@@ -276,9 +277,7 @@ impl Peer {
 }
 impl Drop for Peer {
     fn drop(&mut self) {
-        unsafe {
-            libc::kill(-(self.child.id() as i32), libc::SIGKILL);
-        };
+        let _ = kill_process_group(Pid::from_child(&self.child), Signal::KILL);
         let _ = self.child.wait();
         super::reap_group(self.child.id() as i32);
     }
@@ -347,7 +346,7 @@ pub(super) fn eof(path: &Path, m: &Manifest, s: &Scenario) -> Result {
             if !status.success() {
                 return Err("eof_abnormal_exit");
             }
-            if unsafe { libc::kill(-(p.child.id() as i32), 0) } == 0
+            if test_kill_process_group(Pid::from_child(&p.child)).is_ok()
                 || !super::children()?.is_empty()
             {
                 return Err("eof_live_descendant");

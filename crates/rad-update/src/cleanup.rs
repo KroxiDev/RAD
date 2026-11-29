@@ -1,5 +1,7 @@
 use crate::Error;
 use rustix::fs::{AtFlags, Mode, OFlags, Stat, openat, statat, unlinkat};
+use rustix::io::Errno;
+use rustix::process::{Pid, test_kill_process};
 use serde::{Deserialize, Serialize};
 use std::{
     ffi::{CString, OsStr, OsString},
@@ -36,19 +38,13 @@ pub trait Liveness {
 pub struct ProcessLiveness;
 impl Liveness for ProcessLiveness {
     fn state(&self, pid: u32) -> ProcessState {
-        let Ok(pid) = i32::try_from(pid) else {
+        let Some(pid) = i32::try_from(pid).ok().and_then(Pid::from_raw) else {
             return ProcessState::Unknown;
         };
-        if pid <= 0 {
-            return ProcessState::Unknown;
-        }
-        // SAFETY: signal 0 checks existence/access without delivering a signal.
-        if unsafe { libc::kill(pid, 0) } == 0 {
-            ProcessState::Alive
-        } else if std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) {
-            ProcessState::Dead
-        } else {
-            ProcessState::Unknown
+        match test_kill_process(pid) {
+            Ok(()) => ProcessState::Alive,
+            Err(Errno::SRCH) => ProcessState::Dead,
+            Err(_) => ProcessState::Unknown,
         }
     }
 }
