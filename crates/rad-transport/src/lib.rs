@@ -159,7 +159,8 @@ impl Transport {
         if now < self.now {
             return Err(TransportError::TimeReversed);
         }
-        now.checked_add(60000).ok_or(TransportError::TimeOverflow)?;
+        now.checked_add(rad_api::IDLE_TIMEOUT_MS)
+            .ok_or(TransportError::TimeOverflow)?;
         self.now = now;
         let expired: Vec<_> = self
             .connections
@@ -168,7 +169,8 @@ impl Transport {
                 (!c.hello && now.saturating_sub(c.accepted) >= 2000)
                     || c.frame_started
                         .is_some_and(|start| now.saturating_sub(start) >= 2000)
-                    || (!c.subscribed && now.saturating_sub(c.last_received) >= 60000)
+                    || (!c.subscribed
+                        && now.saturating_sub(c.last_received) >= rad_api::IDLE_TIMEOUT_MS)
                     || c.output
                         .front()
                         .is_some_and(|o| now.saturating_sub(o.queued) >= 2000)
@@ -584,7 +586,7 @@ impl Transport {
                 include(start + 2000);
             }
             if !c.subscribed {
-                include(c.last_received + 60000);
+                include(c.last_received + rad_api::IDLE_TIMEOUT_MS);
             }
             if let Some(o) = c.output.front() {
                 include(o.queued + 2000);

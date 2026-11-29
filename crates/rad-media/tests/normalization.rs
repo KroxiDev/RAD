@@ -26,8 +26,13 @@ fn png_chunk(kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
     result
 }
 fn with_png_chunk(image: &[u8], kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
-    // Place metadata after IHDR and before IDAT.
-    [&image[..33], png_chunk(kind, data).as_slice(), &image[33..]].concat()
+    const IHDR_END: usize = 33;
+    [
+        &image[..IHDR_END],
+        png_chunk(kind, data).as_slice(),
+        &image[IHDR_END..],
+    ]
+    .concat()
 }
 
 fn profile_fixture(expanded: usize) -> Vec<u8> {
@@ -50,8 +55,6 @@ fn profile_fixture(expanded: usize) -> Vec<u8> {
 }
 #[test]
 fn png_decoder_budget_is_enforced_at_the_real_locked_metadata_boundary() {
-    // Locked png0.18.1 reserves65408 for compressed chunk growth and4 for RGBA row.
-    // This is decoder accounting, not RSS or a validated colour profile.
     let at_budget = profile_fixture(67_043_452);
     let over_budget = profile_fixture(67_043_453);
     assert!(at_budget.len() < 8 * 1024 * 1024);
@@ -81,8 +84,14 @@ fn strips_metadata_and_has_deterministic_reachable_encoder_bound() {
     assert_eq!(pixels(first.png_bytes()), noise);
     assert_eq!(first, normalize(&tagged).unwrap());
     assert_eq!(first, normalize(source.get_ref()).unwrap());
-    // Stored DEFLATE fallback:262400 raw +25 block +6 zlib +57 PNG bytes.
-    assert_eq!(first.png_bytes().len(), 262_488);
+    let filtered_bytes = noise.as_raw().len() + noise.height() as usize;
+    let stored_block_headers = 5 * filtered_bytes.div_ceil(u16::MAX as usize);
+    const ZLIB_FRAMING_BYTES: usize = 6;
+    const PNG_FRAMING_BYTES: usize = 57;
+    assert_eq!(
+        first.png_bytes().len(),
+        filtered_bytes + stored_block_headers + ZLIB_FRAMING_BYTES + PNG_FRAMING_BYTES
+    );
     assert!(first.png_bytes().len() < 512 * 1024);
     let mut offset = 8;
     while offset < first.png_bytes().len() {

@@ -484,7 +484,6 @@ pub(super) fn pressure(path: &Path, m: &Manifest, s: &Scenario) -> Result {
         offset += n;
         largest = largest.max(n);
     }
-    // An incomplete final frame is permitted; an independently valid later frame is not.
     for i in offset + 1..bytes.len() {
         if matches!(decode(&bytes[i..]), Ok(Some(_))) {
             return Err("output_after_truncated_frame");

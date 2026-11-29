@@ -117,7 +117,6 @@ pub fn default_path() -> Option<PathBuf> {
     base.is_absolute().then(|| base.join("rad/editor.json"))
 }
 
-// Own only the file created by this attempt, never an existing collision or the published path.
 struct PendingFile(Option<PathBuf>);
 impl Drop for PendingFile {
     fn drop(&mut self) {

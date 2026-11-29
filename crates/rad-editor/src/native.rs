@@ -566,8 +566,6 @@ pub fn start_with_clock(
                                 request,
                             )
                         };
-                        // A convenience for reopening the library: failing to remember
-                        // never changes the outcome of the save.
                         if let Ok(saved) = &result
                             && let Some(path) = crate::icon_memory::default_path()
                             && let Err(error) =

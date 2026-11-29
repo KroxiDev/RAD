@@ -2,6 +2,8 @@
 use rad_launcher::CatalogEntry;
 use serde_json::{Value, json};
 use std::hash::{Hash, Hasher};
+const PAGE_ENVELOPE_RESERVE: usize = 1024;
+
 pub(crate) fn page(
     entries: &[CatalogEntry],
     connection: u64,
@@ -45,12 +47,13 @@ pub(crate) fn page(
             let next_size = serde_json::to_vec(&item)
                 .map_err(|_| "resource_exhausted")?
                 .len();
-            // Reserve envelope, cursor and separators within IPC's 48KiB response cap.
             let size: usize = items
                 .iter()
                 .map(|v| serde_json::to_vec(v).expect("JSON value").len() + 1)
                 .sum();
-            if items.len() == 32 || size + next_size > 47 * 1024 {
+            if items.len() == 32
+                || size + next_size > rad_api::MAX_PAGE_BYTES - PAGE_ENVELOPE_RESERVE
+            {
                 if items.is_empty() {
                     return Err("resource_exhausted");
                 }

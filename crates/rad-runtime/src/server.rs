@@ -6,11 +6,8 @@ mod deck;
 
 #[cfg(all(test, feature = "fixture-tests"))]
 mod fault_tests;
-// Launcher fixtures share one process-wide owner; keep the seam available to all
-// unit tests even when optional fixture modules are not compiled.
-#[cfg(test)]
-#[cfg_attr(not(feature = "fixture-tests"), allow(dead_code))]
-pub(crate) static FIXTURE_RUNTIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+#[cfg(all(test, feature = "fixture-tests"))]
+static FIXTURE_RUNTIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
 #[cfg(test)]
 mod machine_tests;
 mod options;
@@ -135,7 +132,6 @@ impl Server {
         if let Some(previous) = &previous_exit {
             events.record(EventCode::PreviousExit, Some(&previous.code));
         }
-        // An unreadable file means defaults, and is left as it is for the user to see.
         let machine = crate::machine_settings::MachineSettings::load(data).unwrap_or_else(|_| {
             events.record(EventCode::MachineSettingsUnreadable, None);
             Default::default()

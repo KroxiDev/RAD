@@ -97,7 +97,6 @@ impl App {
                     if event.paste || !event.connected {
                         self.pending_paste = None;
                     }
-                    // The runtime did not explain: nothing is retried until something changes.
                     self.recovery_due = false;
                     if matches!(self.recovery, crate::recovery::Mode::Asking) {
                         self.recovery = Default::default();

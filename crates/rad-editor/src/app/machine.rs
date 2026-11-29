@@ -504,7 +504,6 @@ mod tests {
         settle(&mut app);
         assert!(enabled.load(Ordering::SeqCst));
         assert!(app.machine_pending == Some(Pending::Unresolved));
-        // Reconnection may have cleared the last view before a failed reread.
         app.machine = None;
         let ctx = egui::Context::default();
         let output = ctx.run_ui(Default::default(), |ui| {

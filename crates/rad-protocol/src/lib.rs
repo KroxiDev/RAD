@@ -594,11 +594,11 @@ impl Protocol {
     }
 }
 fn hello_data(session: NonZeroU128, operations: &[&str]) -> Value {
-    json!({"protocol":1,"session_id":format!("{:032x}",session),"capabilities":operations,"limits":{"frame_bytes":65536,"page_items":32,"page_bytes":49152,"value_bytes":8192,
+    json!({"protocol":1,"session_id":format!("{:032x}",session),"capabilities":operations,"limits":{"frame_bytes":65536,"page_items":32,"page_bytes":rad_api::MAX_PAGE_BYTES,"value_bytes":8192,
     "json_depth":16,"string_bytes":16384,"array_items":256,
     "connections":8,"automation_connections":6,"requests_per_connection":4,"requests_global":32,
     "output_frames_per_connection":16,"output_bytes_per_connection":1048576,
-    "hello_ms":2000,"partial_frame_ms":2000,"idle_ms":60000,"write_ms":2000,
+    "hello_ms":2000,"partial_frame_ms":2000,"idle_ms":rad_api::IDLE_TIMEOUT_MS,"write_ms":2000,
     "request_ms":10000,"queued_request_ms":5000,"active_executions":16,"live_jobs":32,
     "terminal_results":256,"terminal_bytes":4194304,"terminal_ttl_ms":600000,
     "result_bytes":12288,"error_message_bytes":256}})
@@ -638,7 +638,7 @@ impl Protocol {
     pub fn encode_response(&self, r: &Response) -> Result<Vec<u8>, ResponseTooLarge> {
         {
             let bytes = serde_json::to_vec(r).map_err(|_| ResponseTooLarge)?;
-            if bytes.len() > 48 * 1024 {
+            if bytes.len() > rad_api::MAX_PAGE_BYTES {
                 Err(ResponseTooLarge)
             } else {
                 Ok(bytes)

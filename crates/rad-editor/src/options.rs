@@ -161,6 +161,12 @@ impl FormDraft {
             *state = Some(ListState::Due);
         }
     }
+    fn can_query_list(&self, index: usize) -> bool {
+        self.list(index) == Some(&ListState::Due)
+            && self.fields[index].is_some()
+            && self.waiting_for(index).is_none()
+    }
+
     /// The next question due, if none is in flight: at most one per form.
     pub fn next_query(&mut self, target: Target<'_>, ticket: u64) -> Option<Query> {
         if self
@@ -173,12 +179,7 @@ impl FormDraft {
             return None;
         }
         for index in 0..self.options.states.len() {
-            // A field the user has not set offers no control, so there is no list to show; one
-            // that waits for a required dependency has no list to ask for yet.
-            if self.list(index) != Some(&ListState::Due)
-                || self.fields[index].is_none()
-                || self.waiting_for(index).is_some()
-            {
+            if !self.can_query_list(index) {
                 continue;
             }
             match self.request_for(index, target) {
@@ -239,8 +240,6 @@ impl FormDraft {
         self.definition
             .validate_options_context(&field.id, &parameters)
             .ok()?;
-        // A question by entity gets the saved values of the dependencies unless the context
-        // overrides them, and a context cannot say "unset": asked by type, nothing comes back.
         let id = target.entity.filter(|_| !cleared);
         Some(crate::Request::Options {
             id: id.map(str::to_owned),

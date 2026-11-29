@@ -14,6 +14,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+const CAPTURE_FRAME_STEP_SECONDS: f64 = 1.;
 const SIZE: Vec2 = egui::vec2(1180., 780.);
 
 #[test]
@@ -112,8 +113,7 @@ impl Default for Camera {
 
 impl Camera {
     fn frame(&mut self, app: &mut App) -> egui::FullOutput {
-        // A second per frame: fades and other animations have always finished.
-        self.time += 1.;
+        self.time += CAPTURE_FRAME_STEP_SECONDS;
         let input = egui::RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, SIZE)),
             time: Some(self.time),
@@ -260,8 +260,7 @@ impl Canvas {
             std::mem::swap(&mut b, &mut c);
             area = -area;
         }
-        // Top-left rule: a pixel on an edge shared by two triangles is drawn once.
-        let owns = |p: Pos2, q: Pos2, w: f32| {
+        let passes_top_left_rule = |p: Pos2, q: Pos2, w: f32| {
             w > 0. || (w == 0. && ((q.y == p.y && q.x < p.x) || q.y > p.y))
         };
         let bounds = Rect::from_points(&[a.pos, b.pos, c.pos]).intersect(clip);
@@ -279,7 +278,10 @@ impl Canvas {
                     edge(c.pos, a.pos, p),
                     edge(a.pos, b.pos, p),
                 );
-                if !(owns(b.pos, c.pos, wa) && owns(c.pos, a.pos, wb) && owns(a.pos, b.pos, wc)) {
+                if !(passes_top_left_rule(b.pos, c.pos, wa)
+                    && passes_top_left_rule(c.pos, a.pos, wb)
+                    && passes_top_left_rule(a.pos, b.pos, wc))
+                {
                     continue;
                 }
                 let (wa, wb, wc) = (wa / area, wb / area, wc / area);

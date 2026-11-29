@@ -1381,7 +1381,6 @@ impl App {
         state: &str,
     ) {
         if state != "current" {
-            // A small tag in the corner: the face is not live, whatever it still shows.
             let painter = ui.painter().with_clip_rect(rect);
             let galley = painter.layout_no_wrap(
                 label(state, self.es).to_owned(),

@@ -629,11 +629,11 @@ fn non_reading_plugin_retains_real_pipe_output_but_not_unrelated_core_execution(
     world.attach(|_, _, _| panic!("no network in private fixture"));
     world.run(|runtime| {
         let mut editor = connect(&runtime); ready(&mut editor);
-        // The canonical document stores opaque parameters as hex, whose scalar
-        // budget is 8192 bytes. Include the JSON wrapper before doubling its size.
-        // Sixteen frames exceed a normal x86_64 pipe; write interest proves retention.
         let parameters = json!({"schema_version":1,"values":{"payload0":"x".repeat(4000)}});
-        assert!(serde_json::to_vec(&parameters).unwrap().len() * 2 < 8190);
+        const MAX_SCALAR_BYTES: usize = 8192;
+        const JSON_STRING_QUOTES: usize = 2;
+        let hex_chars = serde_json::to_vec(&parameters).unwrap().len() * 2;
+        assert!(hex_chars + JSON_STRING_QUOTES < MAX_SCALAR_BYTES);
         let blocked = button(&mut editor, 0, "Blocked", &format!("{BLOCKED}:run"), parameters.clone());
         for index in 1..rad_plugin_host::MAX_PLUGIN_JOBS {
             let response = editor.request("add_action", json!({"button_id":blocked,"type":format!("{BLOCKED}:run"),"parameters":parameters})).unwrap();

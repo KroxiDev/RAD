@@ -210,7 +210,6 @@ impl App {
             .as_ref()
             .map(|i| i.actions.clone())
             .unwrap_or_default();
-        // Fades in once read; a key read ahead shows at once, and edits replace it in place.
         let reveal = ui.ctx().animate_bool_with_time(
             egui::Id::new(("key-reveal", self.selection)),
             self.inspection.is_some(),
@@ -287,7 +286,6 @@ impl App {
                     }
                 });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                // One click, or Delete, deletes: undo is the safety net.
                 if glyph_button(
                     ui,
                     look,
@@ -306,7 +304,6 @@ impl App {
                 {
                     self.try_selected();
                 }
-                // Shown only when there is something to save; last, so it moves nothing.
                 if !self.icon_library.open
                     && self.unsaved()
                     && ui.add(look.primary(tr(self.es, "Save"))).clicked()

@@ -53,7 +53,6 @@ fn run() -> Result<(), Exit> {
         Exit::Unexpected(Reason::Startup, "no se pudo crear identificador de sesión")
     })?;
     let bound = Bound::bind(&paths.runtime, session)?;
-    // Only a verified private data directory may receive the record of how this run ends.
     let data_verified = paths.prepare_data().is_ok();
     if data_verified {
         exit::install_panic_record(paths.data.clone());

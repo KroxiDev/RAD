@@ -56,7 +56,6 @@ pub(crate) fn write_atomic(directory: &Path, name: &str, bytes: &[u8]) -> io::Re
     fs::File::open(directory)?.sync_all()
 }
 
-// Own only the file created by this attempt, never an existing collision or the published path.
 struct PendingFile(Option<PathBuf>);
 impl Drop for PendingFile {
     fn drop(&mut self) {

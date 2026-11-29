@@ -56,8 +56,6 @@ fn main() {
                 };
                 maps.insert(revision, values);
                 last = revision;
-                // Private fixture timer only: no host/global clock injection. The loop
-                // processes no Invoke while this ACK is pending.
                 let until = Instant::now() + ack_delay;
                 while let Some(remaining) = until.checked_duration_since(Instant::now()) {
                     std::thread::sleep(remaining);

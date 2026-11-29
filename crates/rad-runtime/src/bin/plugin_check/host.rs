@@ -68,7 +68,6 @@ impl Session {
 }
 impl Drop for Session {
     fn drop(&mut self) {
-        // Only our isolated process group; cleanup is not evidence of normal EOF.
         if self.pid > 0 {
             let pgid = Pid::from_raw(self.pid).expect("positive process group ID");
             let _ = kill_process_group(pgid, Signal::KILL);
