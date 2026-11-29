@@ -145,7 +145,7 @@ fn check_private(path: &std::path::Path) -> Result<(), LifecycleError> {
 /// Install on the main thread BEFORE creating Server, workers, or helpers.
 /// Kept !Send/!Sync because the saved signal mask belongs to this thread.
 pub struct ShutdownSignals {
-    fd: std::os::fd::OwnedFd,
+    fd: std::fs::File,
     original: libc::sigset_t,
     _thread: std::marker::PhantomData<std::rc::Rc<()>>,
 }
@@ -168,7 +168,7 @@ impl ShutdownSignals {
                 return Err(LifecycleError::Signals);
             }
             Ok(Self {
-                fd: std::os::fd::OwnedFd::from_raw_fd(fd),
+                fd: std::fs::File::from_raw_fd(fd),
                 original,
                 _thread: std::marker::PhantomData,
             })
@@ -176,27 +176,16 @@ impl ShutdownSignals {
     }
     /// Consumes at most the two standard shutdown signals; repeated requests coalesce.
     pub fn take_shutdown(&self) -> Result<bool, LifecycleError> {
-        use std::os::fd::AsRawFd;
+        use std::io::{ErrorKind, Read};
+        let mut info = [0u8; size_of::<libc::signalfd_siginfo>()];
         let mut shutdown = false;
         for _ in 0..2 {
-            let mut info = std::mem::MaybeUninit::<libc::signalfd_siginfo>::uninit();
-            // SAFETY: writable buffer has exactly the supplied size; contents not inspected.
-            let count = unsafe {
-                libc::read(
-                    self.fd.as_raw_fd(),
-                    info.as_mut_ptr().cast(),
-                    std::mem::size_of::<libc::signalfd_siginfo>(),
-                )
-            };
-            if count == std::mem::size_of::<libc::signalfd_siginfo>() as isize {
-                shutdown = true;
-            } else if count < 0 {
-                match std::io::Error::last_os_error().kind() {
-                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted => break,
-                    _ => return Err(LifecycleError::Signals),
+            match (&self.fd).read(&mut info) {
+                Ok(n) if n == info.len() => shutdown = true,
+                Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted) => {
+                    break;
                 }
-            } else {
-                return Err(LifecycleError::Signals);
+                _ => return Err(LifecycleError::Signals),
             }
         }
         Ok(shutdown)

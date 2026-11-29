@@ -1,9 +1,10 @@
 use std::{
+    fs::File,
     io::{self, Write},
-    os::fd::{AsRawFd, FromRawFd, OwnedFd},
+    os::fd::{AsRawFd, FromRawFd},
     time::{Duration, Instant},
 };
-pub(crate) struct HostOutput(OwnedFd);
+pub(crate) struct HostOutput(File);
 impl HostOutput {
     pub(crate) fn open(fd: i32) -> io::Result<Self> {
         // SAFETY: fstat receives initialized storage; duplicate owns a new descriptor.
@@ -19,7 +20,7 @@ impl HostOutput {
             if owned < 0 {
                 return Err(io::Error::last_os_error());
             }
-            let out = OwnedFd::from_raw_fd(owned);
+            let out = File::from_raw_fd(owned);
             let flags = libc::fcntl(owned, libc::F_GETFL);
             if flags < 0 || libc::fcntl(owned, libc::F_SETFL, flags | libc::O_NONBLOCK) < 0 {
                 return Err(io::Error::last_os_error());
@@ -34,27 +35,15 @@ impl HostOutput {
             if Instant::now() >= deadline {
                 return Err(io::ErrorKind::TimedOut.into());
             }
-            // SAFETY: fd is owned; slice remains live for the duration of write/poll.
-            let n = unsafe {
-                libc::write(
-                    self.0.as_raw_fd(),
-                    bytes[written..].as_ptr().cast(),
-                    bytes.len() - written,
-                )
-            };
-            if n > 0 {
-                written += n as usize;
-                continue;
-            }
-            if n == 0 {
-                return Err(io::ErrorKind::WriteZero.into());
-            }
-            let error = io::Error::last_os_error();
-            if error.kind() == io::ErrorKind::Interrupted {
-                continue;
-            }
-            if error.kind() != io::ErrorKind::WouldBlock {
-                return Err(error);
+            match self.0.write(&bytes[written..]) {
+                Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+                Ok(n) => {
+                    written += n;
+                    continue;
+                }
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
+                Err(e) => return Err(e),
             }
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {

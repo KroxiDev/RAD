@@ -306,44 +306,38 @@ impl System for OfficialSystem {
     }
 }
 fn read_frame(limit: usize, timeout: std::time::Duration) -> Result<Vec<u8>, Error> {
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+    use std::os::fd::AsFd;
     let deadline = std::time::Instant::now() + timeout;
+    let stdin = std::io::stdin();
+    let fd = stdin.as_fd();
+    let mut fds = [PollFd::from_borrowed_fd(fd, PollFlags::IN)];
     let mut bytes = Vec::new();
     loop {
         let remaining = deadline
             .checked_duration_since(std::time::Instant::now())
             .ok_or_else(|| Error("installer handover deadline exceeded".into()))?;
-        let mut poll = libc::pollfd {
-            fd: 0,
-            events: libc::POLLIN,
-            revents: 0,
+        let millis = remaining.as_millis().min(1000) as i64;
+        let interval = Timespec {
+            tv_sec: millis / 1000,
+            tv_nsec: (millis % 1000) * 1_000_000,
         };
-        // SAFETY: `poll` is initialized, one entry is passed, and the byte buffer is writable.
-        let received = unsafe {
-            let ready = libc::poll(&mut poll, 1, remaining.as_millis().min(1000) as i32);
-            if ready < 0 {
-                if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
-                    continue;
-                }
-                return Err(std::io::Error::last_os_error().into());
-            }
-            if ready == 0 {
-                continue;
-            }
-            let mut byte = 0u8;
-            let read = libc::read(0, (&mut byte as *mut u8).cast(), 1);
-            (read, byte)
-        };
-        match received {
-            (0, _) => return Err(Error("installer handover closed before commit".into())),
-            (1, b'\n') => return Ok(bytes),
-            (1, byte) => {
-                if bytes.len() >= limit {
-                    return Err(Error("installer frame exceeds limit".into()));
-                }
-                bytes.push(byte);
-            }
-            _ => return Err(std::io::Error::last_os_error().into()),
+        match poll(&mut fds, Some(&interval)) {
+            Ok(0) | Err(rustix::io::Errno::INTR) => continue,
+            Err(error) => return Err(std::io::Error::from(error).into()),
+            Ok(_) => {}
         }
+        let mut byte = [0];
+        if rustix::io::read(fd, &mut byte).map_err(std::io::Error::from)? == 0 {
+            return Err(Error("installer handover closed before commit".into()));
+        }
+        if byte[0] == b'\n' {
+            return Ok(bytes);
+        }
+        if bytes.len() >= limit {
+            return Err(Error("installer frame exceeds limit".into()));
+        }
+        bytes.push(byte[0]);
     }
 }
 fn root_lock() -> Result<File, Error> {
@@ -483,6 +477,61 @@ fn inherit_transaction_leases(
     let package = crate::cleanup::Lease::pin(package_directory, current_uid())?;
     package.inherit_to(command)?;
     configuration.inherit_to(command)
+}
+
+#[cfg(test)]
+mod frame_tests {
+    use super::*;
+    use std::{io::Write, process::Command, time::Duration};
+
+    #[test]
+    fn handover_reads_one_frame_at_a_time_and_rejects_incomplete_or_oversized_input() {
+        const ROLE: &str = "RAD_UPDATE_FRAME_CASE";
+        let timeout = Duration::from_secs(2);
+        if let Ok(case) = std::env::var(ROLE) {
+            match case.as_str() {
+                "frames" => {
+                    assert_eq!(read_frame(3, timeout).unwrap(), b"abc");
+                    assert_eq!(rustix::io::ioctl_fionread(std::io::stdin()).unwrap(), 7);
+                    assert_eq!(read_frame(6, timeout).unwrap(), b"commit");
+                }
+                "eof" => assert_eq!(
+                    read_frame(3, timeout).unwrap_err().0,
+                    "installer handover closed before commit"
+                ),
+                "limit" => assert_eq!(
+                    read_frame(3, timeout).unwrap_err().0,
+                    "installer frame exceeds limit"
+                ),
+                _ => panic!("unknown frame case {case}"),
+            }
+            return;
+        }
+        for (case, input) in [
+            ("frames", "abc\ncommit\n"),
+            ("eof", "abc"),
+            ("limit", "abcd\n"),
+        ] {
+            let (reader, mut writer) = std::io::pipe().unwrap();
+            writer.write_all(input.as_bytes()).unwrap();
+            drop(writer);
+            let output = Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    std::thread::current().name().unwrap(),
+                    "--nocapture",
+                ])
+                .env(ROLE, case)
+                .stdin(reader)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{case}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+    }
 }
 
 #[cfg(test)]

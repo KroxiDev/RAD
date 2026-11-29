@@ -305,3 +305,18 @@ fn launched_app_is_moved_to_its_own_transient_scope() {
     stop(&mut l);
     assert_eq!(fs::read_to_string(f.0.join("helper-stderr")).unwrap(), "");
 }
+
+#[test]
+fn missing_scope_service_reports_one_diagnostic_after_launch() {
+    let f = Fixture::new();
+    let (_bus, address) = private_bus(&f, &[], &[]);
+    let path = f.0.join("helper-stderr");
+    let stderr = fs::File::create(&path).unwrap();
+    let (mut launcher, _, _) = launch_fixture_app(&f, &address, stderr);
+    until(|| fs::read_to_string(&path).is_ok_and(|s| s.ends_with('\n')));
+    stop(&mut launcher);
+    let diagnostic = fs::read_to_string(path).unwrap();
+    assert_eq!(diagnostic.lines().count(), 1);
+    assert!(diagnostic.starts_with("rad-launcher-helper: no systemd scope for "));
+    assert!(diagnostic.contains("StartTransientUnit:"));
+}
