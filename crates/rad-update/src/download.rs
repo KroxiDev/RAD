@@ -448,8 +448,7 @@ mod temporary_cleanup_tests {
         let mut response = temporary.create("response").unwrap();
         response.write_all(b"consumer bytes").unwrap();
         drop(response);
-        // SAFETY: geteuid only reads the current process identity.
-        let uid = unsafe { libc::geteuid() };
+        let uid = rustix::process::geteuid().as_raw();
         let marker: serde_json::Value =
             serde_json::from_slice(&fs::read(temporary.path.join(".owner.json")).unwrap()).unwrap();
         assert_eq!(marker["pid"], std::process::id());

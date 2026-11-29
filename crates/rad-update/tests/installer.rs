@@ -57,8 +57,7 @@ impl Drop for Staging {
     }
 }
 fn uid() -> u32 {
-    // SAFETY: geteuid has no preconditions.
-    unsafe { libc::geteuid() }
+    rustix::process::geteuid().as_raw()
 }
 fn scenario() -> (Staging, Prepared, Fake) {
     let random = std::time::SystemTime::now()

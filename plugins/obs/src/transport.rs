@@ -185,7 +185,6 @@ mod tests {
     }
     #[test]
     fn backpressure_flushes_accepted_frames_once_without_resending() {
-        use std::os::fd::AsRawFd;
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let endpoint = match listener.local_addr().unwrap() {
             std::net::SocketAddr::V4(v) => v,
@@ -215,20 +214,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(1));
         }
         if let State::Open(ws) = &client.state {
-            let size: libc::c_int = 1024;
-            // SAFETY: live TCP fd and correctly sized initialized socket option.
-            assert_eq!(
-                unsafe {
-                    libc::setsockopt(
-                        ws.get_ref().as_raw_fd(),
-                        libc::SOL_SOCKET,
-                        libc::SO_SNDBUF,
-                        (&size as *const libc::c_int).cast(),
-                        size_of::<libc::c_int>() as _,
-                    )
-                },
-                0
-            );
+            rustix::net::sockopt::set_socket_send_buffer_size(ws.get_ref(), 1024).unwrap();
         } else {
             panic!("upgrade missing");
         }

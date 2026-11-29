@@ -31,12 +31,7 @@ fn emit(e: Envelope) {
     }
 }
 fn unread_output() -> usize {
-    let mut queued: libc::c_int = 0;
-    // SAFETY: FIONREAD writes one int for the pipe on fd 1.
-    if unsafe { libc::ioctl(1, libc::FIONREAD, &mut queued) } < 0 {
-        return 0;
-    }
-    queued as usize
+    rustix::io::ioctl_fionread(std::io::stdout()).unwrap_or(0) as usize
 }
 fn large_choices() -> Message {
     Message::Choices {

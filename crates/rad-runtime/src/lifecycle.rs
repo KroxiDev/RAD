@@ -134,7 +134,7 @@ fn check_private(path: &std::path::Path) -> Result<(), LifecycleError> {
     use std::os::unix::fs::MetadataExt;
     let metadata = std::fs::symlink_metadata(path).map_err(|_| LifecycleError::Path)?;
     if !metadata.is_dir()
-        || metadata.uid() != unsafe { libc::geteuid() }
+        || metadata.uid() != rustix::process::geteuid().as_raw()
         || metadata.mode() & 0o777 != 0o700
     {
         return Err(LifecycleError::Path);

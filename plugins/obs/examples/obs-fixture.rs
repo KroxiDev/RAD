@@ -22,11 +22,10 @@ fn port() -> Option<u16> {
         .open(root.join("rad-obs-fixture.port"))
         .ok()?;
     let meta = file.metadata().ok()?;
-    // SAFETY: geteuid has no pointer arguments or preconditions.
     if !meta.is_file()
         || meta.mode() & 0o777 != 0o600
         || meta.nlink() != 1
-        || meta.uid() != unsafe { libc::geteuid() }
+        || meta.uid() != rustix::process::geteuid().as_raw()
         || meta.len() > 8
     {
         return None;

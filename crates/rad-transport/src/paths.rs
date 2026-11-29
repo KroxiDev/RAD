@@ -19,8 +19,7 @@ pub(super) struct Instance {
 }
 fn private(file: &File, mode: u32, directory: bool) -> Result<(), Error> {
     let m = file.metadata().map_err(|_| Error::Io)?;
-    // SAFETY:geteuid has no preconditions.
-    if m.uid() != unsafe { libc::geteuid() }
+    if m.uid() != rustix::process::geteuid().as_raw()
         || m.mode() & 0o7777 != mode
         || (directory && !m.is_dir())
         || (!directory && (!m.is_file() || m.nlink() != 1))
@@ -108,7 +107,7 @@ impl Instance {
         ));
         if let Ok(m) = fs::symlink_metadata(&path) {
             if !m.file_type().is_socket()
-                || m.uid() != unsafe { libc::geteuid() }
+                || m.uid() != rustix::process::geteuid().as_raw()
                 || m.mode() & 0o7777 != 0o600
             {
                 return Err(Error::UnsafePath);
