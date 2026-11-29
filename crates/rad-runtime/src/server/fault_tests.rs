@@ -1,6 +1,7 @@
 //! Critical whole-Server fault boundaries. All external endpoints are owned fixtures.
 use super::*;
 use rad_client::connection::{Client, Endpoint};
+use rustix::process::{Pid, Signal, kill_process, kill_process_group};
 use std::{
     fs,
     io::{BufRead, BufReader, Read, Write},
@@ -782,10 +783,7 @@ impl FixtureChild {
         }
         self.child.stdin.take();
         if !eof && self.child.try_wait().unwrap().is_none() {
-            // SAFETY: unreaped Child still owns this live PID; no unrelated process is selected.
-            unsafe {
-                libc::kill(self.child.id() as i32, libc::SIGTERM);
-            }
+            let _ = kill_process(Pid::from_child(&self.child), Signal::TERM);
         }
         let deadline = Instant::now() + Duration::from_secs(3);
         while self.child.try_wait().unwrap().is_none() && Instant::now() < deadline {
@@ -793,10 +791,7 @@ impl FixtureChild {
         }
         let graceful = self.child.try_wait().unwrap().is_some();
         if !graceful {
-            // SAFETY: this Child was launched as the leader of its own process group.
-            unsafe {
-                libc::kill(-(self.child.id() as i32), libc::SIGKILL);
-            }
+            let _ = kill_process_group(Pid::from_child(&self.child), Signal::KILL);
         }
         self.child.wait().unwrap();
         self.reaped = true;

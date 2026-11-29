@@ -42,6 +42,7 @@ fn helper_child_does_not_inherit_blocked_shutdown_signals() {
 #[test]
 fn binary_private_session_shutdown_and_corrupt_startup_enter_recovery_and_start_again() {
     use rad_client::connection::{Client, Endpoint};
+    use rustix::process::{Pid, Signal, kill_process};
     use std::{
         fs,
         os::unix::fs::PermissionsExt,
@@ -123,7 +124,7 @@ fn binary_private_session_shutdown_and_corrupt_startup_enter_recovery_and_start_
     let status = client.request("status", serde_json::json!({})).unwrap();
     assert!(status.error.is_none());
     drop(client);
-    assert_eq!(unsafe { libc::kill(child.0.id() as i32, libc::SIGTERM) }, 0);
+    kill_process(Pid::from_child(&child.0), Signal::TERM).unwrap();
     loop {
         if let Some(status) = child.0.try_wait().unwrap() {
             assert!(status.success());
@@ -176,7 +177,7 @@ fn binary_private_session_shutdown_and_corrupt_startup_enter_recovery_and_start_
     let overview = client.request("overview", serde_json::json!({})).unwrap();
     assert!(overview.error.is_none(), "{overview:?}");
     drop(client);
-    assert_eq!(unsafe { libc::kill(child.0.id() as i32, libc::SIGTERM) }, 0);
+    kill_process(Pid::from_child(&child.0), Signal::TERM).unwrap();
     let end = Instant::now() + Duration::from_secs(5);
     loop {
         if let Some(status) = child.0.try_wait().unwrap() {

@@ -5,9 +5,10 @@ use rad_authority::{Authority, Effect};
 use rad_core::execution::{Completion, Failure};
 use rad_launcher::{LaunchOutcome, Launcher, LauncherError, monotonic_ms};
 use rad_transport::Transport;
+use rustix::process::{Pid, PidfdFlags, pidfd_open};
 use std::{
     collections::VecDeque,
-    os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd},
+    os::fd::{AsFd, AsRawFd, OwnedFd},
 };
 pub struct Native {
     pub launcher: Launcher,
@@ -21,13 +22,11 @@ pub struct Native {
 impl Native {
     pub fn attach(launcher: Launcher, transport: &Transport) -> Result<Self, LauncherError> {
         let pid = launcher.process_id().ok_or(LauncherError::Unavailable)?;
-        // SAFETY: pid is our retained, unreaped child, flags0; returns a new owned fd.
-        let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
-        if fd < 0 {
-            return Err(LauncherError::Io);
-        }
-        // SAFETY: successful pidfd_open returns an exclusive, valid descriptor.
-        let exit = unsafe { OwnedFd::from_raw_fd(fd as i32) };
+        let pid = i32::try_from(pid)
+            .ok()
+            .and_then(Pid::from_raw)
+            .ok_or(LauncherError::Io)?;
+        let exit = pidfd_open(pid, PidfdFlags::empty()).map_err(|_| LauncherError::Io)?;
         let writable = launcher.needs_write();
         let interest = if writable {
             mio::Interest::READABLE | mio::Interest::WRITABLE

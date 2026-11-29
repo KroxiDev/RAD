@@ -2293,6 +2293,7 @@ dependencies = [
  "libc",
  "mio",
  "rad-plugin-contract",
+ "rustix 1.1.5",
  "serde_json",
  "zeroize",
 ]
@@ -2355,6 +2356,7 @@ dependencies = [
  "rad-transport",
  "rad-update",
  "rad-wire",
+ "rustix 1.1.5",
  "serde",
  "serde_json",
 ]

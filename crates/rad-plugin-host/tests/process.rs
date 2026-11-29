@@ -1,5 +1,6 @@
 use rad_plugin_contract::*;
 use rad_plugin_host::{Host, State};
+use rustix::process::{Pid, Signal, kill_process};
 use std::{
     process::Command,
     time::{Duration, Instant},
@@ -456,12 +457,15 @@ fn plugin_started_under_blocked_shutdown_signals_still_terminates_on_sigterm() {
         h.state("org.rad.fixture") == Some(State::Ready)
     });
     // Per-thread list: concurrent tests spawn their plugins from other threads.
-    let pid: i32 = std::fs::read_to_string("/proc/thread-self/children")
+    let pid = std::fs::read_to_string("/proc/thread-self/children")
         .unwrap()
         .trim()
-        .parse()
+        .parse::<i32>()
+        .ok()
+        .filter(|pid| *pid > 0)
+        .and_then(Pid::from_raw)
         .expect("exactly the plugin spawned by this test");
-    assert_eq!(unsafe { libc::kill(pid, libc::SIGTERM) }, 0);
+    kill_process(pid, Signal::TERM).unwrap();
     let end = Instant::now() + Duration::from_secs(3);
     while host.state("org.rad.fixture") != Some(State::Reaped) {
         assert!(
@@ -507,9 +511,8 @@ impl Descendant {
 }
 impl Drop for Descendant {
     fn drop(&mut self) {
-        if let Some(pid) = self.pid {
-            // SAFETY: plain signal to a pid this test started; failure only means it is gone.
-            unsafe { libc::kill(pid, libc::SIGKILL) };
+        if let Some(pid) = self.pid.filter(|pid| *pid > 0).and_then(Pid::from_raw) {
+            let _ = kill_process(pid, Signal::KILL);
         }
         let _ = std::fs::remove_dir_all(&self.dir);
     }
