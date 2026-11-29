@@ -31,8 +31,7 @@ fn private_address(root: &Path) -> Option<String> {
     if root.canonicalize().ok()?.as_path() != root || !gate_layout(&permitted, root) {
         return None;
     }
-    // SAFETY: geteuid takes no pointers and has no preconditions.
-    let uid = unsafe { libc::geteuid() };
+    let uid = rustix::process::geteuid().as_raw();
     for directory in [root.parent()?, root] {
         let metadata = fs::symlink_metadata(directory).ok()?;
         if !metadata.is_dir() || metadata.mode() & 0o077 != 0 || metadata.uid() != uid {

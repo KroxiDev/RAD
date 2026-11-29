@@ -1,4 +1,5 @@
 use rad_launcher::*;
+use rustix::process::{Pid, Signal, kill_process};
 use std::{
     fs,
     path::PathBuf,
@@ -175,9 +176,8 @@ fn bounded_32_jobs_keep_residuals_while_helper_is_stopped_and_never_retry() {
         l.pump().unwrap();
         l.catalog().is_some()
     });
-    let pid = l.process_id().unwrap();
-    // SAFETY: signal only our retained, unreaped helper child PID.
-    assert_eq!(unsafe { libc::kill(pid as i32, libc::SIGSTOP) }, 0);
+    let pid = Pid::from_raw(i32::try_from(l.process_id().unwrap()).unwrap()).unwrap();
+    kill_process(pid, Signal::STOP).unwrap();
     let deadline = monotonic_ms().unwrap() + 30;
     let mut originals = std::collections::BTreeSet::new();
     for _ in 0..32 {
@@ -195,8 +195,7 @@ fn bounded_32_jobs_keep_residuals_while_helper_is_stopped_and_never_retry() {
     l.pump().unwrap();
     assert_eq!(l.outstanding(), 32);
     assert!(l.take_completion().is_none());
-    // SAFETY: resume only the same owned child; no other process/session touched.
-    assert_eq!(unsafe { libc::kill(pid as i32, libc::SIGCONT) }, 0);
+    kill_process(pid, Signal::CONT).unwrap();
     until(|| {
         l.pump().unwrap();
         while let Some((id, outcome)) = l.take_completion() {

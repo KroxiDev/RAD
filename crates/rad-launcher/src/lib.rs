@@ -10,13 +10,9 @@ pub enum LauncherError {
 }
 /// Linux CLOCK_MONOTONIC epoch shared with the Engine and helper.
 pub fn monotonic_ms() -> Result<u64, LauncherError> {
-    let mut ts = std::mem::MaybeUninit::<libc::timespec>::uninit();
-    // SAFETY: valid clock and writable storage, initialized only after success.
-    if unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, ts.as_mut_ptr()) } != 0 {
-        return Err(LauncherError::Clock);
-    }
-    // SAFETY: clock_gettime returned success.
-    let ts = unsafe { ts.assume_init() };
+    use rustix::time::{ClockId, DynamicClockId, clock_gettime_dynamic};
+    let ts = clock_gettime_dynamic(DynamicClockId::Known(ClockId::Monotonic))
+        .map_err(|_| LauncherError::Clock)?;
     let seconds = u64::try_from(ts.tv_sec).map_err(|_| LauncherError::Clock)?;
     let nanos = u64::try_from(ts.tv_nsec).map_err(|_| LauncherError::Clock)?;
     if nanos >= 1_000_000_000 {

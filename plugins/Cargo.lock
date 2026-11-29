@@ -564,6 +564,7 @@ dependencies = [
  "image",
  "libc",
  "rad-plugin-sdk",
+ "rustix",
  "serde",
  "serde_json",
 ]
@@ -588,6 +589,7 @@ dependencies = [
  "image",
  "libc",
  "rad-plugin-sdk",
+ "rustix",
  "serde_json",
 ]
 

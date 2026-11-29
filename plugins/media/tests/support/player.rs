@@ -1,4 +1,5 @@
 use super::{PrivateBus, example};
+use rustix::process::{Pid, Signal, kill_process};
 use std::{
     io::{BufRead, BufReader, Write},
     os::unix::process::CommandExt,
@@ -126,16 +127,15 @@ impl FakePlayer {
     }
 
     pub fn freeze(&self) {
-        self.signal(libc::SIGSTOP);
+        self.signal(Signal::STOP);
     }
 
     pub fn thaw(&self) {
-        self.signal(libc::SIGCONT);
+        self.signal(Signal::CONT);
     }
 
-    fn signal(&self, signal: i32) {
-        // SAFETY: plain `kill` on the id of our own child.
-        unsafe { libc::kill(self.child.id() as i32, signal) };
+    fn signal(&self, signal: Signal) {
+        let _ = kill_process(Pid::from_child(&self.child), signal);
     }
 
     pub fn quit(mut self) {

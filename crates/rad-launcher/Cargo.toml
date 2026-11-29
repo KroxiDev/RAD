@@ -12,6 +12,7 @@ glib = { version = "=0.22.10", default-features = false }
 gio = { version = "=0.22.10", default-features = false, features = ["v2_60"] }
 gio-unix = { version = "=0.22.8", default-features = false }
 libc = "=0.2.190"
+rustix = { version = "=1.1.5", default-features = false, features = ["std", "time"] }
 serde_json = "=1.0.154"
 
 [features]
@@ -33,4 +34,5 @@ path = "tests/launcher.rs"
 required-features = ["fixture-tests"]
 
 [dev-dependencies]
+rustix = { version = "=1.1.5", default-features = false, features = ["process"] }
 image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg"] }
