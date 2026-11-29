@@ -17,7 +17,6 @@ fn stored_prerelease_inventory_is_read_only_and_updatable_but_never_executable()
         let mut change = Some(manager.prepare(Operation::Install, Some(&package)).unwrap());
         assert_eq!(manager.commit(&mut change).unwrap(), CommitOutcome::Applied);
         drop(manager);
-        // Genuine metadata from the preceding repository version; controlled ELF fixture.
         let saved = dir.0.join("v0000000000000001/manifest.json");
         std::fs::write(&saved, manifest).unwrap();
         let index_before = std::fs::read(dir.0.join("index.json")).unwrap();

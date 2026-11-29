@@ -79,8 +79,6 @@ fn populated(count: usize, media: &[rad_media::NormalizedImage]) -> Candidate {
         .unwrap()
 }
 
-// Tiny deterministic synthetic PNGs; normalization and checksums are production code.
-// A one-pixel catalogue measures validation overhead, not real photographic decoding.
 fn synthetic_image(color: u8) -> rad_media::NormalizedImage {
     fn crc(bytes: &[u8]) -> u32 {
         let mut value = u32::MAX;
@@ -254,7 +252,6 @@ fn run(root: &Path, count: usize, with_media: bool) {
             destination
         );
     }
-    // Reopening checks that timings were not obtained by disabling durability/checksums.
     drop(store);
     if document_bytes.is_some() {
         let reopened = Store::open(&root.join(format!("{scenario}-{count}.sqlite3"))).unwrap();

@@ -368,10 +368,6 @@ fn publish_grant(path: &Path, nonce: &str, editor_pid: u32) -> Result<(), Error>
         file.write_all(&bytes)?;
         file.sync_all()?;
         std::fs::rename(&temporary, path)?;
-        // After publication the coordinator may accept this grant. Returning an
-        // error now would falsely tell the UI it can remain open or close normally.
-        // The runtime-directory grant is intentionally ephemeral across reboot;
-        // attempt directory durability without undoing the already-visible consent.
         if let Err(error) = File::open(parent).and_then(|directory| directory.sync_all()) {
             eprintln!("RAD update grant directory sync: {error}");
         }
@@ -1129,7 +1125,6 @@ fn ipc_creator(name: &str, namespace: &str) -> Option<u32> {
     (number <= i32::MAX as u32 && number > 0).then_some(number)
 }
 fn collect_ipc_opportunistically(state: &Path, runtime: Option<&Path>) {
-    // Maintenance failure is not an update failure and never emits a global notice.
     let uid = current_uid();
     let _ = collect_ipc_in(state, uid, &crate::cleanup::ProcessLiveness);
     if let Some(runtime) = runtime {

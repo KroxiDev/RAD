@@ -47,7 +47,9 @@ correlacionado si el parser acotado puede identificarla de forma inequívoca.
 Las opciones dinámicas pueden revelar el estado de aplicaciones externas. Consultarlas por
 tipo requiere Consulta global. La consulta por entidad aplica los permisos de esa entidad y
 combina las dependencias guardadas que aún acepta el esquema con los valores válidos del
-borrador. La consulta captura la identidad de la selección instalada para detectar un
-reemplazo antes del despacho. El runtime resuelve además la generación del proceso que
+borrador. El contexto solo expresa valores presentes. Cuando el usuario borra una
+dependencia guardada, el editor consulta por tipo para evitar que la consulta por entidad
+recupere el valor anterior. La consulta captura la identidad de la selección instalada
+para detectar un reemplazo antes del despacho. El runtime resuelve además la generación del proceso que
 atenderá la petición. Un reinicio con el mismo paquete y un cambio de paquete invalidan
 identificadores distintos.

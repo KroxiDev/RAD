@@ -233,8 +233,6 @@ fn prepared_source_survives_disconnect_expiry_and_uncertain_until_resolved() {
     let c = with_image(&store, key);
     let outcome = t.commit(&mut store, &c, 1, &id);
     assert!(matches!(outcome, rad_store::CommitOutcome::Applied { .. }));
-    // Lifecycle seam test, not a claim to induce SQLite failure here: Store's real
-    // uncertainty tests are preserved separately.
     t.resolved(
         &id,
         &rad_store::CommitOutcome::Uncertain {

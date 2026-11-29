@@ -14,8 +14,6 @@ use std::{
 const PLUGIN: &str = "org.rad.test.options";
 const REGISTERED_ORIGIN: &str = "https://github.com/owner/repo";
 
-// Measurement-only instrumentation: absent from production and silent unless
-// explicitly requested. Existing assertions remain the acceptance contract.
 #[cfg(test)]
 mod profile {
     use super::*;

@@ -158,7 +158,9 @@ mod serving {
 
     /// Holds SQLite's PENDING byte of `database` for as long as it lives, as another
     /// process with the file open for writing would: opening it then reports `Busy`.
-    struct Locked(#[allow(dead_code)] fs::File); // the lock lives as long as the file is open
+    struct Locked {
+        _file: fs::File,
+    }
     impl Locked {
         fn new(database: &Path) -> Self {
             use std::os::fd::AsRawFd;
@@ -173,7 +175,7 @@ mod serving {
                 libc::fcntl(file.as_raw_fd(), libc::F_SETLK, &lock)
             };
             assert_eq!(result, 0, "the lock must be taken");
-            Self(file)
+            Self { _file: file }
         }
     }
 

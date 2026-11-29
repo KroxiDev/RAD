@@ -494,7 +494,6 @@ fn inclusive_catalog_caps_are_not_confused_with_missing_references() {
                 }
             })
             .collect();
-        // This synthetic catalogue probes arithmetic only, not fictitious valid PNG payloads.
         let expected = if extra == 0 {
             PackageError::InvalidPackage
         } else {

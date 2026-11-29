@@ -57,9 +57,6 @@ fn main() {
             .spawn()
             .unwrap()
     });
-    // One option query runs at a time, as in the SDK: the others are refused at once with a
-    // small `busy` reply while the running one finishes when the host waits for it or when the
-    // output can no longer take its larger reply.
     let mut slow_query = None;
     let mut last_input = Instant::now();
     let mut options = 0;
@@ -143,7 +140,6 @@ fn main() {
                         message: large_choices(),
                     };
                     if unread_output() + encode(&large).unwrap().len() > 4096 {
-                        // Its reply no longer fits, while a `busy` one still would.
                         emit(large);
                     }
                     Message::Choices {

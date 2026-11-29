@@ -86,32 +86,33 @@ pub(super) fn paint_key(
     job.wrap.overflow_character = Some('…');
     let galley = painter.layout_job(job);
     let height = galley.size().y;
-    // A small key has less room than two rows need: keep them inside it.
-    let fit = |top: f32| top.min(rect.bottom() - height - 2. * unit).max(rect.top());
+    let clamp_text_top_to_key =
+        |top: f32| top.min(rect.bottom() - height - 2. * unit).max(rect.top());
     let (top, band) = match text_position {
         "top" => {
-            let top = fit(rect.top() + 2. * unit);
+            let top = clamp_text_top_to_key(rect.top() + 2. * unit);
             (top, Some((rect.top(), top + height + 3. * unit)))
         }
         "bottom" => {
-            let top = fit(rect.bottom() - height - 3. * unit);
+            let top = clamp_text_top_to_key(rect.bottom() - height - 3. * unit);
             (top, Some((top - 3. * unit, rect.bottom())))
         }
-        "above_image" => (fit(rect.top() + 2. * unit), None),
-        "below_image" => (fit(rect.top() + (96. - text_band) * unit), None),
+        "above_image" => (clamp_text_top_to_key(rect.top() + 2. * unit), None),
+        "below_image" => (
+            clamp_text_top_to_key(rect.top() + (96. - text_band) * unit),
+            None,
+        ),
         _ => {
             let top = rect.center().y - height / 2.;
             (top, Some((top - 3. * unit, top + height + 3. * unit)))
         }
     };
-    // The band dims what it lies over, so it comes in with the picture.
     let behind = picture.map_or(native_icon.map(|_| 1.), |(_, shown)| Some(shown));
     if text.band
         && let (Some((from, to)), Some(behind)) = (band, behind)
     {
         let band =
             egui::Rect::from_min_max(egui::pos2(rect.left(), from), egui::pos2(rect.right(), to));
-        // Square corners would poke out of the key where the band reaches its edge.
         let corners = CornerRadius {
             nw: if from <= rect.top() { KEY_RADIUS } else { 0 },
             ne: if from <= rect.top() { KEY_RADIUS } else { 0 },
@@ -210,7 +211,6 @@ impl App {
         };
         let columns = model.columns();
         let rows = model.rows();
-        // A tiled window can be narrower than the grid; every key must stay reachable.
         egui::ScrollArea::both().auto_shrink(false).show(ui, |ui| {
             let available = ui.available_size();
             let fit = |space: f32, count: usize| {
@@ -227,7 +227,6 @@ impl App {
             let area = (grid + egui::Vec2::splat(2. * MARGIN)).max(available);
             let (rect, _) = ui.allocate_exact_size(area, egui::Sense::hover());
             let origin = rect.min + (area - grid) / 2.;
-            // The keys sit in a body like the hardware's, so the grid reads as the device.
             let body = egui::Rect::from_min_size(origin, grid).expand(BEZEL);
             ui.painter().rect(
                 body,

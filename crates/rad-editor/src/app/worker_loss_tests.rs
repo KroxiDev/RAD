@@ -42,7 +42,6 @@ fn a_mutation_lost_with_its_worker_is_resolved_by_rereading_and_never_repeated()
     let mut app = app();
     let seen = Arc::new(Mutex::new(Vec::new()));
     let record = seen.clone();
-    // Replacement workers record what they are given, and reach the runtime for real.
     app.worker_respawn = Respawner::new(move || {
         let record = record.clone();
         Worker::spawn(move |job: Job| {

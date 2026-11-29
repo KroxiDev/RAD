@@ -81,6 +81,11 @@ Actualizaciones, sin consulta de red automática. Si falla la reapertura, el
 diagnóstico persiste y la recuperación manual no borra configuración ni credenciales.
 No se promete rollback: una migración de datos no se revierte con un downgrade.
 
+El consentimiento se hace efectivo cuando el editor publica el permiso en el
+directorio de ejecución. Desde ese momento el coordinador puede iniciar el
+relevo. Si después falla la sincronización del directorio, el editor registra el
+error y continúa el relevo con el permiso efímero ya publicado.
+
 La confianza inicial consiste en descargar del repositorio oficial por HTTPS y
 comprobar el nombre del origen. No hay renovación de claves en este modelo;
 introducir firmas independientes requerirá una nueva decisión y un bootstrap
@@ -110,7 +115,8 @@ conservadoramente, sin señales de terminación.
 La limpieza es local, acotada y oportunista dentro de trabajos del actualizador;
 no introduce red, temporizadores ni mensajes globales. Nunca elimina
 `operation.json`, diagnósticos finales, configuración, vault, plugins, backups o
-artefactos de compilación. Un fallo de mantenimiento no se confunde con éxito de
-una actualización ni autoriza matar procesos o borrar el lock de pacman.
+artefactos de compilación. Si falla la limpieza, la actualización conserva el
+resultado de la instalación. Un fallo de mantenimiento tampoco autoriza matar
+procesos o borrar el lock de pacman.
 
 El ensamblado del paquete usa un directorio de staging neutro para evitar grabar rutas personales en BUILDINFO. Cargo compila en el disco del checkout, fuera de ese staging.

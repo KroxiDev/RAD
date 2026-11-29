@@ -78,7 +78,6 @@ fn row(ui: &mut egui::Ui, look: &Look, badge: Badge<'_>, name: &str, drag: Drag)
         let square =
             egui::Rect::from_center_size(middle + egui::vec2(17., 0.), egui::Vec2::splat(22.));
         painter.rect_filled(square, CornerRadius::same(5), look.raised);
-        // The badge stays quiet: the name is what the eye looks for.
         match badge {
             Badge::Glyph(glyph) => {
                 painter.text(

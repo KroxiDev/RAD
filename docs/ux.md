@@ -89,6 +89,9 @@ Referencia en español; el catálogo inglés usa sus equivalentes.
 - **Plugins.** Los oficiales se instalan desde una lista, con un botón; uno de
   terceros, pegando su enlace de GitHub. Actualizar usa el origen registrado. Mientras
   un plugin funcione, no se muestran mensajes.
+- **Rejilla de teclas.** El inspector cede altura para que se vean las filas del
+  deck. Si la ventana es demasiado pequeña, el desplazamiento permite llegar a
+  cualquier tecla.
 - **Paleta de acciones.** Las nativas se reúnen en «RAD»: Carpeta, Esperar,
   Suspender, Brillo y Abrir aplicación. «Aplicaciones» conserva los accesos directos y
   empieza colapsado. Cada plugin tiene su propio grupo con sus acciones y visuales;

@@ -645,7 +645,6 @@ mod lease_tests {
         }
         let paths: Vec<PathBuf> =
             serde_json::from_slice(&fs::read(root.join("paths.json")).unwrap()).unwrap();
-        // Only this private fixture root is collected, never the machine's /tmp.
         let uid = current_uid();
         let report =
             crate::cleanup::collect_in(&root, uid, &crate::cleanup::ProcessLiveness).unwrap();
