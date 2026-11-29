@@ -251,8 +251,7 @@ fn private_directory(path: &Path) -> bool {
             return false;
         }
     }
-    // SAFETY: geteuid has no arguments, pointer access or side effects.
-    let uid = unsafe { libc::geteuid() };
+    let uid = rustix::process::geteuid().as_raw();
     std::fs::symlink_metadata(path).is_ok_and(|m| m.uid() == uid && m.mode() & 0o077 == 0)
 }
 

@@ -1,10 +1,10 @@
 mod support;
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
     fs,
     io::{Read, Write},
-    os::fd::AsRawFd,
     process::{Child, ChildStdin, ChildStdout, Command, Stdio},
     sync::{
         Arc,
@@ -82,14 +82,13 @@ impl Process {
         let end = Instant::now() + within;
         loop {
             let left = end.checked_duration_since(Instant::now())?;
-            let mut poll = libc::pollfd {
-                fd: self.stdout.as_raw_fd(),
-                events: libc::POLLIN,
-                revents: 0,
+            let mut fds = [PollFd::new(&self.stdout, PollFlags::IN)];
+            let millis = left.as_millis().clamp(1, i32::MAX as u128) as i64;
+            let timeout = Timespec {
+                tv_sec: millis / 1000,
+                tv_nsec: (millis % 1000) * 1_000_000,
             };
-            // SAFETY: `poll` points to one valid `pollfd` for the duration of the call.
-            let ready = unsafe { libc::poll(&mut poll, 1, left.as_millis().max(1) as i32) };
-            if ready <= 0 {
+            if !poll(&mut fds, Some(&timeout)).is_ok_and(|ready| ready > 0) {
                 continue;
             }
             let frame = self.recv()?;

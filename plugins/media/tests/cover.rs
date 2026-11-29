@@ -4,9 +4,9 @@ use image::{
     codecs::{jpeg::JpegEncoder, png::PngEncoder},
 };
 use rad_plugin_media::cover::{CoverError, SIZE, jpeg_hex, jpeg_hex_from_url, path_of};
+use rustix::fs::{CWD, Mode, mkfifoat};
 use std::{
     fs,
-    os::unix::ffi::OsStrExt,
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
@@ -193,9 +193,7 @@ fn files_that_are_not_regular_files_are_never_read() {
         "a device"
     );
     let fifo = dir.join("pipe");
-    let name = std::ffi::CString::new(fifo.as_os_str().as_bytes()).unwrap();
-    // SAFETY: `name` is a valid NUL-terminated path.
-    assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+    mkfifoat(CWD, &fifo, Mode::RUSR | Mode::WUSR).unwrap();
     let (sender, receiver) = std::sync::mpsc::channel();
     let path = fifo.clone();
     std::thread::spawn(move || sender.send(jpeg_hex(&path)));
