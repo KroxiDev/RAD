@@ -481,26 +481,23 @@ mod credential_tests {
     #[test]
     fn expired_dispatch_never_invokes_after_a_valid_late_credentials_ack() {
         const DISPATCH_DEADLINE_MS: u64 = 1;
+        const OPTIONS_BUDGET_MS: u64 = 1_000;
         let plugin = "org.rad.test.credentials.deferred";
         let (mut actor, mut plugins, button, generation) = setup(plugin);
         let mut intent = run(&mut actor, button);
         intent.deadline_ms = DISPATCH_DEADLINE_MS;
         plugins.submit(&actor, &intent).unwrap();
         plugins.sync_credentials(&actor, &[]);
+        let pump_now_ms = intent.deadline_ms;
         assert_eq!(
-            plugins.pump(&mut actor, DISPATCH_DEADLINE_MS).unwrap(),
+            plugins.pump(&mut actor, pump_now_ms).unwrap(),
             [(intent.id, Completion::Failed(Failure::ServiceUnavailable))]
         );
         let end = Instant::now() + Duration::from_secs(3);
         while plugins.host.credentials_state(plugin, generation, 1)
             != Some(rad_plugin_host::CredentialState::Applied)
         {
-            assert!(
-                plugins
-                    .pump(&mut actor, DISPATCH_DEADLINE_MS)
-                    .unwrap()
-                    .is_empty()
-            );
+            assert!(plugins.pump(&mut actor, pump_now_ms).unwrap().is_empty());
             assert!(Instant::now() < end);
             std::thread::sleep(Duration::from_millis(1));
         }
@@ -518,17 +515,12 @@ mod credential_tests {
                         values: serde_json::Map::new(),
                     },
                 },
-                DISPATCH_DEADLINE_MS + 1000,
+                pump_now_ms + OPTIONS_BUDGET_MS,
                 Some(1),
             )
             .unwrap();
         let outcome = loop {
-            assert!(
-                plugins
-                    .pump(&mut actor, DISPATCH_DEADLINE_MS)
-                    .unwrap()
-                    .is_empty()
-            );
+            assert!(plugins.pump(&mut actor, pump_now_ms).unwrap().is_empty());
             if let Some((got, outcome)) = plugins.host.take_options() {
                 assert_eq!(got, key);
                 break outcome;
@@ -548,7 +540,7 @@ mod credential_tests {
         );
         plugins.host.shutdown();
         while plugins.host.resources().0 > 0 {
-            plugins.pump(&mut actor, DISPATCH_DEADLINE_MS).unwrap();
+            plugins.pump(&mut actor, pump_now_ms).unwrap();
             assert!(Instant::now() < end);
             std::thread::sleep(Duration::from_millis(1));
         }
