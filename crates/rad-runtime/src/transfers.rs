@@ -28,7 +28,6 @@ pub enum Error {
     DocumentLimit,
 }
 impl Error {
-    /// The wire code of the failure.
     pub(crate) fn wire_code(self) -> &'static str {
         match self {
             Self::NotAllowed => "permission_denied",

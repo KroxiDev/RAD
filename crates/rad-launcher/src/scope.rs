@@ -49,7 +49,6 @@ pub(crate) fn isolate_stderr() -> std::io::Result<()> {
     Ok(())
 }
 
-/// Write one diagnostic line; best effort, never blocks launch results.
 fn report(desktop_id: &str, reason: &str) {
     let Some(mut file) = DIAGNOSTICS.get() else {
         return;

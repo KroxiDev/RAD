@@ -1,5 +1,7 @@
 pub const VERSION: u8 = 1;
 pub const CLI_VERSION: u8 = 1;
+pub const MAX_BUTTON_ACTIONS: usize = 20;
+pub const MAX_WAIT_MS: u64 = 600_000;
 mod request;
 mod strict;
 pub use request::*;

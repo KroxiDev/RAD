@@ -76,7 +76,7 @@ impl LinkedAction {
     }
     pub fn publish<P: Port>(&self, session: &mut Session<P>) -> Result<Response, Error> {
         let view = inspect(session, &self.button, None)?;
-        if view.appearance.is_none() || view.actions.len() > 20 {
+        if view.appearance.is_none() || view.actions.len() > rad_api::MAX_BUTTON_ACTIONS {
             return Err(Error::protocol());
         }
         let current = view.plugin.map(source);

@@ -243,8 +243,6 @@ fn same_revision(data: &Value, revision: &str) -> Result<(), Error> {
     }
     Ok(())
 }
-/// The runtime's per-button action limit; a longer list comes from a broken peer.
-const MAX_ACTIONS: usize = 20;
 #[derive(Debug, Clone)]
 pub struct Inspection {
     pub button: Value,
@@ -258,7 +256,7 @@ impl<P: Port> Session<P> {
         else {
             return Err(Error::protocol());
         };
-        if view.actions.len() > MAX_ACTIONS {
+        if view.actions.len() > rad_api::MAX_BUTTON_ACTIONS {
             return Err(Error::protocol());
         }
         let button = serde_json::to_value(view.entity).map_err(|_| Error::protocol())?;

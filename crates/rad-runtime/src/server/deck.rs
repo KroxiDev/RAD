@@ -104,8 +104,6 @@ impl Server {
         self.pump_deck()?;
         self.settle_deck()
     }
-    /// What clients see of the deck. A deck that could not be had is `Inaccessible`, not
-    /// `Disabled`: the user asked for it.
     pub(super) fn deck_state(&self) -> rad_api::DeckState {
         use rad_api::DeckState;
         if self.deck.is_none() && !self.deck_inaccessible {
@@ -149,8 +147,6 @@ impl Server {
         }
         Ok(())
     }
-    /// Records a change of what the deck is, not each report: a flapping cable costs one
-    /// event per change, and a repeated state none.
     fn note_deck(&mut self, before: (bool, bool)) {
         let after = (self.deck_connected, self.deck_inaccessible);
         if after == before {

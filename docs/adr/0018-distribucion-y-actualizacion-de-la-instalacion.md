@@ -54,6 +54,10 @@ no solo Latest; se excluyen draft, prerelease y versiones semánticas prerelease
 La revisión se compara con `vercmp` de Arch, también para `-1 → -2`. Límites de
 páginas, bytes, redirecciones y tiempo fallan explícitamente si impiden decidir.
 Las URLs y cada redirección se restringen a HTTPS y hosts oficiales previstos.
+La descarga limita los bytes mientras los escribe en un archivo privado, incluso
+si el servidor omite `Content-Length`. Por eso el
+[paquete](../../packaging/arch/PKGBUILD.in) exige una versión de curl que aplique
+`--max-filesize` durante la transferencia.
 
 Solo `rad-update-installer` obtiene privilegios mediante pkexec y autorización por
 operación, nunca una contraseña en RAD ni un ejecutor genérico como root. Debido a

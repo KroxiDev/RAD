@@ -127,7 +127,6 @@ pub(crate) struct ConnectionFailures {
 }
 impl ConnectionFailures {
     pub const INTERVAL_MS: u64 = 60_000;
-    /// Adds `count` new failures seen at monotonic `now_ms`; the total to report, if due.
     pub fn note(&mut self, count: u64, now_ms: u64) -> Option<u64> {
         self.unreported = self.unreported.saturating_add(count);
         let due = self

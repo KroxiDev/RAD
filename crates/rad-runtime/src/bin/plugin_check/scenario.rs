@@ -42,20 +42,9 @@ pub struct Visual {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Pressure {
-    /// Index in options: only this explicitly repeatable query is replayed.
-    Options {
-        index: usize,
-        safe_to_repeat: bool,
-    },
-    /// Repeated subscribe/unsubscribe to this explicitly safe source.
-    Visual {
-        index: usize,
-        safe_to_repeat: bool,
-    },
-    Action {
-        index: usize,
-        safe_to_repeat: bool,
-    },
+    Options { index: usize, safe_to_repeat: bool },
+    Visual { index: usize, safe_to_repeat: bool },
+    Action { index: usize, safe_to_repeat: bool },
 }
 fn press() -> Gesture {
     Gesture::Press

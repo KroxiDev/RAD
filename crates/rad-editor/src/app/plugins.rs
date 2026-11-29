@@ -10,7 +10,6 @@ use serde_json::Value;
 use serde_json::json;
 use std::collections::BTreeMap;
 const LIST_WIDTH: f32 = 280.;
-/// How long after the board changes a plugin face may be missing before it reads unavailable.
 const PENDING_FACE: std::time::Duration = std::time::Duration::from_secs(1);
 #[derive(Default)]
 pub(super) struct PluginUi {
@@ -81,7 +80,6 @@ impl PluginUi {
             self.form = Some((target, loaded));
         }
     }
-    /// The texts of the plugin that owns `type_key` (an action or visual key, or a plugin id).
     pub fn texts(&self, type_key: &str) -> crate::plugins::PluginTexts {
         let plugin = crate::plugins::plugin_id(type_key).unwrap_or(type_key);
         self.catalog
@@ -333,8 +331,6 @@ fn version(v: &Value) -> String {
     }
     format!("{}.{}.{}", v["major"], v["minor"], v["patch"])
 }
-/// What the list and the detail call a plugin: an official one by its name, any other by
-/// the name it declares or the last part of its ID.
 pub(super) fn plugin_name(
     item: &Value,
     es: impl Into<crate::preferences::Language> + Copy,
@@ -855,8 +851,6 @@ impl App {
             self.form_leave.reset();
         }
     }
-    /// The Plugins section of the settings: the installed plugins on the left, the chosen
-    /// one (or «Add plugin») on the right.
     pub(super) fn plugin_settings(&mut self, ui: &mut egui::Ui, look: &Look) {
         operation_progress(ui, &self.plugins.status, self.es);
         let idle = self.plugins.can_administer(self.connected);
