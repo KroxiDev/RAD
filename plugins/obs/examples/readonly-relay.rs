@@ -33,6 +33,11 @@ fn allowed_request(frame: &Value) -> Option<(&str, &str)> {
 }
 
 use base64::{Engine, engine::general_purpose::STANDARD};
+use rustix::{
+    event::{PollFd, PollFlags, Timespec, poll},
+    io::ioctl_fionbio,
+    process::{self, DumpableBehavior, Resource, Rlimit, Signal},
+};
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
@@ -40,7 +45,7 @@ use std::{
     io::{self, Read, Write},
     net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream},
     os::{
-        fd::{AsRawFd, RawFd},
+        fd::{AsFd, BorrowedFd},
         unix::{
             fs::{MetadataExt, PermissionsExt},
             process::{CommandExt, parent_id},
@@ -407,13 +412,13 @@ enum ControlCommand {
     Snapshot,
     Finish,
 }
-struct Control {
-    fd: RawFd,
+struct Control<'fd> {
+    fd: BorrowedFd<'fd>,
     buffered: Vec<u8>,
     ended: bool,
 }
-impl Control {
-    fn new(fd: RawFd) -> Self {
+impl<'fd> Control<'fd> {
+    fn new(fd: BorrowedFd<'fd>) -> Self {
         Self {
             fd,
             buffered: Vec::new(),
@@ -425,27 +430,15 @@ impl Control {
         if self.ended {
             return Ok(vec![ControlCommand::Finish]);
         }
-        let mut poll = libc::pollfd {
-            fd: self.fd,
-            events: libc::POLLIN,
-            revents: 0,
-        };
-        // SAFETY: borrowed live controller fd, initialized pollfd, no pointers escape.
-        if unsafe { libc::poll(&mut poll, 1, 0) } < 0 {
-            return Err("control_poll");
-        }
-        if poll.revents != 0 {
+        let mut fds = [PollFd::new(&self.fd, PollFlags::IN)];
+        if poll(&mut fds, Some(&Timespec::default())).map_err(|_| "control_poll")? != 0 {
             let mut bytes = [0u8; 128];
-            // SAFETY: readiness was observed; bytes is writable and bounded.
-            let n = unsafe { libc::read(self.fd, bytes.as_mut_ptr().cast(), bytes.len()) };
-            if n < 0 {
-                return Err("control_read");
-            }
+            let n = rustix::io::read(self.fd, &mut bytes).map_err(|_| "control_read")?;
             if n == 0 {
                 self.ended = true;
                 return Ok(vec![ControlCommand::Finish]);
             }
-            self.buffered.extend_from_slice(&bytes[..n as usize]);
+            self.buffered.extend_from_slice(&bytes[..n]);
             if self.buffered.len() > 256 {
                 return Err("control_limit");
             }
@@ -462,52 +455,28 @@ impl Control {
     }
 }
 fn wait(
-    control: &Control,
+    control: &Control<'_>,
     listener: Option<&TcpListener>,
     session: Option<&Session>,
     timeout: Duration,
 ) -> Result<()> {
-    let mut fds = vec![libc::pollfd {
-        fd: control.fd,
-        events: libc::POLLIN,
-        revents: 0,
-    }];
+    let mut fds = vec![PollFd::new(&control.fd, PollFlags::IN)];
     if let Some(listener) = listener {
-        fds.push(libc::pollfd {
-            fd: listener.as_raw_fd(),
-            events: libc::POLLIN,
-            revents: 0,
-        });
+        fds.push(PollFd::new(listener, PollFlags::IN));
     }
     if let Some(session) = session {
-        for fd in [
-            session.front.get_ref().as_raw_fd(),
-            session.upstream.get_ref().as_raw_fd(),
-        ] {
-            fds.push(libc::pollfd {
-                fd,
-                events: libc::POLLIN,
-                revents: 0,
-            });
-        }
+        fds.push(PollFd::new(session.front.get_ref(), PollFlags::IN));
+        fds.push(PollFd::new(session.upstream.get_ref(), PollFlags::IN));
     }
-    // SAFETY: all descriptors remain borrowed/alive throughout the bounded poll.
-    if unsafe {
-        libc::poll(
-            fds.as_mut_ptr(),
-            fds.len() as _,
-            timeout.as_millis().min(100) as _,
-        )
-    } < 0
-    {
-        return Err("socket_poll");
-    }
+    let timeout =
+        Timespec::try_from(timeout.min(Duration::from_millis(100))).map_err(|_| "socket_poll")?;
+    poll(&mut fds, Some(&timeout)).map_err(|_| "socket_poll")?;
     Ok(())
 }
 fn relay(
     port: u16,
     password: Zeroizing<String>,
-    control: &mut Control,
+    control: &mut Control<'_>,
     duration: Duration,
     emit: &mut dyn FnMut(Value) -> Result<()>,
 ) -> Result<Counts> {
@@ -591,7 +560,7 @@ impl Drop for Prompt {
 }
 fn capture_password(
     mut command: Command,
-    control: &mut Control,
+    control: &mut Control<'_>,
     timeout: Duration,
 ) -> Result<Zeroizing<String>> {
     command
@@ -618,15 +587,11 @@ fn capture_password(
 }
 fn capture_prompt(
     mut prompt: Prompt,
-    control: &mut Control,
+    control: &mut Control<'_>,
     timeout: Duration,
 ) -> Result<Zeroizing<String>> {
     let mut stdout = prompt.child.stdout.take().ok_or("prompt_failed")?;
-    let fd = stdout.as_raw_fd();
-    // SAFETY: fcntl operates on the owned stdout pipe; no flags of controller are changed.
-    if unsafe { libc::fcntl(fd, libc::F_SETFL, libc::O_NONBLOCK) } < 0 {
-        return Err("prompt_failed");
-    }
+    ioctl_fionbio(&stdout, true).map_err(|_| "prompt_failed")?;
     let deadline = Instant::now() + timeout;
     let mut secret = Zeroizing::new(Vec::<u8>::new());
     loop {
@@ -681,7 +646,7 @@ fn private_root(path: &Path) -> Result<()> {
         || canonical != path
         || !canonical.starts_with(base)
         || !metadata.is_dir()
-        || metadata.uid() != unsafe { libc::geteuid() }
+        || metadata.uid() != process::geteuid().as_raw()
         || metadata.permissions().mode() & 0o777 != 0o700
     {
         return Err("invalid_root");
@@ -692,25 +657,18 @@ fn harden(parent: u32) -> Result<()> {
     if parent == 0 || parent_id() != parent {
         return Err("controller_identity");
     }
-    let limit = libc::rlimit {
-        rlim_cur: 0,
-        rlim_max: 0,
+    let limit = Rlimit {
+        current: Some(0),
+        maximum: Some(0),
     };
-    // SAFETY: process-local hardening and a valid initialized limit structure.
-    if unsafe { libc::setrlimit(libc::RLIMIT_CORE, &limit) } < 0
-        || unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0) } < 0
-        || unsafe { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) } < 0
-        || parent_id() != parent
-    {
+    process::setrlimit(Resource::Core, limit).map_err(|_| "hardening_failed")?;
+    process::set_dumpable_behavior(DumpableBehavior::NotDumpable)
+        .map_err(|_| "hardening_failed")?;
+    process::set_parent_process_death_signal(Some(Signal::KILL)).map_err(|_| "hardening_failed")?;
+    if parent_id() != parent {
         return Err("hardening_failed");
     }
-    let flags = unsafe { libc::fcntl(libc::STDOUT_FILENO, libc::F_GETFL) };
-    if flags < 0
-        || unsafe { libc::fcntl(libc::STDOUT_FILENO, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0
-    {
-        return Err("hardening_failed");
-    }
-    Ok(())
+    ioctl_fionbio(io::stdout(), true).map_err(|_| "hardening_failed")
 }
 fn output(value: Value) -> Result<()> {
     let bytes = format!("{value}\n");
@@ -718,34 +676,23 @@ fn output(value: Value) -> Result<()> {
         return Err("output_limit");
     }
     let deadline = Instant::now() + IO_TIMEOUT;
+    let stdout = io::stdout();
+    let timeout = Timespec::try_from(Duration::from_millis(20)).map_err(|_| "output_closed")?;
+    let mut fds = [PollFd::new(&stdout, PollFlags::OUT)];
     let mut sent = 0;
     while sent < bytes.len() {
         if Instant::now() >= deadline {
             return Err("output_closed");
         }
-        let mut ready = libc::pollfd {
-            fd: libc::STDOUT_FILENO,
-            events: libc::POLLOUT,
-            revents: 0,
-        };
-        // SAFETY: borrowed stdout, initialized bounded poll and live byte slice.
-        if unsafe { libc::poll(&mut ready, 1, 20) } < 0 {
-            return Err("output_closed");
-        }
-        if ready.revents == 0 {
+        if poll(&mut fds, Some(&timeout)).map_err(|_| "output_closed")? == 0 {
             continue;
         }
-        let n = unsafe {
-            libc::write(
-                libc::STDOUT_FILENO,
-                bytes[sent..].as_ptr().cast(),
-                bytes.len() - sent,
-            )
-        };
-        if n <= 0 {
+        let n =
+            rustix::io::write(&stdout, &bytes.as_bytes()[sent..]).map_err(|_| "output_closed")?;
+        if n == 0 {
             return Err("output_closed");
         }
-        sent += n as usize;
+        sent += n;
     }
     Ok(())
 }
@@ -769,7 +716,8 @@ fn run() -> Result<()> {
                 .parse()
                 .map_err(|_| "invalid_arguments")?;
             harden(parent)?;
-            let mut control = Control::new(io::stdin().as_raw_fd());
+            let stdin = io::stdin();
+            let mut control = Control::new(stdin.as_fd());
             let (port, password) = if mode == "--real" {
                 let mut prompt = Command::new("/usr/bin/zenity");
                 prompt.args(["--password", "--title", "RAD · medición OBS (solo lectura)"]);
@@ -973,7 +921,7 @@ mod gate {
                 relay(
                     upstream,
                     password,
-                    &mut Control::new(reader.as_raw_fd()),
+                    &mut Control::new(reader.as_fd()),
                     Duration::from_secs(10),
                     &mut |v| emit.try_send(v).map_err(|_| "gate_output"),
                 )
@@ -1291,7 +1239,7 @@ mod tests {
         command.arg("fixture-password\n");
         let password = capture_password(
             command,
-            &mut Control::new(reader.as_raw_fd()),
+            &mut Control::new(reader.as_fd()),
             Duration::from_secs(1),
         )
         .unwrap();
@@ -1304,18 +1252,20 @@ mod tests {
             .stderr(Stdio::null())
             .spawn()
             .unwrap();
-        let id = child.id();
+        let pid = process::Pid::from_child(&child);
         drop(writer);
         assert!(
             capture_prompt(
                 Prompt { child },
-                &mut Control::new(reader.as_raw_fd()),
+                &mut Control::new(reader.as_fd()),
                 Duration::from_secs(1)
             )
             .is_err()
         );
-        assert_eq!(unsafe { libc::kill(id as i32, 0) }, -1);
-        assert_eq!(io::Error::last_os_error().raw_os_error(), Some(libc::ESRCH));
+        assert_eq!(
+            process::test_kill_process(pid),
+            Err(rustix::io::Errno::SRCH)
+        );
     }
     #[test]
     fn prompt_timeout_and_user_cancel_are_bounded_and_never_a_password() {
@@ -1326,7 +1276,7 @@ mod tests {
         assert!(
             capture_password(
                 command,
-                &mut Control::new(reader.as_raw_fd()),
+                &mut Control::new(reader.as_fd()),
                 Duration::from_millis(25)
             )
             .is_err()
@@ -1335,7 +1285,7 @@ mod tests {
         assert!(
             capture_password(
                 Command::new("/usr/bin/false"),
-                &mut Control::new(reader.as_raw_fd()),
+                &mut Control::new(reader.as_fd()),
                 Duration::from_secs(1)
             )
             .is_err()

@@ -358,7 +358,6 @@ impl Server {
             self.events.record_all(native.take_events());
         }
     }
-    /// Pumps plugins and the launcher; `true` when that changed something (see `Native::pump`).
     fn pump_native(&mut self) -> Result<bool, RuntimeError> {
         let Some(native) = &mut self.native else {
             return Ok(false);
@@ -545,7 +544,6 @@ impl Server {
             .ok_or("service_unavailable")?;
         crate::catalog::page(entries, context.connection, query, scope, cursor)
     }
-    /// Most rounds `settle` runs before yielding to the rest of the turn.
     const SETTLE_ROUNDS: usize = 8;
     /// Runs the steps that feed each other (credential results, plugin pump, plugin
     /// administrator, visuals) until none of them advances, so the turn does not depend on

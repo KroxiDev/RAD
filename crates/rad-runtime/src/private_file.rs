@@ -9,7 +9,6 @@ pub(crate) fn invalid() -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, "invalid private file")
 }
 
-/// `Ok(None)` when absent. A symlink, a non-regular file or more than `limit` bytes is invalid.
 pub(crate) fn read_bounded(path: &Path, limit: u64) -> io::Result<Option<Vec<u8>>> {
     match fs::symlink_metadata(path) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -27,7 +26,6 @@ pub(crate) fn read_bounded(path: &Path, limit: u64) -> io::Result<Option<Vec<u8>
     Ok(Some(bytes))
 }
 
-/// Publishes `bytes` as `directory/name` with mode 0600: a synced staging file, then rename.
 pub(crate) fn write_atomic(directory: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
     use std::os::unix::fs::OpenOptionsExt;
     if !directory.is_absolute() {

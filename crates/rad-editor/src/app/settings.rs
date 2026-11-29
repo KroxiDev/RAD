@@ -13,7 +13,6 @@ use eframe::egui;
 use serde_json::json;
 use std::path::PathBuf;
 
-/// Widest the settings grow: wider, the eye loses the line between a label and its value.
 const WIDTH: f32 = 640.;
 const LABEL: f32 = 170.;
 
@@ -42,8 +41,6 @@ impl App {
     fn general_unapplied(&self) -> bool {
         !self.status["settings"].is_null() && self.settings != self.status["settings"]
     }
-    /// What leaving the settings would lose: the General draft, a plugin's settings or a
-    /// password being typed.
     pub(super) fn settings_unapplied(&self) -> bool {
         let form = self
             .plugins
@@ -55,7 +52,6 @@ impl App {
             || ((form.is_some() || self.plugins.dependency_credentials.is_some())
                 && self.credentials.editing())
     }
-    /// Back or Esc: to the keys, unless something unapplied makes the screen ask first.
     pub(super) fn leave_settings(&mut self) {
         if self.navigation.screen() == Screen::Settings(Section::Updates) {
             if self.updates.relaying() {
@@ -75,7 +71,6 @@ impl App {
         self.navigation.discard();
         self.settings_closed();
     }
-    /// Nothing of the settings outlives their screen.
     fn settings_closed(&mut self) {
         self.updates.leave();
         self.update_outcome_asked = false;
@@ -233,7 +228,6 @@ impl App {
             }
         }
     }
-    /// RAD's own recent events, read on request: technical, so they live in Advanced.
     fn runtime_log_ui(&mut self, ui: &mut egui::Ui) {
         if self.connected
             && !self.worker.busy()

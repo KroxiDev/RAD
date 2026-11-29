@@ -11,8 +11,6 @@ pub enum Invocation {
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InvalidArguments;
-/// The runtime's per-button action limit, checked here only to fail early.
-const MAX_ACTIONS: usize = 20;
 pub fn parse(args: &[String]) -> Result<Invocation, InvalidArguments> {
     if args.len() == 1 && args[0] == "--help" {
         return Ok(Invocation::Help);
@@ -85,7 +83,7 @@ pub fn parse(args: &[String]) -> Result<Invocation, InvalidArguments> {
             }
             let indices: Vec<usize> =
                 serde_json::from_str(indices).map_err(|_| InvalidArguments)?;
-            if indices.len() > MAX_ACTIONS {
+            if indices.len() > rad_api::MAX_BUTTON_ACTIONS {
                 return Err(InvalidArguments);
             }
             let mut sorted = indices.clone();

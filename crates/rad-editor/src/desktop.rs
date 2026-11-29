@@ -5,7 +5,6 @@ use std::{
 };
 
 const TEMPLATE: &str = include_str!("../../../packaging/io.github.KroxiDev.RAD.desktop");
-/// Size of the installed icon, a standard `hicolor` directory.
 const ICON_SIZE: u32 = 256;
 
 /// `$XDG_DATA_HOME`, or `$HOME/.local/share`. Like the XDG rules, a relative or empty

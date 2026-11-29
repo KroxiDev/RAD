@@ -54,7 +54,6 @@ impl Drop for Sandbox {
     }
 }
 
-/// Never leaves a runtime behind, whatever the test does.
 struct Running(Child);
 impl Drop for Running {
     fn drop(&mut self) {

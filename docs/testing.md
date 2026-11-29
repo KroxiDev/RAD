@@ -99,8 +99,20 @@ verificado: una suite verde no certifica hardware real ni todas las distribucion
 
 El gate completo ejecuta `python3 -B scripts/comment_lint.py`. Compara cada
 comentario con los de la misma ruta en la base de Git y admite sus eliminaciones.
-Rechaza textos nuevos, sustituciones y repeticiones adicionales. Los renombres
-que Git reconoce conservan su procedencia. Un archivo nuevo parte de cero.
+Rechaza textos nuevos, sustituciones y repeticiones adicionales, con tres
+excepciones automáticas según el [ADR 0027](adr/0027-politica-de-comentarios.md).
+
+- En Rust se admite un comentario de línea que empieza con `// SAFETY:` y sus
+  continuaciones `//` si la siguiente línea de código contiene la palabra clave
+  `unsafe`. Esto comprende bloques, funciones, implementaciones, declaraciones
+  externas y atributos `#[unsafe(...)]`.
+- En `.github/workflows/*.yml` se admite el comentario final `# vX.Y.Z` en una
+  línea `uses:` que fija una Action o subacción por su SHA completo.
+- En los archivos Rust de `plugins/sdk/src/` y `crates/rad-plugin-contract/src/`
+  se admiten las líneas rustdoc `///` y `//!`.
+
+El inventario incluye los tres casos. Los renombres que Git reconoce conservan
+su procedencia. Un archivo nuevo parte de cero.
 Localmente usa el ancestro común de HEAD y `origin/beta`; para otra rama de
 destino, o un clon sin esa referencia, usa `--base <commit>` o exporta
 `RAD_COMMENT_BASE` al ejecutar el gate. La CI usa la base de la PR y, en un

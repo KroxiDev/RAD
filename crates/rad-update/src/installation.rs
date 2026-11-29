@@ -188,7 +188,6 @@ pub fn managed() -> Result<bool, Error> {
     )?;
     Ok(output.code == Some(0) && output.stdout.trim() == crate::current_release()?.package)
 }
-/// Refuses symlink final components and opens only a regular private file owned by `uid`.
 pub(crate) fn private_file(path: &Path, uid: u32) -> Result<std::fs::File, Error> {
     use std::os::unix::fs::MetadataExt;
     let file = std::fs::OpenOptions::new()

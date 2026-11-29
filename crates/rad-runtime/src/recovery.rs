@@ -79,7 +79,6 @@ impl Recovery {
     pub fn cause(&self) -> RecoveryCause {
         self.diagnosis.cause
     }
-    /// What the Editor may ask for; «Ver detalles» is always there.
     fn actions(&self) -> Vec<RecoveryAction> {
         match self.diagnosis.cause {
             RecoveryCause::Unreadable => vec![

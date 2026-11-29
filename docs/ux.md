@@ -113,7 +113,9 @@ Referencia en español; el catálogo inglés usa sus equivalentes.
 - **Menú Imagen.** Sus opciones (Biblioteca de iconos, Usar icono de la app,
   Importar y Quitar imagen) se ven como botones desde el primer momento, no como
   texto que solo se distingue al pasar el puntero; Quitar imagen usa el estilo
-  de acción destructiva.
+  de acción destructiva. Importar o quitar una imagen se aplica al guardar la tecla.
+  Si falta el icono de la aplicación, la tecla conserva su apariencia. El editor avisa
+  cuando el usuario pidió el icono y omite el aviso en la búsqueda automática.
 - **Biblioteca de iconos.** En Imagen → Biblioteca de iconos (apariencia manual),
   200 iconos Phosphor regulares se buscan por nombres y etiquetas en español o
   inglés y se recorren por grupos. El panel sustituye temporalmente la paleta
@@ -163,14 +165,18 @@ Referencia en español; el catálogo inglés usa sus equivalentes.
   que aún no llegó aparece en el editor con un fundido de 0,15 s, junto con las
   demás; en el Stream Deck, todas a la vez y nunca marcadas como no disponibles
   mientras cargan. Al seleccionar una tecla, su panel aparece con un fundido corto
-  y dice «Cargando…» solo si tarda más de 0,4 s.
+  y dice «Cargando…» solo si tarda más de 0,4 s. Tras un cambio de tablero, el
+  editor espera un segundo antes de marcar como no disponible un visual de plugin
+  cuya primera lectura todavía no llegó.
   Una actualización de otra parte de la configuración conserva el borrador de la
   tecla seleccionada y actualiza sus campos intactos contra la nueva lectura.
   Los campos editados localmente se conservan aunque también cambien fuera del
   editor; los parámetros de cada acción se comparan por separado. Deshacer o
   rehacer confirmado reemplaza el borrador con el resultado del historial.
 - **Borrar.** La papelera del panel o Supr borran la tecla seleccionada, o la
-  carpeta a la que entra, sin confirmación; Ctrl+Z la recupera.
+  carpeta a la que entra, sin confirmación; Ctrl+Z la recupera. Ctrl+Mayús+Z o
+  Ctrl+Y rehacen el cambio. Con el foco en un campo de texto, deshacer y rehacer
+  actúan sobre ese campo.
 - **Copiar y pegar teclas.** Ctrl+C copia la tecla seleccionada y Ctrl+V la pega
   en la posición seleccionada de la carpeta visible. Se copia su contenido publicado
   al pegar; las carpetas incluyen su subárbol. Pegar sobre una tecla la reemplaza
@@ -185,7 +191,9 @@ Referencia en español; el catálogo inglés usa sus equivalentes.
 - **Mover una tecla.** Al arrastrarla, su cara (imagen, texto o cara de plugin,
   tal como se ve en el deck) sigue al puntero al tamaño de la tecla, tomada por el
   mismo punto; la original queda atenuada hasta soltar. Las acciones y la carpeta
-  de la paleta se arrastran con su nombre.
+  de la paleta se arrastran con su nombre. Si la tecla seleccionada cambia de
+  posición en el tablero, sigue seleccionada. Si desaparece, queda seleccionada
+  la posición, que puede recibir otra tecla.
 - **Progreso.** Las transferencias muestran una barra.
 - **Puesta en marcha.** El editor arranca RAD y ofrece «Iniciar RAD con el equipo»;
   el usuario nunca usa la terminal ([ADR 0012](adr/0012-servicio-gestionado-por-el-editor.md)).
@@ -193,6 +201,9 @@ Referencia en español; el catálogo inglés usa sus equivalentes.
   runtime. Si falla alguno de los pasos, se relee el ajuste y se reconcilia la unidad,
   sin repetir la modificación original. Si no se puede resolver, se ofrece
   «Reintentar» en lugar de mostrar interruptores con un estado no confirmado.
+  Tras un reinicio por error, el editor avisa y deja el motivo y la hora en
+  «Ver detalles». Al cerrar el aviso, esa sesión del editor solo vuelve a mostrarlo
+  si el runtime comunica otra salida.
 
 ## Teclas con dos estados observados
 

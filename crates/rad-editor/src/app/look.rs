@@ -159,7 +159,6 @@ pub(super) enum Icon {
     Sun,
 }
 
-/// Draws `icon` around `center` with strokes, so it never depends on the fonts' glyphs.
 pub(super) fn paint_icon(painter: &egui::Painter, center: egui::Pos2, icon: Icon, color: Color32) {
     let stroke = Stroke::new(1.7, color);
     let at = |x: f32, y: f32| center + egui::vec2(x, y);
@@ -302,7 +301,6 @@ pub(super) fn paint_sun(painter: &egui::Painter, center: egui::Pos2, radius: f32
     }
 }
 
-/// Square icon button drawn with strokes, independent of the bundled fonts' glyph coverage.
 pub(super) fn icon_button(
     ui: &mut egui::Ui,
     look: &Look,

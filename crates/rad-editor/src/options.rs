@@ -89,8 +89,6 @@ impl OptionLists {
     }
 }
 
-/// The list in an `ok` answer for `field`, or `None` when the answer breaks the contract:
-/// the editor draws no list it cannot trust.
 fn parse_list(data: &Value, field: &str) -> Option<ChoiceList> {
     let text = |v: &Value| {
         v.as_str()
@@ -119,7 +117,6 @@ fn parse_list(data: &Value, field: &str) -> Option<ChoiceList> {
     }
 }
 
-/// A value that takes part in a question: set, and not the empty "nothing chosen yet".
 pub(crate) fn fixed(value: &Option<String>) -> Option<&str> {
     value.as_deref().filter(|v| !v.is_empty())
 }
@@ -219,8 +216,6 @@ impl FormDraft {
         true
     }
 
-    /// The question for a dynamic field as the draft stands, or `None` when the draft holds a
-    /// context the contract would reject: that is not worth a round trip.
     fn request_for(&self, index: usize, target: Target<'_>) -> Option<Request> {
         let fields = &self.definition.schema.fields;
         let field = &fields[index];
