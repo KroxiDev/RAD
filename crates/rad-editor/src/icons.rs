@@ -7,8 +7,6 @@ use std::{
 };
 
 const EXTENSIONS: [&str; 3] = ["png", "jpg", "jpeg"];
-/// Side, in pixels, of the largest image a key stores: nearer icons lose the least.
-const TARGET: i64 = 256;
 
 /// Desktop entry whose icon the key should take: its top action opens an application and
 /// the key has no image of its own.
@@ -81,7 +79,12 @@ impl Icons {
                 };
                 for (preference, extension) in EXTENSIONS.iter().enumerate() {
                     let path = size_dir.path().join(format!("apps/{icon}.{extension}"));
-                    let rank = ((pixels - TARGET).abs(), precedence, scale, preference);
+                    let rank = (
+                        (pixels - i64::from(crate::preview::MAX_IMAGE_SIDE)).abs(),
+                        precedence,
+                        scale,
+                        preference,
+                    );
                     if best.as_ref().is_none_or(|(least, _)| rank < *least) && path.is_file() {
                         best = Some((rank, path));
                     }
@@ -102,7 +105,6 @@ impl Icons {
     }
 }
 
-/// A file name, never a path that could leave the directory it is looked up in.
 fn simple_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 255

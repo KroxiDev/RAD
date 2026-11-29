@@ -15,10 +15,7 @@ use std::path::PathBuf;
 
 const FIELD: f32 = 240.;
 const PREVIEW: f32 = 80.;
-/// Widest an action row grows: wider, the eye loses the line between name and controls.
 const ACTION_WIDTH: f32 = 560.;
-/// Longest wait the runtime accepts; checked here to explain it instead of a bare rejection.
-const MAX_WAIT_MS: u64 = 600_000;
 const REVEAL_SECONDS: f32 = 0.12;
 
 impl App {
@@ -101,7 +98,8 @@ impl App {
             .filter(|(action, _)| action["fields"]["type"] == "wait")
             .map(|(action, typed)| {
                 let milliseconds = typed.trim().parse::<u64>().ok()?;
-                (milliseconds <= MAX_WAIT_MS).then(|| (string(&action["id"]), milliseconds))
+                (milliseconds <= rad_api::MAX_WAIT_MS)
+                    .then(|| (string(&action["id"]), milliseconds))
             })
             .collect();
         let Some(waits) = waits else {
@@ -610,9 +608,6 @@ impl App {
                 });
             });
     }
-    /// Button with everything about the key's picture: open the icon library, take the icon
-    /// of the application the key opens, import a PNG/JPEG, or remove it. Imports and removals
-    /// stick with Save.
     fn image_menu(&mut self, ui: &mut egui::Ui, look: &Look, open_now: bool) {
         let has_image = !self.draft.image.is_empty() || self.icon_library.dirty_for(&self.draft.id);
         let label = if has_image {
@@ -842,8 +837,6 @@ impl App {
             }
         }
     }
-    /// Name, run mode, identifiers, automation permissions and cross-folder moves:
-    /// needed rarely.
     fn advanced(&mut self, ui: &mut egui::Ui, look: &Look, id: &str, actions: &[Value]) {
         let copy = tr(self.es, "Copy");
         egui::Grid::new("advanced")

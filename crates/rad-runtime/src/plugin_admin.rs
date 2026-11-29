@@ -85,8 +85,6 @@ impl AdminState {
         }
     }
 }
-/// Why `submit` refused a request: the wire code and, for the few codes that carry one,
-/// the structured details the client needs to explain it.
 #[derive(Debug, PartialEq)]
 pub(crate) struct Rejection {
     pub code: &'static str,

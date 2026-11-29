@@ -9,12 +9,9 @@ use std::{
 };
 
 pub const UNIT: &str = "rad-runtime.service";
-/// The unit the editor installs; only its `ExecStart=` line is replaced.
 const TEMPLATE: &str = include_str!("../../../packaging/rad-runtime.service");
 const TRAY_TEMPLATE: &str = include_str!("../../../packaging/rad-tray.service");
-/// Most that is kept of what `systemctl` prints on each stream.
 const OUTPUT_LIMIT: u64 = 64 * 1024;
-/// Longest a single `systemctl` call may take.
 const CALL_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// What `systemctl --user` answered: its exit code (`None` when a signal ended it) and the
@@ -242,8 +239,6 @@ pub fn render_unit(template: &str, runtime: &Path) -> Result<String, String> {
         .collect())
 }
 
-/// Writes `contents` to `path` whole or not at all: a 0644 temporary in the same directory,
-/// renamed over the target, then the directory is flushed.
 pub(crate) fn write_atomic(path: &Path, contents: &[u8]) -> std::io::Result<()> {
     let dir = path.parent().expect("the path has a directory");
     std::fs::create_dir_all(dir)?;

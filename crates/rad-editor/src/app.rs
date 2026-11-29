@@ -354,7 +354,6 @@ pub struct App {
     /// Key that was just sent an application, and that application's desktop entry: the
     /// key may take its icon once the action is applied.
     icon_candidate: Option<(String, String)>,
-    /// The user asked for the application icon, so a missing one deserves a word.
     icon_asked: bool,
     application_icons: application_icons::ApplicationIcons,
     folded: std::collections::BTreeSet<actions::Category>,
@@ -666,8 +665,6 @@ impl App {
         self.inspection = ready;
         self.inspect_needed = self.control.selected().is_some() && self.inspection.is_none();
     }
-    /// Deletes the selected key, or the folder it enters, with no question: undo, a
-    /// keystroke away, is the safety net. Its inspector must be read to tell which.
     fn delete_selected(&mut self) {
         let Some(inspection) = self
             .inspection
@@ -682,8 +679,6 @@ impl App {
         );
         self.send(request);
     }
-    /// Keeps the selection on what the runtime just published: it follows a moved key,
-    /// falls back to the slot when the key is gone, and adopts a key created in the slot.
     fn follow_selection(&mut self) {
         match self.selected() {
             Some(id) => {
@@ -920,8 +915,6 @@ impl App {
             Pulse::Quiet => {}
         }
     }
-    /// Ctrl+Z / Ctrl+Shift+Z (or Ctrl+Y) reach the runtime unless a text field wants them;
-    /// Delete removes the selected key; Copy/Paste duplicate it into the selected place.
     fn shortcuts(&mut self, ctx: &egui::Context) {
         if !self.connected
             || !self.recovery.is_normal()
@@ -1004,7 +997,6 @@ impl App {
             });
         self.drag_ghost(ui.ctx(), look);
     }
-    /// Esc goes back, as the Back button does, once no text field or menu holds it.
     fn escape(&mut self, ctx: &egui::Context) {
         if self.icon_library.open
             && !egui::Popup::is_any_open(ctx)

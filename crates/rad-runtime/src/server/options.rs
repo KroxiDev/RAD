@@ -5,9 +5,7 @@ use super::*;
 use rad_plugin_host::{Error as Host, OptionsOutcome, OptionsQuery};
 use rad_protocol::PluginOptions;
 
-/// Time a plugin has to answer, counted from the moment the runtime receives the request:
-/// well inside the client's ten seconds, enough for a local service (audio server, D-Bus, OBS).
-const DEADLINE_MS: u64 = 2000;
+const OPTIONS_TIMEOUT_MS: u64 = 2000;
 
 pub(super) struct PendingOptions {
     key: RequestKey,
@@ -89,7 +87,7 @@ impl Server {
                 context,
                 query,
             },
-            deadline: now + DEADLINE_MS,
+            deadline: now + OPTIONS_TIMEOUT_MS,
         });
         Ok(())
     }

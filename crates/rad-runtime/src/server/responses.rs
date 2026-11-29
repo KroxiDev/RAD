@@ -85,8 +85,6 @@ impl Server {
             }
         }
     }
-    /// The launcher's catalog page as the client's response; a page that does not decode
-    /// is an error for this request only.
     pub(super) fn launcher_response(&mut self, context: IncomingContext, data: Value) -> Response {
         match serde_json::from_value(data) {
             Ok(page) => self.ok_response(context, rad_api::ResponseData::Launcher(page)),

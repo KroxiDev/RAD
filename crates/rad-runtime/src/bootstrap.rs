@@ -76,7 +76,6 @@ impl StartupError {
         Some(Diagnosis { cause, code })
     }
 }
-/// What a failed Store operation means to startup; only these three are not unexpected.
 fn classify(error: StoreError) -> StartupError {
     match error {
         StoreError::Corrupt => StartupError::Unreadable(Unreadable::Corrupt),
@@ -133,8 +132,6 @@ pub fn open(directory: &Path, session: NonZeroU128, now: u64) -> Result<Bootstra
     };
     published(store, &path, session, now)
 }
-/// What follows opening (or creating) the Store: the file stays private, and its
-/// configuration must be one the Authority accepts.
 fn published(
     store: Store,
     path: &Path,

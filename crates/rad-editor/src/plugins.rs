@@ -170,7 +170,6 @@ impl SourceChange {
         })
     }
 }
-/// `owner/repo` of a GitHub address, lowercase: the identity of an origin.
 fn repository(url: &str) -> Option<(String, String)> {
     let path = url.trim().strip_prefix("https://github.com/")?;
     let mut parts = path.split('/');
@@ -409,7 +408,6 @@ impl<P: Port> Session<P> {
         }
         Ok(entries)
     }
-    /// The manifest the runtime has for `plugin_id`; `None` when it has no readable one.
     fn plugin_manifest(
         &mut self,
         plugin_id: &str,
@@ -791,7 +789,7 @@ impl<P: Port> Session<P> {
 }
 /// UI affordance guard; Authority still validates the actual add transaction.
 pub fn accepts_action(actions: &[Value]) -> bool {
-    actions.len() < 20
+    actions.len() < rad_api::MAX_BUTTON_ACTIONS
         && actions.iter().all(|a| {
             !matches!(
                 a["fields"]["type"].as_str(),

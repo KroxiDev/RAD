@@ -64,7 +64,6 @@ fn app() -> App {
     app.connected = true;
     app
 }
-/// A runtime at `revision` that answers reads, as the real worker would.
 fn runtime(revision: Arc<AtomicU64>) -> Worker<Job, Event> {
     worker(move |job: Job| {
         let now = revision.load(Ordering::SeqCst);

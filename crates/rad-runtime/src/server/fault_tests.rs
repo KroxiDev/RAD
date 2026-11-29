@@ -688,7 +688,6 @@ fn non_reading_plugin_retains_real_pipe_output_but_not_unrelated_core_execution(
     );
 }
 
-/// Only owned, deterministic D-Bus/fake-player processes. No shell or desktop bus.
 struct FixtureChild {
     child: Child,
     lines: mpsc::Receiver<String>,

@@ -126,7 +126,6 @@ mod tests {
     fn set(keys: &[&str]) -> BTreeSet<String> {
         keys.iter().map(|k| (*k).to_owned()).collect()
     }
-    /// Room for `count` pictures beyond those on show.
     fn room(count: usize) -> Pictures {
         Pictures::new(count * image().png_bytes().len())
     }

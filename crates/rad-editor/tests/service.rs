@@ -9,7 +9,6 @@ use std::{
 
 const ACTIVE: &str = "ActiveState=active\nResult=success\nExecMainStatus=0\n";
 
-/// A systemctl in memory: records every call and answers `show` and failures as told.
 #[derive(Clone, Default)]
 struct Fake {
     calls: Arc<Mutex<Vec<Vec<String>>>>,
@@ -192,7 +191,6 @@ enum MigrationFault {
     KeepsOldLink,
 }
 
-/// Migration alone is broken; starting, inspecting and disabling still work.
 #[derive(Clone)]
 struct PersistentMigration {
     fake: Fake,

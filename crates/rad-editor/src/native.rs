@@ -250,8 +250,6 @@ fn upload(
     let id = data.transfer_id;
     Ok(Upload::new(file, id, meta.len()))
 }
-/// Imports the icon of the application on top of `button` and sets it as the key's image.
-/// An icon the runtime will not take leaves the key as it was: the icon is a courtesy.
 fn app_icon(
     button: &str,
     application: Option<&str>,

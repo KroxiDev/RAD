@@ -180,7 +180,6 @@ impl crate::release::Source for Curl {
     }
 }
 impl Curl {
-    /// curl >=8.4 bounds streamed output even without Content-Length; private file avoids a large in-memory body.
     pub(crate) fn fetch_file(
         &mut self,
         url: &str,
