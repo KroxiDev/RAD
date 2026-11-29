@@ -468,10 +468,8 @@ fn wait(
         fds.push(PollFd::new(session.front.get_ref(), PollFlags::IN));
         fds.push(PollFd::new(session.upstream.get_ref(), PollFlags::IN));
     }
-    let timeout = Timespec {
-        tv_sec: 0,
-        tv_nsec: timeout.as_millis().min(100) as i64 * 1_000_000,
-    };
+    let timeout =
+        Timespec::try_from(timeout.min(Duration::from_millis(100))).map_err(|_| "socket_poll")?;
     poll(&mut fds, Some(&timeout)).map_err(|_| "socket_poll")?;
     Ok(())
 }
@@ -679,10 +677,7 @@ fn output(value: Value) -> Result<()> {
     }
     let deadline = Instant::now() + IO_TIMEOUT;
     let stdout = io::stdout();
-    let timeout = Timespec {
-        tv_sec: 0,
-        tv_nsec: 20_000_000,
-    };
+    let timeout = Timespec::try_from(Duration::from_millis(20)).map_err(|_| "output_closed")?;
     let mut fds = [PollFd::new(&stdout, PollFlags::OUT)];
     let mut sent = 0;
     while sent < bytes.len() {

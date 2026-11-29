@@ -40,10 +40,8 @@ impl HostOutput {
             if left.is_zero() {
                 return Err(io::ErrorKind::TimedOut.into());
             }
-            let timeout = Timespec {
-                tv_sec: 0,
-                tv_nsec: left.as_millis().max(1) as i64 * 1_000_000,
-            };
+            let timeout =
+                Timespec::try_from(left.max(Duration::from_millis(1))).map_err(|_| Errno::INVAL)?;
             let mut fds = [PollFd::new(&self.0, PollFlags::OUT)];
             match poll(&mut fds, Some(&timeout)) {
                 Ok(_) | Err(Errno::INTR) => continue,
