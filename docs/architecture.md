@@ -253,3 +253,4 @@ Estas piezas parecen simplificables y no lo son:
 | [0024](adr/0024-lecturas-y-borradores-del-editor.md) | Coherencia de las lecturas y los borradores del editor |
 | [0025](adr/0025-observacion-en-los-plugins-oficiales.md) | Observación y recursos de los plugins oficiales |
 | [0026](adr/0026-aislamiento-y-evidencia-de-pruebas.md) | Aislamiento y evidencia de las pruebas |
+| [0027](adr/0027-politica-de-comentarios.md) | Política de comentarios y excepciones del trinquete |

@@ -28,8 +28,16 @@ EXCLUDED = (".aws/", ".env/", ".codex/", "plugins/notices/", "packaging/notices/
 RUST_TOKEN = re.compile(
     r'\b(?:br|cr|r)(?P<hashes>\#{0,255})".*?"(?P=hashes)'
     r'''|"(?:[^"\\]++|\\.)*"|'(?:\\(?:u\{[^}]*\}|x..|.)|[^'\\\n])' '''
-    r'|(?P<line>//[^\n]*)|(?P<block>/\*)', re.DOTALL | re.VERBOSE)
+    r'|(?P<line>//[^\n]*)|(?P<block>/\*)|(?P<unsafe>(?<!r\#)\bunsafe\b)',
+    re.DOTALL | re.VERBOSE)
 BLOCK_DELIMITER = re.compile(r'/\*|\*/')
+PLUGIN_API_SOURCES = (Path("plugins/sdk/src"), Path("crates/rad-plugin-contract/src"))
+LINE_RUSTDOC = re.compile(r'///(?!/)|//!')
+SAFETY_PROOF = re.compile(
+    r'//[ \t]*SAFETY:[^\n]*\n(?:[ \t]*//(?![/!])[^\n]*\n)*')
+ACTION_PIN = re.compile(
+    r"""[ \t]*(?:-[ \t]+)?uses:[ \t]+(?P<quote>['"]?)[A-Za-z0-9][A-Za-z0-9-]*"""
+    r'(?:/[\w.-]+)+@[0-9A-Fa-f]{40}(?P=quote)[ \t]+# v[0-9]+\.[0-9]+\.[0-9]+[ \t]*')
 
 
 def git(*args):
@@ -42,12 +50,16 @@ def language(path):
     return NAMES.get(path.name) or LANGUAGES.get(path.suffix)
 
 
-def rust_spans(source):
+def rust_spans(source, ratchet):
     pos = 0
+    comments = []
+    unsafe_lines = set()
     while match := RUST_TOKEN.search(source, pos):
         pos = match.end()
         if match.lastgroup == "line":
-            yield match.span()
+            comments.append(match.span())
+        elif match.lastgroup == "unsafe":
+            unsafe_lines.add(source.rfind("\n", 0, match.start()) + 1)
         elif match.lastgroup == "block":
             depth = 1
             for delimiter in BLOCK_DELIMITER.finditer(source, pos):
@@ -57,7 +69,18 @@ def rust_spans(source):
                     break
             else:
                 raise ValueError("comentario Rust sin cierre")
-            yield match.start(), pos
+            comments.append((match.start(), pos))
+
+    exempt_until = 0
+    for start, end in comments:
+        if start < exempt_until:
+            continue
+        if ratchet and (proof := SAFETY_PROOF.match(source, start)) and proof.end() in unsafe_lines:
+            line_start = source.rfind("\n", 0, start) + 1
+            if not source[line_start:start].strip():
+                exempt_until = proof.end()
+                continue
+        yield start, end
 
 
 def lexer_spans(dialect, source):
@@ -145,13 +168,13 @@ class Entry:
     standalone: bool
 
 
-def entries(path, source):
+def entries(path, source, *, ratchet=False):
     dialect = language(path)
     lines = source.split("\n")
     starts = [0]
     starts.extend(match.end() for match in re.finditer("\n", source))
     if dialect == "rust":
-        spans = rust_spans(source)
+        spans = rust_spans(source, ratchet)
     elif dialect == "python":
         tokens = tokenize.generate_tokens(StringIO(source).readline)
         spans = ((starts[t.start[0]-1] + t.start[1], starts[t.end[0]-1] + t.end[1])
@@ -168,8 +191,14 @@ def entries(path, source):
         spans = lexer_spans(dialect, source)
 
     pieces = defaultdict(list)
+    workflow_pins = ratchet and path.parent == Path(".github/workflows") and path.suffix == ".yml"
+    api_docs = ratchet and dialect == "rust" and any(path.is_relative_to(p) for p in PLUGIN_API_SOURCES)
     for start, end in spans:
+        if api_docs and LINE_RUSTDOC.match(source, start):
+            continue
         first, last = bisect_right(starts, start)-1, bisect_right(starts, end-1)-1
+        if workflow_pins and ACTION_PIN.fullmatch(lines[first]):
+            continue
         for row in range(first, last+1):
             left = max(0, start-starts[row])
             right = min(len(lines[row]), end-starts[row])
@@ -269,8 +298,8 @@ def main():
         origin = changed[path]
         allowed = Counter()
         if origin in previous and language(origin):
-            allowed.update(entry.text for entry in entries(origin, blob(previous[origin])))
-        for entry in entries(path, working_source(path)):
+            allowed.update(entry.text for entry in entries(origin, blob(previous[origin]), ratchet=True))
+        for entry in entries(path, working_source(path), ratchet=True):
             if allowed[entry.text] == 0:
                 print(f"{path}:{entry.line}: comentario nuevo")
                 errors += 1
