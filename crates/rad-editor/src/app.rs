@@ -39,9 +39,6 @@ use look::Look;
 const MAX_ACTIONS_PANEL_WIDTH: f32 = 420.;
 const SEARCH_DEBOUNCE_MS: u64 = 250;
 
-/// Pause after starting the service so the runtime can open its socket before connecting.
-const SERVICE_SETTLE: std::time::Duration = std::time::Duration::from_millis(500);
-
 const DEFAULT_WAIT_MS: u64 = 1000;
 
 const LOADING_DELAY: std::time::Duration = std::time::Duration::from_millis(400);
@@ -380,10 +377,7 @@ impl App {
     pub fn new(runtime: PathBuf, theme: PathBuf) -> Self {
         let mut app =
             Self::with_preferences_path(runtime, theme, crate::preferences::default_path());
-        app.service_worker = Some(crate::service::worker(
-            crate::service::user_service(),
-            SERVICE_SETTLE,
-        ));
+        app.service_worker = Some(crate::service::worker(crate::service::user_service()));
         app.bootstrap_service();
         app
     }

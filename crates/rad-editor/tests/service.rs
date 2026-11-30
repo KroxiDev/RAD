@@ -1,5 +1,5 @@
 //! The editor installs, starts and enables the runtime's user unit through a systemctl seam.
-use rad_editor::service::{Answer, Service, Systemctl, UNIT, Unavailable};
+use rad_editor::service::{Answer, FailureKind, Service, Systemctl, UNIT, Unavailable};
 use std::{
     collections::HashMap,
     os::unix::fs::PermissionsExt,
@@ -89,6 +89,49 @@ fn starts_without_autostart_by_installing_reloading_and_starting_never_enabling(
     assert_eq!(mode & 0o777, 0o644);
     let leftovers: Vec<_> = std::fs::read_dir(&home.units).unwrap().collect();
     assert_eq!(leftovers.len(), 1, "no temporary file stays behind");
+}
+
+#[test]
+fn a_start_that_fails_before_readiness_reports_why() {
+    let home = Home::new("start-before-ready", true);
+    let fake = Fake::default();
+    let service = home.service(&fake);
+    let stderr = "synthetic startup failure";
+    fake.answers.lock().unwrap().insert(
+        "start".into(),
+        Answer {
+            code: Some(1),
+            stderr: stderr.into(),
+            ..Answer::default()
+        },
+    );
+
+    for (state, kind, detail) in [
+        (
+            "ActiveState=failed\nResult=exit-code\nExecMainStatus=75",
+            FailureKind::CouldNotStart,
+            "exit code 75",
+        ),
+        (
+            "ActiveState=failed\nResult=start-limit-hit",
+            FailureKind::StoppedByError,
+            "start-limit-hit",
+        ),
+        ("ActiveState=activating", FailureKind::CouldNotStart, stderr),
+    ] {
+        fake.answers.lock().unwrap().insert(
+            "show".into(),
+            Answer {
+                code: Some(0),
+                stdout: state.into(),
+                ..Answer::default()
+            },
+        );
+        let failure = service.start().unwrap_err();
+        assert_eq!(failure.kind, kind, "{state}");
+        assert!(failure.details.contains(stderr), "{failure:?}");
+        assert!(failure.details.contains(detail), "{failure:?}");
+    }
 }
 
 #[test]

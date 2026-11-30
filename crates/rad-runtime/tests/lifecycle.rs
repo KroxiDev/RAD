@@ -1,3 +1,107 @@
+use rad_runtime::lifecycle::notify_ready;
+use std::{ffi::OsStr, fs, os::unix::net::UnixDatagram, path::PathBuf, time::Duration};
+
+struct Cleanup(PathBuf);
+impl Drop for Cleanup {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn expect_ready(receiver: &UnixDatagram) {
+    receiver
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let mut message = [0; 64];
+    let count = receiver
+        .recv(&mut message)
+        .expect("receive readiness datagram");
+    assert_eq!(&message[..count], b"READY=1");
+    receiver.set_nonblocking(true).unwrap();
+    assert_eq!(
+        receiver.recv(&mut message).unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+}
+
+fn notification_directory(label: &str) -> Cleanup {
+    use std::os::unix::fs::DirBuilderExt;
+    let base = std::env::temp_dir().join(format!("rad-notify-{}-{label}", std::process::id()));
+    fs::DirBuilder::new().mode(0o700).create(&base).unwrap();
+    Cleanup(base)
+}
+
+#[test]
+fn readiness_reaches_a_path_socket_as_one_ready_datagram() {
+    let directory = notification_directory("path");
+    let path = directory.0.join("notify");
+    let receiver = UnixDatagram::bind(&path).unwrap();
+    notify_ready(Some(path.as_os_str())).unwrap();
+    expect_ready(&receiver);
+}
+
+#[test]
+fn readiness_reaches_an_abstract_socket() {
+    use std::os::{linux::net::SocketAddrExt, unix::net::SocketAddr};
+    let name = format!("rad-notify-{}", std::process::id());
+    let address = SocketAddr::from_abstract_name(&name).unwrap();
+    let receiver = UnixDatagram::bind_addr(&address).unwrap();
+    notify_ready(Some(OsStr::new(&format!("@{name}")))).unwrap();
+    expect_ready(&receiver);
+}
+
+#[test]
+fn without_a_notification_socket_readiness_is_a_no_op() {
+    notify_ready(None).unwrap();
+}
+
+#[test]
+fn unsupported_or_unreachable_notification_sockets_are_errors() {
+    let directory = notification_directory("missing");
+    let missing = directory.0.join("notify");
+    for socket in [
+        OsStr::new(""),
+        OsStr::new("relative"),
+        OsStr::new("vsock:1:2"),
+        missing.as_os_str(),
+    ] {
+        assert!(notify_ready(Some(socket)).is_err(), "{socket:?}");
+    }
+}
+
+#[test]
+fn the_helper_does_not_inherit_the_notification_socket() {
+    use std::process::Command;
+    const STAGE: &str = "RAD_TEST_NOTIFY_SOCKET_STAGE";
+    let executable = std::env::current_exe().unwrap();
+    let mut command = match std::env::var(STAGE).as_deref() {
+        Ok("helper") => {
+            assert!(std::env::var_os("NOTIFY_SOCKET").is_none());
+            return;
+        }
+        Ok("parent") => {
+            let mut command = rad_runtime::lifecycle::helper_command(&executable);
+            command.env(STAGE, "helper");
+            command
+        }
+        _ => {
+            let mut command = Command::new(&executable);
+            command
+                .env("NOTIFY_SOCKET", "/nonexistent")
+                .env(STAGE, "parent");
+            command
+        }
+    };
+    let status = command
+        .args([
+            "--exact",
+            "the_helper_does_not_inherit_the_notification_socket",
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
 #[test]
 fn helper_child_does_not_inherit_blocked_shutdown_signals() {
     const CHILD: &str = "RAD_LIFECYCLE_SIGNAL_CHILD";
@@ -63,12 +167,6 @@ fn binary_private_session_shutdown_and_corrupt_startup_enter_recovery_and_start_
             .unwrap()
             .as_nanos()
     ));
-    struct Cleanup(std::path::PathBuf);
-    impl Drop for Cleanup {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
     let _cleanup = Cleanup(base.clone());
     for sub in ["runtime", "home", "data", "empty-system", "config", "cache"] {
         fs::create_dir_all(base.join(sub)).unwrap();

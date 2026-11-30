@@ -7,7 +7,8 @@ StartLimitIntervalSec=300
 StartLimitBurst=5
 
 [Service]
-Type=simple
+Type=notify
+NotifyAccess=main
 ExecStart=/usr/local/bin/rad-runtime
 KillMode=mixed
 KillSignal=SIGTERM
@@ -16,6 +17,8 @@ RestartPreventExitStatus=75
 RestartSec=1
 RestartSteps=4
 RestartMaxDelaySec=30
+TimeoutStartSec=8s
+TimeoutStartFailureMode=kill
 TimeoutStopSec=30
 
 [Install]

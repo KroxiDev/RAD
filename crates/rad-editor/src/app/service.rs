@@ -193,10 +193,11 @@ mod tests {
         .unwrap();
         let mut app = App::with_preferences_path(root.clone(), root.join("theme"), None);
         app.connected = true;
-        app.service_worker = Some(crate::service::worker(
-            Ok(Service::new(MigrationFails, units, root.join("rad-editor"))),
-            std::time::Duration::ZERO,
-        ));
+        app.service_worker = Some(crate::service::worker(Ok(Service::new(
+            MigrationFails,
+            units,
+            root.join("rad-editor"),
+        ))));
         app.worker = Worker::spawn(|job| {
             assert!(matches!(job, crate::native::Job::Connect));
             super::super::reload_tests::event(Ok(crate::native::Reply::Connected))

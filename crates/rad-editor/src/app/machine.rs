@@ -118,8 +118,7 @@ impl App {
     }
     fn retry_machine(&mut self, ctx: &egui::Context) {
         if self.service_worker.is_none() {
-            let worker =
-                crate::service::worker(crate::service::user_service(), super::SERVICE_SETTLE);
+            let worker = crate::service::worker(crate::service::user_service());
             let wake = ctx.clone();
             worker.set_waker(move || wake.request_repaint());
             self.service_worker = Some(worker);
