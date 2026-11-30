@@ -6,8 +6,9 @@ use std::{
 };
 
 fn directory(name: &str) -> PathBuf {
-    let path = Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("preferences-{name}-{}", std::process::id()));
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    fs::create_dir_all(root).unwrap();
+    let path = root.join(format!("preferences-{name}-{}", std::process::id()));
     fs::create_dir(&path).unwrap();
     path
 }
