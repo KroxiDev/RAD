@@ -1061,7 +1061,6 @@ pub fn collect_ipc_in(
         if liveness.state(pid) != ProcessState::Dead {
             continue;
         }
-        // NOFOLLOW rejects links, NONBLOCK makes a forged FIFO non-blocking.
         let Ok(file) = open_at(
             &anchor,
             &name,
