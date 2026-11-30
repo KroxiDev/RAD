@@ -532,26 +532,14 @@ pub struct Outcome {
     /// A successful operation may leave autostart migration pending.
     pub warning: Option<AutostartWarning>,
 }
-/// The worker that owns every blocking call to systemd, off the GUI thread. After a start it
-/// waits `settle` so the runtime can open its socket before the editor connects.
 pub fn worker<S: Systemctl>(
     service: Result<Service<S>, Failure>,
-    settle: Duration,
 ) -> crate::worker::Worker<Job, Outcome> {
     crate::worker::Worker::spawn(move |job| {
         let result = match (&service, job) {
             (Err(failure), _) => Err(failure.clone()),
-            (Ok(service), Job::Start | Job::Retry) => {
-                let started = if job == Job::Start {
-                    service.start()
-                } else {
-                    service.retry()
-                };
-                if started.is_ok() {
-                    std::thread::sleep(settle);
-                }
-                started
-            }
+            (Ok(service), Job::Start) => service.start(),
+            (Ok(service), Job::Retry) => service.retry(),
             (Ok(service), Job::SetAutostart(enabled)) => service.set_autostart(enabled),
             (Ok(service), Job::Inspect) => Err(service.failure().unwrap_or_else(|| {
                 Failure::could_not_start("the unit is running but RAD did not answer")
@@ -567,4 +555,26 @@ pub fn worker<S: Systemctl>(
             warning,
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CALL_TIMEOUT, Duration, TEMPLATE};
+
+    #[test]
+    fn systemd_settles_a_start_before_the_editor_stops_waiting() {
+        let seconds: u64 = TEMPLATE
+            .lines()
+            .find_map(|line| line.strip_prefix("TimeoutStartSec="))
+            .expect("the runtime unit needs a startup timeout")
+            .strip_suffix('s')
+            .and_then(|value| value.parse().ok())
+            .expect("TimeoutStartSec must specify whole seconds");
+        assert!(seconds > 0 && Duration::from_secs(seconds) < CALL_TIMEOUT);
+        assert!(
+            TEMPLATE
+                .lines()
+                .any(|line| line == "TimeoutStartFailureMode=kill")
+        );
+    }
 }

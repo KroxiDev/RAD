@@ -1,7 +1,7 @@
 use rad_runtime::{
     bootstrap, exit,
     exit::{Exit, Reason},
-    lifecycle::{Options, Paths, ShutdownSignals, helper_command},
+    lifecycle::{Options, Paths, ShutdownSignals, helper_command, notify_ready},
     recovery::Recovery,
     server::Server,
     startup::{Bound, Opened},
@@ -92,6 +92,9 @@ fn serve(
             Mode::Serving(server)
         }
     };
+    if let Err(error) = notify_ready(std::env::var_os("NOTIFY_SOCKET").as_deref()) {
+        eprintln!("rad-runtime: no se pudo avisar a systemd de que RAD está listo: {error}");
+    }
     loop {
         if signals
             .take_shutdown()

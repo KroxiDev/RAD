@@ -25,10 +25,42 @@ impl Options {
     }
 }
 
+pub fn notify_ready(socket: Option<&std::ffi::OsStr>) -> std::io::Result<()> {
+    use std::io::{Error, ErrorKind};
+    use std::os::{
+        linux::net::SocketAddrExt,
+        unix::{
+            ffi::OsStrExt,
+            net::{SocketAddr, UnixDatagram},
+        },
+    };
+    let Some(socket) = socket else { return Ok(()) };
+    let address = match socket.as_bytes() {
+        [b'/', ..] => SocketAddr::from_pathname(socket)?,
+        [b'@', name @ ..] => SocketAddr::from_abstract_name(name)?,
+        _ => {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                "invalid NOTIFY_SOCKET address",
+            ));
+        }
+    };
+    let message = b"READY=1";
+    let sent = UnixDatagram::unbound()?.send_to_addr(message, &address)?;
+    if sent != message.len() {
+        return Err(Error::new(
+            ErrorKind::WriteZero,
+            "incomplete readiness datagram",
+        ));
+    }
+    Ok(())
+}
+
 /// Builds the inherited-session helper command; never invokes a shell.
 pub fn helper_command(path: &std::path::Path) -> std::process::Command {
     use std::os::unix::process::CommandExt;
     let mut command = std::process::Command::new(path);
+    command.env_remove("NOTIFY_SOCKET");
     // SAFETY: the post-fork closure uses only async-signal-safe libc signal
     // operations and constructs an OS error without allocation on failure.
     unsafe {

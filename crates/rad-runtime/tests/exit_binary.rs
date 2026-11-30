@@ -74,11 +74,19 @@ fn exit_code(command: &mut Command) -> (Option<i32>, String) {
 mod serving {
     use super::*;
     use rustix::process::{Pid, Signal, kill_process};
+    use std::{
+        io::{ErrorKind, Read},
+        os::unix::net::UnixDatagram,
+    };
 
     fn start(sandbox: &Sandbox) -> (Running, Client) {
+        start_with_command(sandbox, &mut sandbox.command())
+    }
+
+    fn start_with_command(sandbox: &Sandbox, command: &mut Command) -> (Running, Client) {
         let helper = Path::new(BINARY).with_file_name("rad-launcher-helper");
         assert!(helper.is_file(), "build the companion helper first");
-        let mut child = Running(sandbox.command().spawn().unwrap());
+        let mut child = Running(command.spawn().unwrap());
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
             if let Ok(client) = Client::connect(&sandbox.runtime(), Endpoint::Editor) {
@@ -122,6 +130,91 @@ mod serving {
                 )
             })
             .collect()
+    }
+
+    fn notifying_command(sandbox: &Sandbox) -> (Command, UnixDatagram) {
+        let path = sandbox.runtime().join("notify");
+        let receiver = UnixDatagram::bind(&path).unwrap();
+        let mut command = sandbox.command();
+        command.env("NOTIFY_SOCKET", path);
+        (command, receiver)
+    }
+
+    fn connect_after_readiness(sandbox: &Sandbox) -> (Running, Client) {
+        let (mut command, receiver) = notifying_command(sandbox);
+        receiver
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let child = Running(command.spawn().unwrap());
+        let mut message = [0; 64];
+        let count = receiver
+            .recv(&mut message)
+            .expect("receive readiness datagram");
+        assert_eq!(&message[..count], b"READY=1");
+        let client = Client::connect(&sandbox.runtime(), Endpoint::Editor).unwrap();
+        (child, client)
+    }
+
+    #[test]
+    fn readiness_is_announced_once_the_runtime_answers() {
+        let sandbox = Sandbox::new("ready");
+        let (running, mut client) = connect_after_readiness(&sandbox);
+        view(&mut client, "status");
+        drop(client);
+        assert_eq!(stop(running), Some(0));
+    }
+
+    #[test]
+    fn recovery_mode_announces_readiness() {
+        let sandbox = Sandbox::new("ready-recovery");
+        fs::create_dir(sandbox.data()).unwrap();
+        fs::set_permissions(sandbox.data(), fs::Permissions::from_mode(0o755)).unwrap();
+        let (running, mut client) = connect_after_readiness(&sandbox);
+        assert_eq!(view(&mut client, "recovery")["cause"], "unsafe_folder");
+        drop(client);
+        assert_eq!(stop(running), Some(0));
+    }
+
+    #[test]
+    fn startup_exits_never_announce_readiness() {
+        let sandbox = Sandbox::new("ready-exit");
+        let (first, client) = start(&sandbox);
+        let (mut command, receiver) = notifying_command(&sandbox);
+        receiver.set_nonblocking(true).unwrap();
+        let (code, stderr) = exit_code(&mut command);
+        assert_eq!(code, Some(75), "{stderr}");
+        assert_eq!(
+            receiver.recv(&mut [0; 64]).unwrap_err().kind(),
+            ErrorKind::WouldBlock
+        );
+        drop(client);
+        assert_eq!(stop(first), Some(0));
+
+        let _locked = Locked::new(&sandbox.data().join("state.sqlite3"));
+        let (code, stderr) = exit_code(&mut command);
+        assert_eq!(code, Some(1), "{stderr}");
+        assert_eq!(
+            receiver.recv(&mut [0; 64]).unwrap_err().kind(),
+            ErrorKind::WouldBlock
+        );
+    }
+
+    #[test]
+    fn an_unreachable_notification_socket_is_logged_and_the_runtime_keeps_serving() {
+        let sandbox = Sandbox::new("notify-missing");
+        let mut command = sandbox.command();
+        command.env("NOTIFY_SOCKET", sandbox.runtime().join("missing"));
+        let (mut running, mut client) = start_with_command(&sandbox, &mut command);
+        view(&mut client, "status");
+        drop(client);
+        let mut stderr = running.0.stderr.take().unwrap();
+        assert_eq!(stop(running), Some(0));
+        let mut log = String::new();
+        stderr.read_to_string(&mut log).unwrap();
+        assert!(
+            log.contains("rad-runtime: no se pudo avisar a systemd de que RAD está listo"),
+            "{log}"
+        );
     }
 
     #[test]
