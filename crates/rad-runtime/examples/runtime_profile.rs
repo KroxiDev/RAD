@@ -25,8 +25,6 @@ fn emit(value: Value) {
     output.flush().unwrap();
 }
 
-// This intentionally inert synthetic plugin has no polling or external integration.
-// A 60-second visual lease keeps each demanded process alive over the measured phases.
 fn plugin(id: &str) {
     assert!(id.starts_with(PREFIX));
     let mut input = std::io::stdin().lock();
@@ -144,8 +142,6 @@ fn ready(client: &mut Client, count: usize) -> Value {
     }
 }
 
-// The completion sample includes one or more real IPC result queries, not physical
-// switch latency. No timer is inserted between result queries.
 fn execute(client: &mut Client, button: &str) -> (u128, u128) {
     let started = Instant::now();
     let receipt = call(client, "run", json!({"id":button}));
@@ -230,7 +226,6 @@ fn scenario(root: &Path, count: usize, seconds: u64, signals: &mut Signals) {
             "add_action",
             json!({"button_id":button,"type":kind,"parameters":parameters}),
         );
-        // No visual exists yet: metadata is installed but the plugin starts cold.
         let (admission, completion) = execute(&mut client, &button);
         for (operation, ns) in [
             ("run_admission_cold", admission),
@@ -278,8 +273,6 @@ fn scenario(root: &Path, count: usize, seconds: u64, signals: &mut Signals) {
     );
 
     signals.send(Transition::Begin("idle"));
-    // No client IPC or timer wakes the server during this interval. The instrument's
-    // registered socket wakes it exactly once to mark the end of the phase.
     std::thread::sleep(Duration::from_secs(seconds));
     signals.send(Transition::End);
 
@@ -303,9 +296,6 @@ fn scenario(root: &Path, count: usize, seconds: u64, signals: &mut Signals) {
     }
     let wall = started.elapsed().as_nanos();
     signals.send(Transition::End);
-    // Buffer samples until the phase ends: stdout serialization does not dominate
-    // the measured load. The bounded allocation is part of this instrument, and
-    // only the first LOAD_SAMPLES iterations are retained as individual samples.
     for (operation, ns) in samples {
         emit(json!({"event":"sample","operation":operation,"ns":ns}));
     }
@@ -343,15 +333,7 @@ fn drain(socket: &mut UnixStream) {
 }
 
 fn monotonic_ns() -> u64 {
-    let mut time = libc::timespec {
-        tv_sec: 0,
-        tv_nsec: 0,
-    };
-    // SAFETY: clock_gettime writes one valid timespec; CLOCK_MONOTONIC is fixed.
-    assert_eq!(
-        unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut time) },
-        0
-    );
+    let time = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
     u64::try_from(time.tv_sec)
         .unwrap()
         .checked_mul(1_000_000_000)
@@ -383,7 +365,7 @@ fn main() {
     let seconds: u64 = args[2].parse().unwrap();
     assert!([0, 1, 4].contains(&count));
     assert!((1..=20).contains(&seconds));
-    private_dir(&root); // Never reuse or alter a pre-existing configuration.
+    private_dir(&root);
     for directory in ["runtime", "home", "data", "system", "config", "cache"] {
         private_dir(&root.join(directory));
     }

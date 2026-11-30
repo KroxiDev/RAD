@@ -1,4 +1,3 @@
-//! One captured action edit and its derived visual, composed off the GUI thread.
 use crate::{
     Request,
     plugins::PluginTexts,
@@ -77,7 +76,7 @@ impl LinkedAction {
     }
     pub fn publish<P: Port>(&self, session: &mut Session<P>) -> Result<Response, Error> {
         let view = inspect(session, &self.button, None)?;
-        if view.appearance.is_none() || view.actions.len() > 20 {
+        if view.appearance.is_none() || view.actions.len() > rad_api::MAX_BUTTON_ACTIONS {
             return Err(Error::protocol());
         }
         let current = view.plugin.map(source);
@@ -142,7 +141,6 @@ impl LinkedAction {
                 }
             }
         }
-        // No owner is persisted: only an exact, unshared derived binding may be changed.
         let replace = if id.is_none() {
             current.is_none() && desired.is_some()
         } else {

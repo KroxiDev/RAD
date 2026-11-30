@@ -115,6 +115,29 @@ fn exclusive_temp_collision_preserves_file_not_owned_by_this_attempt() {
     assert_eq!(fs::read(&pending).unwrap(), b"other-pending-ciphertext");
     assert_eq!(v.status("p", "s"), Ok(Status::Present));
 }
+
+#[test]
+fn exclusive_key_publication_keeps_the_existing_key_and_its_secrets_readable() {
+    let f = Fixture::new();
+    let mut vault = Vault::open(&f.0).unwrap();
+    vault.replace("p", "s", secret("retained")).unwrap();
+    let directory = f.0.join("credentials");
+    let path = directory.join("master.key");
+    let original = fs::read(&path).unwrap();
+    let mut candidate = original.clone();
+    candidate[8] ^= 1;
+    files::publish(
+        &fs::File::open(directory).unwrap(),
+        "master.key",
+        &candidate,
+        true,
+    )
+    .unwrap();
+    assert_eq!(fs::read(path).unwrap(), original);
+    let secrets = vault.resolve_declared("p", &["s"]).unwrap();
+    assert_eq!(secrets.iter().next().unwrap().1.expose(), "retained");
+}
+
 #[test]
 fn initial_rng_failure_creates_no_key_and_retry_uses_durable_key() {
     let f = Fixture::new();

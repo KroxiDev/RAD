@@ -14,12 +14,9 @@ pub struct Target<'a> {
     pub entity: Option<&'a str>,
 }
 
-/// Where one dynamic field's list stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ListState {
-    /// Not asked yet, or the context changed since: a question is due.
     Due,
-    /// The question with this ticket is in flight.
     Asking(u64),
     Answered(ChoiceList),
     Failed(Failure),
@@ -50,7 +47,6 @@ impl Failure {
     }
 }
 
-/// A question to put to the runtime, tagged so only its own answer is accepted.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Query {
     pub ticket: u64,
@@ -93,8 +89,6 @@ impl OptionLists {
     }
 }
 
-/// The list in an `ok` answer for `field`, or `None` when the answer breaks the contract:
-/// the editor draws no list it cannot trust.
 fn parse_list(data: &Value, field: &str) -> Option<ChoiceList> {
     let text = |v: &Value| {
         v.as_str()
@@ -123,7 +117,6 @@ fn parse_list(data: &Value, field: &str) -> Option<ChoiceList> {
     }
 }
 
-/// A value that takes part in a question: set, and not the empty "nothing chosen yet".
 pub(crate) fn fixed(value: &Option<String>) -> Option<&str> {
     value.as_deref().filter(|v| !v.is_empty())
 }
@@ -168,6 +161,12 @@ impl FormDraft {
             *state = Some(ListState::Due);
         }
     }
+    fn can_query_list(&self, index: usize) -> bool {
+        self.list(index) == Some(&ListState::Due)
+            && self.fields[index].is_some()
+            && self.waiting_for(index).is_none()
+    }
+
     /// The next question due, if none is in flight: at most one per form.
     pub fn next_query(&mut self, target: Target<'_>, ticket: u64) -> Option<Query> {
         if self
@@ -180,12 +179,7 @@ impl FormDraft {
             return None;
         }
         for index in 0..self.options.states.len() {
-            // A field the user has not set offers no control, so there is no list to show; one
-            // that waits for a required dependency has no list to ask for yet.
-            if self.list(index) != Some(&ListState::Due)
-                || self.fields[index].is_none()
-                || self.waiting_for(index).is_some()
-            {
+            if !self.can_query_list(index) {
                 continue;
             }
             match self.request_for(index, target) {
@@ -222,8 +216,6 @@ impl FormDraft {
         true
     }
 
-    /// The question for a dynamic field as the draft stands, or `None` when the draft holds a
-    /// context the contract would reject: that is not worth a round trip.
     fn request_for(&self, index: usize, target: Target<'_>) -> Option<Request> {
         let fields = &self.definition.schema.fields;
         let field = &fields[index];
@@ -248,8 +240,6 @@ impl FormDraft {
         self.definition
             .validate_options_context(&field.id, &parameters)
             .ok()?;
-        // A question by entity gets the saved values of the dependencies unless the context
-        // overrides them, and a context cannot say "unset": asked by type, nothing comes back.
         let id = target.entity.filter(|_| !cleared);
         Some(crate::Request::Options {
             id: id.map(str::to_owned),

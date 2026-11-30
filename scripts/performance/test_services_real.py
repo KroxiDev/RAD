@@ -135,8 +135,7 @@ class CriticalReadOnlyServices(unittest.TestCase):
         self.assertEqual(S.availability_summary(rows)['status'], 'observed_current')
 
     def test_synthetic_filter_failure_prevents_real_launch_and_does_not_log_endpoint(self):
-        # Retained ignored fixtures are retired only by ROOT's coordinated trash pass.
-        root = Path(tempfile.mkdtemp(dir=S.REPO/'target/performance', prefix='services-safety-'))
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         out = root/'output'
         metadata = dict(source_sha256={}, executable_sha256={})
         with patch.object(S.COMMON, 'validate_output', return_value=out), \
@@ -154,8 +153,7 @@ class CriticalReadOnlyServices(unittest.TestCase):
         self.assertNotIn('synthetic gate only', saved)
 
     def test_cancellation_is_deferred_until_child_registration(self):
-        world = S.ServicesWorld.__new__(S.ServicesWorld)
-        world.roots = []
+        world = S.ServicesWorld()
         previous = {sig:signal.getsignal(sig) for sig in (signal.SIGTERM, signal.SIGINT)}
         def registered(*args, **kwargs):
             signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)

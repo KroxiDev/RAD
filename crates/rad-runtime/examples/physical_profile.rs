@@ -21,6 +21,13 @@ use std::{
 };
 
 type Result<T> = std::result::Result<T, String>;
+const ATTACH_TIMEOUT_SECS: u64 = 10;
+const SETTLE_SECS: u64 = 2;
+const PHYSICAL_IDLE_SECS: u64 = 20;
+const DRY_RUN_IDLE_SECS: u64 = 1;
+const _: () = assert!(
+    (ATTACH_TIMEOUT_SECS + SETTLE_SECS + PHYSICAL_IDLE_SECS) * 1000 < rad_api::IDLE_TIMEOUT_MS
+);
 const BRIGHTNESS: u8 = 25;
 const NAVIGATION_SAMPLES: usize = 12;
 
@@ -675,17 +682,17 @@ fn pause(shared: &Shared, duration: Duration) -> Result<()> {
     Ok(())
 }
 fn scenario(
-    root: &Path,
+    runtime: &Path,
     shared: &Shared,
     fake: &Fake,
     wake: &mio::Waker,
     signals: &mut Signals,
 ) -> Result<bool> {
-    let mut client = Client::connect(&root.join("runtime"), Endpoint::Editor)
-        .map_err(|e| format!("connect: {e:?}"))?;
+    let mut client =
+        Client::connect(runtime, Endpoint::Editor).map_err(|e| format!("connect: {e:?}"))?;
     let seed = seed(&mut client)?;
     signals.send(Action::Attach)?;
-    if !shared.wait(Duration::from_secs(10), |s| {
+    if !shared.wait(Duration::from_secs(ATTACH_TIMEOUT_SECS), |s| {
         s.connected
             && s.view
                 == Some(View {
@@ -695,16 +702,17 @@ fn scenario(
     })? {
         return Err("deck connection/projection deadline".into());
     }
-    // This settling delay is not an upload acknowledgement.
-    pause(shared, Duration::from_secs(2))?;
+    pause(shared, Duration::from_secs(SETTLE_SECS))?;
     signals.send(Action::Begin("idle"))?;
     pause(
         shared,
-        Duration::from_secs(if shared.synthetic { 1 } else { 20 }),
+        Duration::from_secs(if shared.synthetic {
+            DRY_RUN_IDLE_SECS
+        } else {
+            PHYSICAL_IDLE_SECS
+        }),
     )?;
     signals.send(Action::End)?;
-    // Keep the already-connected peer below Transport's 60s idle deadline. This
-    // avoids a new ten-second hello handshake after hardware has been attached.
     signals.send(Action::Begin("auto"))?;
     for iteration in 0..12 {
         let (button, folder) = if iteration % 2 == 0 {
@@ -749,6 +757,20 @@ fn private_dir(path: &Path) -> Result<()> {
         .create(path)
         .map_err(|e| e.to_string())
 }
+struct DryRuntime(PathBuf);
+impl DryRuntime {
+    fn create() -> Result<Self> {
+        let nonce = getrandom::u64().map_err(|e| e.to_string())?;
+        let path = Path::new("/tmp").join(format!("rad-physical-{nonce:016x}"));
+        private_dir(&path)?;
+        Ok(Self(path))
+    }
+}
+impl Drop for DryRuntime {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
 fn root_path(value: &str) -> Result<PathBuf> {
     let path = PathBuf::from(value);
     let path = if path.is_absolute() {
@@ -786,9 +808,13 @@ fn run() -> Result<()> {
     ] {
         private_dir(&root.join(name))?;
     }
+    let dry_runtime = (!physical).then(DryRuntime::create).transpose()?;
+    let runtime = dry_runtime
+        .as_ref()
+        .map_or_else(|| root.join("runtime"), |dir| dir.0.clone());
     let shutdown = ShutdownSignals::install().map_err(|e| format!("shutdown signals: {e:?}"))?;
     let mut server = Server::new(
-        &root.join("runtime"),
+        &runtime,
         &root.join("store"),
         NonZeroU128::new(0x_5048_5953).unwrap(),
     )
@@ -807,7 +833,7 @@ fn run() -> Result<()> {
         .env("XDG_CONFIG_DIRS", root.join("system"))
         .env("XDG_CONFIG_HOME", root.join("config"))
         .env("XDG_CACHE_HOME", root.join("cache"))
-        .env("XDG_RUNTIME_DIR", root.join("runtime"))
+        .env("XDG_RUNTIME_DIR", &runtime)
         .env("TMPDIR", root.join("tmp"))
         .env("PATH", "/nonexistent-rad-private-bin")
         .env(
@@ -837,7 +863,7 @@ fn run() -> Result<()> {
         .map_err(|e| format!("register signals: {e:?}"))?;
     emit(
         json!({"event":"metadata","mode":if physical {"physical"} else {"dry_run"},"pid":std::process::id(),
-        "brightness_percent":BRIGHTNESS,"idle_seconds":if physical {20} else {1},"client":"in-process thread included",
+        "brightness_percent":BRIGHTNESS,"idle_seconds":if physical {PHYSICAL_IDLE_SECS} else {DRY_RUN_IDLE_SECS},"client":"in-process thread included",
         "limits":["public Report has no HID timestamp","relay thread added before Report dequeue","sample includes wrapper matching overhead",
         "Desired forwarding is not render/USB/pixel acknowledgement","no original framebuffer or brightness recovery","shutdown restores device logo and configured25percent"]}),
     )?;
@@ -853,7 +879,7 @@ fn run() -> Result<()> {
     let client = thread::spawn(move || {
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             scenario(
-                &root,
+                &runtime,
                 &scenario_shared,
                 &scenario_fake,
                 &scenario_wake,

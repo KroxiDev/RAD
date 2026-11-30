@@ -15,11 +15,7 @@ use std::path::PathBuf;
 
 const FIELD: f32 = 240.;
 const PREVIEW: f32 = 80.;
-/// Widest an action row grows: wider, the eye loses the line between name and controls.
 const ACTION_WIDTH: f32 = 560.;
-/// Longest wait the runtime accepts; checked here to explain it instead of a bare rejection.
-const MAX_WAIT_MS: u64 = 600_000;
-/// Seconds the panel of a newly selected key takes to fade in once it is read.
 const REVEAL_SECONDS: f32 = 0.12;
 
 impl App {
@@ -66,7 +62,6 @@ impl App {
             }
         });
     }
-    /// The draft differs from what the runtime last published for this key.
     pub(super) fn unsaved(&self) -> bool {
         self.icon_library.dirty_for(&self.draft.id)
             || self.inspection.as_ref().is_some_and(|published| {
@@ -95,7 +90,7 @@ impl App {
                 .as_ref()
                 .is_none_or(|view| view.button["id"].as_str() != Some(self.draft.id.as_str()))
         {
-            return; // A revision invalidated the inspection; wait before capturing action edits.
+            return;
         }
         let actions = self.inspection.iter().flat_map(|i| &i.actions);
         let waits: Option<Vec<_>> = actions
@@ -103,7 +98,8 @@ impl App {
             .filter(|(action, _)| action["fields"]["type"] == "wait")
             .map(|(action, typed)| {
                 let milliseconds = typed.trim().parse::<u64>().ok()?;
-                (milliseconds <= MAX_WAIT_MS).then(|| (string(&action["id"]), milliseconds))
+                (milliseconds <= rad_api::MAX_WAIT_MS)
+                    .then(|| (string(&action["id"]), milliseconds))
             })
             .collect();
         let Some(waits) = waits else {
@@ -214,7 +210,6 @@ impl App {
             .as_ref()
             .map(|i| i.actions.clone())
             .unwrap_or_default();
-        // Fades in once read; a key read ahead shows at once, and edits replace it in place.
         let reveal = ui.ctx().animate_bool_with_time(
             egui::Id::new(("key-reveal", self.selection)),
             self.inspection.is_some(),
@@ -231,14 +226,12 @@ impl App {
                 })
                 .inner;
             let _ = preview;
-            // Clicking the face opens the image choices, as the image button does.
             let open_image = self.inspection.is_some() && preview_response.clicked();
             if self.inspection.is_some() {
                 preview_response.on_hover_text(tr(self.es, "Change the image"));
             }
             ui.add_space(10.);
             if self.inspection.is_none() {
-                // A quick read shows the key without a flash of "Loading…".
                 let waited = self.selected_at.elapsed();
                 if waited >= super::LOADING_DELAY {
                     ui.spinner();
@@ -255,8 +248,6 @@ impl App {
                 .spacing([12., 8.])
                 .show(ui, |ui| {
                     ui.label(look.muted_text(tr(self.es, "Text on key")));
-                    // The placeholder says what an empty field shows: the name on a key
-                    // without image, nothing on one that has an image to speak for it.
                     let placeholder = if self.draft.state.is_none()
                         && self.draft.image.is_empty()
                         && !self.icon_library.dirty_for(id)
@@ -295,7 +286,6 @@ impl App {
                     }
                 });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                // One click, or Delete, deletes: undo is the safety net.
                 if glyph_button(
                     ui,
                     look,
@@ -306,7 +296,6 @@ impl App {
                 {
                     self.delete_selected();
                 }
-                // A key without actions has nothing to run.
                 if !actions.is_empty()
                     && ui
                         .button(tr(self.es, "⏵ Try"))
@@ -315,7 +304,6 @@ impl App {
                 {
                     self.try_selected();
                 }
-                // Shown only when there is something to save; last, so it moves nothing.
                 if !self.icon_library.open
                     && self.unsaved()
                     && ui.add(look.primary(tr(self.es, "Save"))).clicked()
@@ -428,8 +416,6 @@ impl App {
             }
         }
     }
-    /// The key face as the deck will show it; once loaded it follows the draft, so edits
-    /// show before saving.
     fn paint_preview(&self, ui: &egui::Ui, look: &Look, id: &str, preview: egui::Rect) {
         let face = self.plugins.visuals.get(id);
         let state = self.draft.state.as_ref();
@@ -541,7 +527,6 @@ impl App {
                 .then_some(self.draft.name.as_str()),
         )
     }
-    /// A position click fixes the automatic choice; changing color, size or band does not.
     fn text_placement_menu(&mut self, ui: &mut egui::Ui, look: &Look) {
         use rad_api::TextPosition as P;
         let button = menu_button(ui, tr(self.es, "Style"));
@@ -620,9 +605,6 @@ impl App {
                 });
             });
     }
-    /// Button with everything about the key's picture: open the icon library, take the icon
-    /// of the application the key opens, import a PNG/JPEG, or remove it. Imports and removals
-    /// stick with Save.
     fn image_menu(&mut self, ui: &mut egui::Ui, look: &Look, open_now: bool) {
         let has_image = !self.draft.image.is_empty() || self.icon_library.dirty_for(&self.draft.id);
         let label = if has_image {
@@ -634,7 +616,6 @@ impl App {
         if open_now {
             egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&button));
         }
-        // Offered only where it can work: no image yet and an application on top.
         let icon_available = !has_image
             && self
                 .inspection
@@ -653,7 +634,6 @@ impl App {
                 if (manual || self.draft.state.is_some())
                     && ui.button(tr(self.es, "Icon library")).clicked()
                 {
-                    // Start from what drew the current image, when this computer remembers it.
                     let recalled = crate::icon_memory::default_path()
                         .and_then(|path| crate::icon_memory::recall(&path, &self.draft.image));
                     self.icon_library.begin(&self.draft.id, recalled);
@@ -720,7 +700,6 @@ impl App {
                 }
             });
     }
-    /// One action of the key, as a row that can be dragged by its handle to reorder.
     fn action_row(&mut self, ui: &mut egui::Ui, look: &Look, action: &Value, display_index: usize) {
         let kind = string(&action["fields"]["type"]);
         let card = look.card().show(ui, |ui| {
@@ -780,7 +759,6 @@ impl App {
             self.draft.order.swap(from, display_index);
         }
     }
-    /// What an action does, in words, with the one setting that some actions show inline.
     fn action_content(
         &mut self,
         ui: &mut egui::Ui,
@@ -856,8 +834,6 @@ impl App {
             }
         }
     }
-    /// Name, run mode, identifiers, automation permissions and cross-folder moves:
-    /// needed rarely.
     fn advanced(&mut self, ui: &mut egui::Ui, look: &Look, id: &str, actions: &[Value]) {
         let copy = tr(self.es, "Copy");
         egui::Grid::new("advanced")
@@ -996,7 +972,6 @@ impl App {
     }
 }
 
-/// Consult/Modify/Execute for automation. Returns true when the user applies the value.
 pub(super) fn permission_ui(
     ui: &mut egui::Ui,
     value: &mut Value,

@@ -2180,10 +2180,10 @@ dependencies = [
 name = "rad-client"
 version = "0.1.0"
 dependencies = [
- "libc",
  "mio",
  "rad-api",
  "rad-wire",
+ "rustix 1.1.5",
  "serde_json",
 ]
 
@@ -2206,7 +2206,7 @@ version = "0.1.0"
 dependencies = [
  "chacha20poly1305",
  "getrandom 0.4.3",
- "libc",
+ "rustix 1.1.5",
  "zeroize",
 ]
 
@@ -2231,6 +2231,7 @@ dependencies = [
  "rad-api",
  "rad-client",
  "rad-plugin-contract",
+ "rad-private-file",
  "rad-update",
  "resvg",
  "serde_json",
@@ -2249,6 +2250,7 @@ dependencies = [
  "libc",
  "rad-core",
  "rad-media",
+ "rustix 1.1.5",
  "serde_json",
 ]
 
@@ -2290,7 +2292,9 @@ name = "rad-plugin-host"
 version = "0.1.0"
 dependencies = [
  "libc",
+ "mio",
  "rad-plugin-contract",
+ "rustix 1.1.5",
  "serde_json",
  "zeroize",
 ]
@@ -2303,6 +2307,7 @@ dependencies = [
  "log",
  "rad-plugin-contract",
  "rad-plugin-package",
+ "rustix 1.1.5",
  "serde",
  "serde_json",
  "ureq",
@@ -2314,6 +2319,10 @@ version = "0.1.0"
 dependencies = [
  "rad-plugin-contract",
 ]
+
+[[package]]
+name = "rad-private-file"
+version = "0.1.0"
 
 [[package]]
 name = "rad-protocol"
@@ -2347,11 +2356,13 @@ dependencies = [
  "rad-plugin-host",
  "rad-plugin-manager",
  "rad-plugin-package",
+ "rad-private-file",
  "rad-protocol",
  "rad-store",
  "rad-transport",
  "rad-update",
  "rad-wire",
+ "rustix 1.1.5",
  "serde",
  "serde_json",
 ]
@@ -2361,11 +2372,11 @@ name = "rad-store"
 version = "0.1.0"
 dependencies = [
  "image",
- "libc",
  "rad-codec",
  "rad-core",
  "rad-media",
  "rusqlite",
+ "rustix 1.1.5",
  "sha2",
 ]
 
@@ -2377,6 +2388,7 @@ dependencies = [
  "mio",
  "rad-api",
  "rad-wire",
+ "rustix 1.1.5",
  "serde_json",
 ]
 
@@ -2397,6 +2409,8 @@ version = "0.1.0"
 dependencies = [
  "http",
  "libc",
+ "mio",
+ "rustix 1.1.5",
  "semver",
  "serde",
  "serde_json",

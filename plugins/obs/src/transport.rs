@@ -1,9 +1,12 @@
-//! Nonblocking loopback-only WebSocket; all peer errors become closed codes.
 use rad_plugin_sdk::FailureCode;
+use rustix::{
+    io::Errno,
+    net::{self, AddressFamily, SocketFlags, SocketType},
+};
 use std::{
     io,
     net::{SocketAddrV4, TcpStream},
-    os::fd::{AsRawFd, FromRawFd},
+    os::fd::AsRawFd,
 };
 use tungstenite::{
     HandshakeError, Message, WebSocket,
@@ -29,38 +32,19 @@ impl Transport {
         if !endpoint.ip().is_loopback() || endpoint.port() == 0 {
             return Err(FailureCode::InvalidParameters);
         }
-        // SAFETY: fresh owned fd, initialized sockaddr, correct length; ownership transfers once.
-        let stream = unsafe {
-            let fd = libc::socket(
-                libc::AF_INET,
-                libc::SOCK_STREAM | libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC,
-                0,
-            );
-            if fd < 0 {
-                return Err(FailureCode::Unavailable);
-            }
-            let stream = TcpStream::from_raw_fd(fd);
-            let address = libc::sockaddr_in {
-                sin_family: libc::AF_INET as _,
-                sin_port: endpoint.port().to_be(),
-                sin_addr: libc::in_addr {
-                    s_addr: u32::from_ne_bytes(endpoint.ip().octets()),
-                },
-                sin_zero: [0; 8],
-            };
-            if libc::connect(
-                fd,
-                (&address as *const libc::sockaddr_in).cast(),
-                size_of::<libc::sockaddr_in>() as _,
-            ) < 0
-                && io::Error::last_os_error().raw_os_error() != Some(libc::EINPROGRESS)
-            {
-                return Err(FailureCode::Unavailable);
-            }
-            stream
-        };
+        let fd = net::socket_with(
+            AddressFamily::INET,
+            SocketType::STREAM,
+            SocketFlags::NONBLOCK | SocketFlags::CLOEXEC,
+            None,
+        )
+        .map_err(|_| FailureCode::Unavailable)?;
+        match net::connect(&fd, &endpoint) {
+            Ok(()) | Err(Errno::INPROGRESS) => {}
+            Err(_) => return Err(FailureCode::Unavailable),
+        }
         Ok(Self {
-            state: State::Tcp(stream),
+            state: State::Tcp(TcpStream::from(fd)),
             endpoint,
         })
     }
@@ -104,7 +88,6 @@ impl Transport {
         };
         Ok(())
     }
-    /// Readiness only: the worker keeps exclusive ownership of all socket I/O.
     pub fn readiness(&self) -> Option<libc::pollfd> {
         let (fd, events) = match &self.state {
             State::Tcp(stream) => (stream.as_raw_fd(), libc::POLLOUT),
@@ -127,7 +110,7 @@ impl Transport {
         };
         match socket.send(Message::Text(text.into())) {
             Ok(()) => Ok(()),
-            Err(e) if blocked(&e) => Ok(()), // tungstenite already queued this frame; never resend it.
+            Err(e) if blocked(&e) => Ok(()),
             Err(_) => Err(FailureCode::Unavailable),
         }
     }
@@ -202,7 +185,6 @@ mod tests {
     }
     #[test]
     fn backpressure_flushes_accepted_frames_once_without_resending() {
-        use std::os::fd::AsRawFd;
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let endpoint = match listener.local_addr().unwrap() {
             std::net::SocketAddr::V4(v) => v,
@@ -232,20 +214,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(1));
         }
         if let State::Open(ws) = &client.state {
-            let size: libc::c_int = 1024;
-            // SAFETY: live TCP fd and correctly sized initialized socket option.
-            assert_eq!(
-                unsafe {
-                    libc::setsockopt(
-                        ws.get_ref().as_raw_fd(),
-                        libc::SOL_SOCKET,
-                        libc::SO_SNDBUF,
-                        (&size as *const libc::c_int).cast(),
-                        size_of::<libc::c_int>() as _,
-                    )
-                },
-                0
-            );
+            rustix::net::sockopt::set_socket_send_buffer_size(ws.get_ref(), 1024).unwrap();
         } else {
             panic!("upgrade missing");
         }

@@ -67,7 +67,6 @@ class Gate:
         self.started = time.monotonic()
         self.run = ROOT / "target/gate" / (datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + f"-{os.getpid()}")
         self.run.mkdir(parents=True)
-        # Los fixtures agregan nombres y sockets propios: reservar margen bajo 108 bytes.
         self.scratch = tempfile.TemporaryDirectory(prefix="rg", dir="/tmp")
         self.environment_count = 0
         self.results = []
@@ -80,7 +79,6 @@ class Gate:
         print(f"Gate {mode} en {self.run.relative_to(ROOT)} (jobs {os.environ['CARGO_BUILD_JOBS']})", flush=True)
 
     def environment(self, name, plugin=False):
-        # Rutas cortas: los sockets Unix tienen un límite de longitud reducido.
         with self.lock:
             self.environment_count += 1
             base = Path(self.scratch.name) / f"{self.environment_count:02}"
@@ -90,8 +88,6 @@ class Gate:
             path.mkdir(parents=True, mode=0o700, exist_ok=True)
             env[variable] = str(path)
         if name in ("test-raiz", "test-rad-update", "conformidad-audio-media", "conformidad-obs"):
-            # El instalador y estos harness validan /tmp como padre; sus fixtures ya
-            # reservan raíces privadas únicas. XDG sigue siendo propio de la etapa.
             env["TMPDIR"] = "/tmp"
         env["PYTHONDONTWRITEBYTECODE"] = "1"
         env.setdefault("RUST_TEST_THREADS", str(max(1, int(env["CARGO_BUILD_JOBS"]) // 2)))
@@ -176,6 +172,7 @@ class Gate:
             for name in ("raiz", "plugins"):
                 tasks.append((f"test-{name}", dict(tests=suites[name])))
             tasks.append(("packaging", dict(command=["python3", "-B", "-m", "unittest", "discover", "-s", "packaging/tests", "-v"])))
+            tasks.append(("test-performance", dict(command=["python3", "-B", "-m", "unittest", "discover", "-s", "scripts/performance", "-v"])))
         out = ROOT / "target/conformance" / self.run.name
         out.mkdir(parents=True)
         for kind in kinds:
@@ -212,7 +209,11 @@ class Gate:
         if self.cancelled.is_set():
             valid = False
         for name, code, seconds in self.results:
-            print(f"{name:<28} {code:>3} {seconds:>8.3f}")
+            report = ""
+            if name == "test-performance":
+                with (self.run / f"{name}.log").open() as log:
+                    report = next((f"  {line.rstrip()}" for line in log if line.startswith("Ran ")), "")
+            print(f"{name:<28} {code:>3} {seconds:>8.3f}{report}")
         print(f"Tiempo total: {elapsed:.3f} s", flush=True)
         print(f"GATE {'OK' if valid else 'FALLÓ'} ({self.mode})  árbol {self.initial_tree}  ({self.run.relative_to(ROOT)})", flush=True)
         self.scratch.cleanup()
@@ -236,13 +237,13 @@ def main():
         else:
             ready = True
             if args.mode == "completo":
-                ready = gate.step("test-gate", ["python3", "-B", "-m", "unittest", "discover", "-s", "scripts", "-p", "test_*.py", "-v"])
+                ready = gate.step("comentarios", ["python3", "-B", "scripts/comment_lint.py"])
+                ready = gate.step("test-gate", ["python3", "-B", "-m", "unittest", "discover", "-s", "scripts", "-p", "test_*.py", "-v"]) and ready
                 for plugin, name in ((False, "raiz"), (True, "plugins")):
                     manifest = ["--manifest-path", "plugins/Cargo.toml"] if plugin else []
                     ready = gate.step(f"fmt-{name}", ["cargo", "fmt", *manifest, "--all", "--", "--check"]) and ready
             suites = gate.prepare() if ready else None
             if suites is not None:
-                # Cargo solo corre en preparación; doctests y Clippy conservan su cobertura.
                 if args.mode == "completo":
                     for plugin, name in ((False, "raiz"), (True, "plugins")):
                         ready = gate.step(f"doc-tests-{name}", gate.cargo("test", plugin, "--doc"), plugin=plugin) and ready

@@ -1,28 +1,4 @@
-//! How the runtime process ends, and what it leaves behind (ADR 0011).
-//!
-//! Every end of the process belongs to one class. systemd decides from the exit code
-//! (`packaging/rad-runtime.service`); the Editor never reads codes, it reads the unit's
-//! state and, after a restart, [`rad_api::PreviousExit`] from `overview` and `status`.
-//!
-//! | Code | Class | Examples | systemd |
-//! |---|---|---|---|
-//! | 0 | Clean | SIGTERM or SIGINT served | does not restart |
-//! | 75 | Blocking | another live instance, unusable socket, invalid environment or arguments, unsafe runtime directory | `RestartPreventExitStatus=75`: does not restart |
-//! | none | Recovery, does not exit | configuration without a valid revision, written by a newer version, or an unsafe data folder | the process stays up serving [`crate::recovery`] |
-//! | 1 | Unexpected | storage, clock, internal protocol, a failed startup | `Restart=on-failure` with growing delay, at most 5 starts in 300 s |
-//! | 101 | Unexpected | panic of the main thread (Rust's default code) | same as 1 |
-//!
-//! 75 is `EX_TEMPFAIL`, reserved for what keeps the runtime from serving requests and
-//! that a restart cannot fix. Anything bound to one request, plugin or job is contained
-//! where it happens and recorded as an event ([`crate::events`]); it never reaches this
-//! table.
-//!
-//! Only unexpected exits are recorded in `last-exit.json`; for the other classes the unit
-//! state already says what happened.
-use crate::{
-    private_file::{read_bounded, write_atomic},
-    server::RuntimeError,
-};
+use crate::server::RuntimeError;
 use serde::Deserialize;
 use std::{
     io,
@@ -141,14 +117,14 @@ pub fn record(data: &Path, reason: Reason, at_unix_ms: u64) -> io::Result<()> {
     let bytes = serde_json::to_vec(
         &serde_json::json!({"version":1,"code":reason.code(),"at_unix_ms":at_unix_ms}),
     )?;
-    write_atomic(data, FILE, &bytes)
+    rad_private_file::write(&data.join(FILE), &bytes)
 }
 
 /// Reads and removes the record: whoever starts next consumes it. An unreadable record
 /// is ignored and removed too; it never prevents the start.
 pub fn take_previous(data: &Path) -> Option<rad_api::PreviousExit> {
     let path = data.join(FILE);
-    let bytes = read_bounded(&path, FILE_LIMIT);
+    let bytes = rad_private_file::read(&path, FILE_LIMIT);
     let removed = std::fs::remove_file(&path);
     let record: Record = serde_json::from_slice(&bytes.ok()??).ok()?;
     if removed.is_err() || record.version != 1 {

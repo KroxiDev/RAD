@@ -1,4 +1,3 @@
-//! A render projection only. Authority owns navigation, input and execution.
 use rad_authority::{ActionType, Authority, EntityView, Visible, VisualView};
 use rad_core::configuration::{Origin, TextPosition};
 use rad_deck::{Desired, KeyVisual, TextPlacement};
@@ -22,8 +21,6 @@ impl DeckPort for rad_deck::Deck {
         rad_deck::Deck::is_stopped(self)
     }
 }
-/// What the deck shows now. A picture still loading leaves its key plain; only one that
-/// could not be loaded marks the key unavailable.
 pub(crate) fn project(
     actor: &Authority,
     pictures: &crate::pictures::Pictures,

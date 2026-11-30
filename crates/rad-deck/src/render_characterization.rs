@@ -2,7 +2,12 @@ use crate::{KeyVisual, TextPlacement, render};
 use image::ImageEncoder;
 use std::sync::Arc;
 
-// Captured from the pre-style renderer: the default style must preserve every pixel.
+fn fnv1a(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf29ce484222325_u64, |hash, byte| {
+        (hash ^ u64::from(*byte)).wrapping_mul(0x100000001b3)
+    })
+}
+
 #[test]
 fn default_text_rendering_preserves_baseline_pixels() {
     let image = image::RgbaImage::from_fn(96, 96, |x, y| {
@@ -49,15 +54,8 @@ fn default_text_rendering_preserves_baseline_pixels() {
                     .text_at(placement);
                 let pixels = render::rgb(&key).unwrap();
                 assert_eq!(pixels.dimensions(), (96, 96));
-                // Explicit FNV-1a keeps the fixture independent of Rust's DefaultHasher.
-                let hash = pixels
-                    .as_raw()
-                    .iter()
-                    .fold(0xcbf29ce484222325_u64, |hash, byte| {
-                        (hash ^ u64::from(*byte)).wrapping_mul(0x100000001b3)
-                    });
                 assert_eq!(
-                    hash,
+                    fnv1a(pixels.as_raw()),
                     expected.next().unwrap(),
                     "{placement:?}, image={with_image}, text={text:?}"
                 );

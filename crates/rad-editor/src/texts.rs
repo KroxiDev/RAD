@@ -1,9 +1,6 @@
 //! Embedded presentation catalogs. English is the fallback for every locale.
 use std::{collections::BTreeMap, sync::OnceLock};
 include!(concat!(env!("OUT_DIR"), "/catalogs.rs"));
-// Compatibility aliases for existing catalog consumers, not the language registry.
-pub const EN: &str = include_str!("locales/en.json");
-pub const ES: &str = include_str!("locales/es.json");
 fn catalogs() -> &'static BTreeMap<&'static str, BTreeMap<String, String>> {
     static CATALOGS: OnceLock<BTreeMap<&'static str, BTreeMap<String, String>>> = OnceLock::new();
     CATALOGS.get_or_init(|| {

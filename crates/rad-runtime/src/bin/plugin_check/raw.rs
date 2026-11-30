@@ -3,33 +3,28 @@ use super::{
     Result, SECRET,
     scenario::{Pressure, Scenario},
 };
+use mio::unix::pipe::{Receiver, Sender};
 use rad_plugin_contract::*;
+use rustix::process::{Pid, Signal, kill_process_group, test_kill_process_group};
 use std::{
     io::{Read, Write},
     os::{fd::AsRawFd, unix::process::CommandExt},
     path::Path,
-    process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus, Stdio},
+    process::{Child, Command, ExitStatus, Stdio},
     time::{Duration, Instant},
 };
 struct Peer {
     definitions: Vec<Definition>,
     subscriptions: std::collections::BTreeMap<u64, String>,
     child: Child,
-    input: Option<ChildStdin>,
-    output: ChildStdout,
-    stderr: ChildStderr,
+    input: Option<Sender>,
+    output: Receiver,
+    stderr: Receiver,
     rx: Vec<u8>,
     err: Vec<u8>,
     next: u64,
     capabilities: Vec<String>,
     start: Instant,
-}
-fn nonblocking(fd: i32) -> Result {
-    if unsafe { libc::fcntl(fd, libc::F_SETFL, libc::O_NONBLOCK) } < 0 {
-        Err("nonblocking_pipe")
-    } else {
-        Ok(())
-    }
 }
 impl Peer {
     fn new(path: &Path, m: &Manifest, s: &Scenario) -> Result<Self> {
@@ -41,9 +36,9 @@ impl Peer {
             .stderr(Stdio::piped())
             .spawn()
             .map_err(|_| "raw_spawn")?;
-        let input = child.stdin.take().ok_or("raw_stdin")?;
-        let output = child.stdout.take().ok_or("raw_stdout")?;
-        let stderr = child.stderr.take().ok_or("raw_stderr")?;
+        let input = Sender::from(child.stdin.take().ok_or("raw_stdin")?);
+        let output = Receiver::from(child.stdout.take().ok_or("raw_stdout")?);
+        let stderr = Receiver::from(child.stderr.take().ok_or("raw_stderr")?);
         let mut p = Self {
             definitions: m.visuals.clone(),
             subscriptions: Default::default(),
@@ -57,9 +52,13 @@ impl Peer {
             capabilities: m.capabilities.clone(),
             start: Instant::now(),
         };
-        nonblocking(p.input.as_ref().unwrap().as_raw_fd())?;
-        nonblocking(p.output.as_raw_fd())?;
-        nonblocking(p.stderr.as_raw_fd())?;
+        p.input
+            .as_ref()
+            .unwrap()
+            .set_nonblocking(true)
+            .and_then(|_| p.output.set_nonblocking(true))
+            .and_then(|_| p.stderr.set_nonblocking(true))
+            .map_err(|_| "nonblocking_pipe")?;
         if unsafe { libc::fcntl(p.output.as_raw_fd(), libc::F_SETPIPE_SZ, 4096) } != 4096 {
             return Err("pipe_capacity");
         }
@@ -192,7 +191,6 @@ impl Peer {
     fn receive(&mut self, timeout: u64) -> Result<Envelope> {
         self.receive_sized(timeout).map(|(e, _)| e)
     }
-    /// The next envelope and the size of its frame.
     fn receive_sized(&mut self, timeout: u64) -> Result<(Envelope, usize)> {
         let end = Instant::now() + Duration::from_millis(timeout);
         loop {
@@ -279,9 +277,7 @@ impl Peer {
 }
 impl Drop for Peer {
     fn drop(&mut self) {
-        unsafe {
-            libc::kill(-(self.child.id() as i32), libc::SIGKILL);
-        };
+        let _ = kill_process_group(Pid::from_child(&self.child), Signal::KILL);
         let _ = self.child.wait();
         super::reap_group(self.child.id() as i32);
     }
@@ -350,7 +346,7 @@ pub(super) fn eof(path: &Path, m: &Manifest, s: &Scenario) -> Result {
             if !status.success() {
                 return Err("eof_abnormal_exit");
             }
-            if unsafe { libc::kill(-(p.child.id() as i32), 0) } == 0
+            if test_kill_process_group(Pid::from_child(&p.child)).is_ok()
                 || !super::children()?.is_empty()
             {
                 return Err("eof_live_descendant");
@@ -455,7 +451,6 @@ pub(super) fn pressure(path: &Path, m: &Manifest, s: &Scenario) -> Result {
                 ) => {}
             Err(_) => return Err("pressure_write"),
         };
-        // Deliberately no stdout read until process termination.
         std::thread::sleep(Duration::from_micros(100));
     };
     p.stderr()?;
@@ -489,7 +484,6 @@ pub(super) fn pressure(path: &Path, m: &Manifest, s: &Scenario) -> Result {
         offset += n;
         largest = largest.max(n);
     }
-    // An incomplete final frame is permitted; an independently valid later frame is not.
     for i in offset + 1..bytes.len() {
         if matches!(decode(&bytes[i..]), Ok(Some(_))) {
             return Err("output_after_truncated_frame");

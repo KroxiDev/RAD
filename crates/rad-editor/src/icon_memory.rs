@@ -9,9 +9,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// Images remembered; the least recently saved are forgotten first.
 const LIMIT: usize = 512;
-/// A larger file is ignored rather than read.
 const MAX_BYTES: u64 = 128 * 1024;
 
 /// `$XDG_STATE_HOME/rad/editor-icons.json`, or `$HOME/.local/state/rad/editor-icons.json`.

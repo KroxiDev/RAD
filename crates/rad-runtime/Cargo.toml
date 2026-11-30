@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 [dependencies]
+rad-private-file = { path = "../rad-private-file" }
 rad-update = { path = "../rad-update" }
 rad-plugin-package = { path = "../rad-plugin-package" }
 rad-api = { path = "../rad-api" }
@@ -17,6 +18,7 @@ mio = { version = "=1.2.4", default-features = false, features = ["os-poll", "ne
 rad-authority = { path = "../rad-authority" }
 getrandom = "=0.4.3"
 libc = "=0.2.190"
+rustix = { version = "=1.1.5", default-features = false, features = ["std", "process", "time"] }
 rad-launcher = { path = "../rad-launcher" }
 rad-transport = { path = "../rad-transport" }
 rad-protocol = { path = "../rad-protocol" }
@@ -29,7 +31,7 @@ rad-package = { path = "../rad-package" }
 [dev-dependencies]
 rad-client = { path = "../rad-client" }
 [features]
-fixture-tests = ["rad-plugin-host/fixture-tests", "rad-plugin-manager/fixture-tests", "rad-store/fixture-tests"]
+fixture-tests = ["rad-plugin-host/fixture-tests", "rad-plugin-manager/fixture-tests", "rad-store/fixture-tests", "rustix/param"]
 [[test]]
 name = "server_native"
 path = "tests/server_native.rs"

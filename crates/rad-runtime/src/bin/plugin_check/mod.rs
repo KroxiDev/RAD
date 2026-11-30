@@ -2,6 +2,9 @@ mod host;
 mod raw;
 mod scenario;
 use rad_plugin_package::Candidate;
+use rustix::process::{
+    Pid, Signal, WaitOptions, getpid, kill_process, set_child_subreaper, waitpgid, waitpid,
+};
 use scenario::Scenario;
 use serde::Serialize;
 use std::{
@@ -56,9 +59,7 @@ fn read_bounded(path: &Path, limit: usize) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 fn run(report: &mut Report) -> Result {
-    if unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) } != 0 {
-        return Err("subreaper_unavailable");
-    }
+    set_child_subreaper(Some(getpid())).map_err(|_| "subreaper_unavailable")?;
     let _descendants = Descendants;
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     if args.len() != 2 {
@@ -137,7 +138,6 @@ impl Drop for Scratch {
     }
 }
 
-/// Subreaper ownership is local to this short-lived checker, not runtime lifecycle policy.
 struct Descendants;
 pub(super) fn children() -> Result<Vec<i32>> {
     let path = format!("/proc/self/task/{}/children", std::process::id());
@@ -150,13 +150,16 @@ pub(super) fn children() -> Result<Vec<i32>> {
 /// Reaps, for at most one second, the already killed members of process group `pgid` that
 /// are this checker's children, so a later check sees only its own descendants.
 pub(super) fn reap_group(pgid: i32) {
+    if pgid <= 0 {
+        return;
+    }
+    let pgid = Pid::from_raw(pgid).expect("positive process group ID");
     let end = Instant::now() + std::time::Duration::from_secs(1);
-    loop {
-        let result = unsafe { libc::waitpid(-pgid, std::ptr::null_mut(), libc::WNOHANG) };
-        if result < 0 || Instant::now() >= end {
+    while let Ok(reaped) = waitpgid(pgid, WaitOptions::NOHANG) {
+        if Instant::now() >= end {
             break;
-        };
-        if result == 0 {
+        }
+        if reaped.is_none() {
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
     }
@@ -169,11 +172,13 @@ impl Drop for Descendants {
             if children.is_empty() {
                 break;
             }
-            for pid in children {
-                unsafe {
-                    libc::kill(pid, libc::SIGKILL);
-                    libc::waitpid(pid, std::ptr::null_mut(), libc::WNOHANG);
-                }
+            for pid in children
+                .into_iter()
+                .filter(|pid| *pid > 0)
+                .filter_map(Pid::from_raw)
+            {
+                let _ = kill_process(pid, Signal::KILL);
+                let _ = waitpid(Some(pid), WaitOptions::NOHANG);
             }
             std::thread::sleep(std::time::Duration::from_millis(1));
         }

@@ -1,5 +1,4 @@
-//! Minimal privileged installer. The executable has no arbitrary-command or arbitrary-package mode.
-use crate::{Cancellation, Candidate, Error, InstallOutcome, Prepared};
+use crate::{Cancellation, Candidate, Error, InstallOutcome, Prepared, cleanup::current_uid};
 use std::{fs::File, path::Path};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PackageIdentity {
@@ -23,7 +22,6 @@ pub struct Authorized {
     candidate: Candidate,
     staging: crate::download::Temporary,
 }
-/// Authenticate from the official origin and freeze the user's bytes before READY.
 pub fn preflight_with(
     prepared: &Prepared,
     uid: u32,
@@ -104,7 +102,6 @@ pub fn preflight_with(
         staging,
     })
 }
-/// Revalidate immediately before the one irreversible transaction; no retry or downgrade.
 pub fn commit_with(
     authorized: Authorized,
     system: &mut impl System,
@@ -298,7 +295,6 @@ impl System for OfficialSystem {
             .parent()
             .ok_or_else(|| Error("protected package directory is missing".into()))?;
         inherit_transaction_leases(&mut command, package_directory, &temporary)?;
-        // None is intentional: never kill a running pacman transaction for cancellation/deadline.
         let result = crate::installation::capture(command, None, &Cancellation::default(), 32768)?;
         Ok(TransactionReport {
             success: result.code == Some(0),
@@ -310,51 +306,42 @@ impl System for OfficialSystem {
     }
 }
 fn read_frame(limit: usize, timeout: std::time::Duration) -> Result<Vec<u8>, Error> {
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+    use std::os::fd::AsFd;
     let deadline = std::time::Instant::now() + timeout;
+    let stdin = std::io::stdin();
+    let fd = stdin.as_fd();
+    let mut fds = [PollFd::from_borrowed_fd(fd, PollFlags::IN)];
     let mut bytes = Vec::new();
     loop {
         let remaining = deadline
             .checked_duration_since(std::time::Instant::now())
             .ok_or_else(|| Error("installer handover deadline exceeded".into()))?;
-        let mut poll = libc::pollfd {
-            fd: 0,
-            events: libc::POLLIN,
-            revents: 0,
+        let millis = remaining.as_millis().min(1000) as i64;
+        let interval = Timespec {
+            tv_sec: millis / 1000,
+            tv_nsec: (millis % 1000) * 1_000_000,
         };
-        // SAFETY: `poll` is initialized, one entry is passed, and the byte buffer is writable.
-        let received = unsafe {
-            let ready = libc::poll(&mut poll, 1, remaining.as_millis().min(1000) as i32);
-            if ready < 0 {
-                if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
-                    continue;
-                }
-                return Err(std::io::Error::last_os_error().into());
-            }
-            if ready == 0 {
-                continue;
-            }
-            let mut byte = 0u8;
-            let read = libc::read(0, (&mut byte as *mut u8).cast(), 1);
-            (read, byte)
-        };
-        match received {
-            (0, _) => return Err(Error("installer handover closed before commit".into())),
-            (1, b'\n') => return Ok(bytes),
-            (1, byte) => {
-                if bytes.len() >= limit {
-                    return Err(Error("installer frame exceeds limit".into()));
-                }
-                bytes.push(byte);
-            }
-            _ => return Err(std::io::Error::last_os_error().into()),
+        match poll(&mut fds, Some(&interval)) {
+            Ok(0) | Err(rustix::io::Errno::INTR) => continue,
+            Err(error) => return Err(std::io::Error::from(error).into()),
+            Ok(_) => {}
         }
+        let mut byte = [0];
+        if rustix::io::read(fd, &mut byte).map_err(std::io::Error::from)? == 0 {
+            return Err(Error("installer handover closed before commit".into()));
+        }
+        if byte[0] == b'\n' {
+            return Ok(bytes);
+        }
+        if bytes.len() >= limit {
+            return Err(Error("installer frame exceeds limit".into()));
+        }
+        bytes.push(byte[0]);
     }
 }
 fn root_lock() -> Result<File, Error> {
-    use std::os::{
-        fd::AsRawFd,
-        unix::fs::{MetadataExt, OpenOptionsExt},
-    };
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
     let path = Path::new("/run/lock/rad-update-install.lock");
     let file = std::fs::OpenOptions::new()
         .write(true)
@@ -367,12 +354,8 @@ fn root_lock() -> Result<File, Error> {
     if !meta.is_file() || meta.uid() != 0 || meta.mode() & 0o077 != 0 || meta.nlink() != 1 {
         return Err(Error("unsafe installation lock".into()));
     }
-    // SAFETY: the descriptor is live and lock flags are valid.
-    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-        return Err(Error(
-            "another RAD installation update is in progress".into(),
-        ));
-    }
+    file.try_lock()
+        .map_err(|_| Error("another RAD installation update is in progress".into()))?;
     Ok(file)
 }
 /// Serialized outcome frame, including its newline, remains below the coordinator's 16 KiB input cap.
@@ -421,8 +404,7 @@ pub fn outcome_frame(outcome: &InstallOutcome) -> Result<Vec<u8>, Error> {
 /// The only entry point used by the privileged executable; no command-line parameters.
 pub fn run() -> Result<(), Error> {
     use std::io::Write;
-    // SAFETY: geteuid has no preconditions.
-    if unsafe { libc::geteuid() } != 0 {
+    if current_uid() != 0 {
         return Err(Error(
             "installer requires administrative authorization".into(),
         ));
@@ -449,9 +431,6 @@ pub fn run() -> Result<(), Error> {
         .filter(|uid| *uid > 0)
         .ok_or_else(|| Error("original authorized user is missing".into()))?;
     let _lock = root_lock()?;
-    // Only the already-authorized privileged entrypoint collects root-owned
-    // updater staging/config leftovers. Maintenance never changes admission and
-    // never writes to the READY/outcome protocol or touches another user's data.
     let _ = crate::cleanup::collect_in(Path::new("/tmp"), 0, &crate::cleanup::ProcessLiveness);
     let request = read_frame(
         crate::MAX_REQUEST_BYTES as usize,
@@ -495,10 +474,64 @@ fn inherit_transaction_leases(
     // Both descriptions remain shared in the exec'd transaction, even if this
     // installer dies. The clone captured by pre_exec keeps its fd alive until
     // exec; the parent's shared flock is never explicitly unlocked.
-    // SAFETY: geteuid only reads the current identity (root in run).
-    let package = crate::cleanup::Lease::pin(package_directory, unsafe { libc::geteuid() })?;
+    let package = crate::cleanup::Lease::pin(package_directory, current_uid())?;
     package.inherit_to(command)?;
     configuration.inherit_to(command)
+}
+
+#[cfg(test)]
+mod frame_tests {
+    use super::*;
+    use std::{io::Write, process::Command, time::Duration};
+
+    #[test]
+    fn handover_reads_one_frame_at_a_time_and_rejects_incomplete_or_oversized_input() {
+        const ROLE: &str = "RAD_UPDATE_FRAME_CASE";
+        let timeout = Duration::from_secs(2);
+        if let Ok(case) = std::env::var(ROLE) {
+            match case.as_str() {
+                "frames" => {
+                    assert_eq!(read_frame(3, timeout).unwrap(), b"abc");
+                    assert_eq!(rustix::io::ioctl_fionread(std::io::stdin()).unwrap(), 7);
+                    assert_eq!(read_frame(6, timeout).unwrap(), b"commit");
+                }
+                "eof" => assert_eq!(
+                    read_frame(3, timeout).unwrap_err().0,
+                    "installer handover closed before commit"
+                ),
+                "limit" => assert_eq!(
+                    read_frame(3, timeout).unwrap_err().0,
+                    "installer frame exceeds limit"
+                ),
+                _ => panic!("unknown frame case {case}"),
+            }
+            return;
+        }
+        for (case, input) in [
+            ("frames", "abc\ncommit\n"),
+            ("eof", "abc"),
+            ("limit", "abcd\n"),
+        ] {
+            let (reader, mut writer) = std::io::pipe().unwrap();
+            writer.write_all(input.as_bytes()).unwrap();
+            drop(writer);
+            let output = Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    std::thread::current().name().unwrap(),
+                    "--nocapture",
+                ])
+                .env(ROLE, case)
+                .stdin(reader)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{case}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+    }
 }
 
 #[cfg(test)]
@@ -583,8 +616,6 @@ mod lease_tests {
             )
             .unwrap();
             fs::write(root.join("consumer.pid"), spawned.id().to_string()).unwrap();
-            // Deliberate abrupt owner exit: no Temporary Drop runs. The controlled
-            // transaction-equivalent child must retain both SH leases after exec.
             std::process::exit(0);
         }
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -614,9 +645,7 @@ mod lease_tests {
         }
         let paths: Vec<PathBuf> =
             serde_json::from_slice(&fs::read(root.join("paths.json")).unwrap()).unwrap();
-        // Only this private fixture root is collected, never the machine's /tmp.
-        // SAFETY: geteuid has no preconditions.
-        let uid = unsafe { libc::geteuid() };
+        let uid = current_uid();
         let report =
             crate::cleanup::collect_in(&root, uid, &crate::cleanup::ProcessLiveness).unwrap();
         assert_eq!(

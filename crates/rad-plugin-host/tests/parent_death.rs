@@ -1,7 +1,6 @@
-//! A plugin must not outlive the runtime that launched it, even when the runtime dies
-//! without running any cleanup (ADR 0013).
 use rad_plugin_contract::*;
 use rad_plugin_host::Host;
+use rustix::process::{Pid, Signal, kill_process};
 use std::{
     io::{BufRead, BufReader},
     process::{Command, Stdio},
@@ -54,7 +53,6 @@ fn is_dead(pid: i32) -> bool {
     }
 }
 
-/// Kills whatever the test started, so a failing assertion leaks no process.
 struct Cleanup {
     parent: std::process::Child,
     plugin: Option<i32>,
@@ -63,9 +61,8 @@ impl Drop for Cleanup {
     fn drop(&mut self) {
         let _ = self.parent.kill();
         let _ = self.parent.wait();
-        if let Some(pid) = self.plugin {
-            // SAFETY: plain signal to a pid this test learned from its own child.
-            unsafe { libc::kill(pid, libc::SIGKILL) };
+        if let Some(pid) = self.plugin.filter(|pid| *pid > 0).and_then(Pid::from_raw) {
+            let _ = kill_process(pid, Signal::KILL);
         }
     }
 }
@@ -73,7 +70,6 @@ impl Drop for Cleanup {
 #[test]
 fn plugin_dies_with_the_runtime_that_launched_it() {
     if std::env::var_os(PARENT).is_some() {
-        // Stand-in runtime: `sleep` never reads stdin nor answers the hello.
         let mut host = Host::default();
         host.activate(
             {
@@ -107,7 +103,6 @@ fn plugin_dies_with_the_runtime_that_launched_it() {
         parent,
         plugin: None,
     };
-    // Read on a thread so a stand-in that never reports cannot hang the test.
     let (sender, reported) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let pid = BufReader::new(stdout)
@@ -126,8 +121,7 @@ fn plugin_dies_with_the_runtime_that_launched_it() {
         !is_dead(pid),
         "plugin should be running before the runtime dies"
     );
-    // SAFETY: signal to the child process this test spawned.
-    unsafe { libc::kill(cleanup.parent.id() as i32, libc::SIGKILL) };
+    let _ = cleanup.parent.kill();
     let deadline = Instant::now() + Duration::from_secs(3);
     while !is_dead(pid) {
         assert!(

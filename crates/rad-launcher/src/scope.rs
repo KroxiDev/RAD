@@ -11,16 +11,12 @@
 //! the bus, no pid) never get a scope. Failures are reported on the helper's
 //! diagnostic descriptor and never change the launch outcome.
 use gio::prelude::*;
-use std::{
-    os::fd::{AsRawFd, FromRawFd, OwnedFd},
-    sync::OnceLock,
-    time::Duration,
-};
+use std::{fs::File, io::Write, os::fd::FromRawFd, sync::OnceLock, time::Duration};
 
 const MAX_UNIT_NAME: usize = 255;
 const CALL_TIMEOUT: Duration = Duration::from_secs(5);
 
-static DIAGNOSTICS: OnceLock<OwnedFd> = OnceLock::new();
+static DIAGNOSTICS: OnceLock<File> = OnceLock::new();
 
 /// Keep the inherited stderr as a private close-on-exec descriptor for the
 /// helper's diagnostics and point fd 2 at `/dev/null`, so that launched
@@ -32,7 +28,7 @@ pub(crate) fn isolate_stderr() -> std::io::Result<()> {
     // returned descriptor is wrapped or closed exactly once.
     unsafe {
         let private = libc::fcntl(2, libc::F_DUPFD_CLOEXEC, 10);
-        let private = (private >= 0).then(|| OwnedFd::from_raw_fd(private));
+        let private = (private >= 0).then(|| File::from_raw_fd(private));
         let null = libc::open(c"/dev/null".as_ptr(), libc::O_WRONLY);
         if null < 0 {
             return Err(std::io::Error::last_os_error());
@@ -53,9 +49,10 @@ pub(crate) fn isolate_stderr() -> std::io::Result<()> {
     Ok(())
 }
 
-/// Write one diagnostic line; best effort, never blocks launch results.
 fn report(desktop_id: &str, reason: &str) {
-    let Some(fd) = DIAGNOSTICS.get() else { return };
+    let Some(mut file) = DIAGNOSTICS.get() else {
+        return;
+    };
     let clean = |s: &str| {
         s.chars()
             .map(|c| if c.is_control() { ' ' } else { c })
@@ -66,11 +63,7 @@ fn report(desktop_id: &str, reason: &str) {
         clean(desktop_id),
         clean(reason)
     );
-    // SAFETY: valid owned descriptor and initialized buffer; one write keeps
-    // the line atomic for pipes and files.
-    unsafe {
-        libc::write(fd.as_raw_fd(), line.as_ptr().cast(), line.len());
-    }
+    let _ = file.write(line.as_bytes());
 }
 
 /// `systemd-escape` (without `--path`) of the id, as a unit-name component.

@@ -1,11 +1,4 @@
-//! The bus monitor: one thread with a GLib main loop that listens for what can change a visual,
-//! and says so. It exists while something is displayed, and is told to stop when nothing is.
-//!
-//! It reports (but does not interpret) two kinds of signal: a player appearing or leaving the bus
-//! (`NameOwnerChanged` for an MPRIS name) and a player announcing a new property value
-//! (`PropertiesChanged` of the Player interface). What a change means is found by reading the
-//! player again. If the bus is lost the monitor reports it, and keeps trying to connect again.
-use crate::{Timing, bus::Bus, names::MPRIS_PREFIX, wake::Wake};
+use crate::{Timing, bus::Bus, names::app_identity, wake::Wake};
 use gio::{DBusConnection, DBusSignalFlags, SignalSubscription};
 use glib::{MainContext, prelude::*};
 use std::{
@@ -17,30 +10,35 @@ use std::{
     time::Instant,
 };
 
-/// Called, on the monitor's thread, whenever something may have changed.
-pub(crate) type Changed = Arc<dyn Fn() + Send + Sync + 'static>;
+pub(crate) enum Refresh<'a> {
+    All,
+    Owner {
+        app: &'a str,
+        name: &'a str,
+        owner: &'a str,
+        bus: &'a str,
+    },
+    Properties {
+        bus: &'a str,
+        owner: &'a str,
+    },
+}
 
-/// Called, on the monitor's thread, once it was told to stop: `true` if it is to end (and has been
-/// forgotten by whoever started it), `false` if it is needed after all.
+type Changed = Arc<dyn Fn(Refresh<'_>) + Send + Sync + 'static>;
+
 pub(crate) type Retire = Arc<dyn Fn() -> bool + Send + Sync + 'static>;
 
-/// A running monitor. Stopping it is a request: its thread ends by itself, if nobody has asked for
-/// it again by then.
 pub(crate) struct Monitor {
     control: Arc<Control>,
 }
 
 struct Control {
-    /// Stop requests, and the pause between attempts to reconnect.
     wake: Wake,
-    /// Where the signals are delivered; waking it ends the wait for one.
     context: MainContext,
-    /// `retire` said it is to end: that is final, as it has been forgotten by then.
     ended: AtomicBool,
 }
 
 impl Control {
-    /// Whether the monitor has to end now. A stop request that `retire` turns down is withdrawn.
     fn must_end(&self, retire: &Retire) -> bool {
         if self.ended.load(Ordering::Acquire) {
             return true;
@@ -58,7 +56,6 @@ impl Control {
 }
 
 impl Monitor {
-    /// Starts listening. `None` if the thread could not be started.
     pub(crate) fn start(
         bus: Arc<Bus>,
         timing: Timing,
@@ -74,7 +71,6 @@ impl Monitor {
         thread::Builder::new()
             .name("media-monitor".into())
             .spawn(move || {
-                // The thread owns the context for as long as it runs.
                 let _ = thread_control.context.with_thread_default(|| {
                     serve(&bus, &timing, &thread_control, &changed, &retire);
                 });
@@ -89,10 +85,8 @@ impl Monitor {
     }
 }
 
-/// Listens on the bus until it has to end, connecting again whenever the bus was lost.
 fn serve(bus: &Bus, timing: &Timing, control: &Control, changed: &Changed, retire: &Retire) {
     while !control.must_end(retire) {
-        // Its own connection: it is the one whose loss this thread is told about.
         let deadline = Instant::now() + timing.refresh_deadline;
         if let Ok(connection) = bus.connect(&control.context, deadline) {
             listen(&connection, control, changed, retire);
@@ -100,13 +94,11 @@ fn serve(bus: &Bus, timing: &Timing, control: &Control, changed: &Changed, retir
         if control.wake.is_stopped() {
             continue;
         }
-        // No bus (any more): what is displayed has to say so.
-        changed();
+        changed(Refresh::All);
         control.wake.sleep(timing.retry_wait);
     }
 }
 
-/// Reports the changes seen on `connection` until it closes or the monitor has to end.
 fn listen(connection: &DBusConnection, control: &Control, changed: &Changed, retire: &Retire) {
     let closed = Arc::new(AtomicBool::new(false));
     let on_close = {
@@ -117,8 +109,7 @@ fn listen(connection: &DBusConnection, control: &Control, changed: &Changed, ret
         })
     };
     let _signals = subscribe(connection, changed);
-    // Subscribed, so from here on nothing is missed; and what happened before is looked at now.
-    changed();
+    changed(Refresh::All);
     while !control.must_end(retire) && !closed.load(Ordering::Acquire) && !connection.is_closed() {
         control.context.iteration(true);
     }
@@ -128,19 +119,29 @@ fn listen(connection: &DBusConnection, control: &Control, changed: &Changed, ret
 fn subscribe(connection: &DBusConnection, changed: &Changed) -> [SignalSubscription; 2] {
     let on_owner = {
         let changed = Arc::clone(changed);
+        let bus = connection.guid();
         move |signal: gio::DBusSignalRef| {
-            let mpris = signal
-                .parameters
-                .get::<(String, String, String)>()
-                .is_some_and(|(name, _, _)| name.starts_with(MPRIS_PREFIX));
-            if mpris {
-                changed();
+            if let Some((name, _, owner)) = signal.parameters.get::<(String, String, String)>()
+                && let Some(app) = app_identity(&name)
+            {
+                changed(Refresh::Owner {
+                    app,
+                    name: &name,
+                    owner: &owner,
+                    bus: &bus,
+                });
             }
         }
     };
     let on_properties = {
         let changed = Arc::clone(changed);
-        move |_: gio::DBusSignalRef| changed()
+        let bus = connection.guid();
+        move |signal: gio::DBusSignalRef| {
+            changed(Refresh::Properties {
+                bus: &bus,
+                owner: signal.sender_name,
+            });
+        }
     };
     [
         connection.subscribe_to_signal(
@@ -148,8 +149,8 @@ fn subscribe(connection: &DBusConnection, changed: &Changed) -> [SignalSubscript
             Some("org.freedesktop.DBus"),
             Some("NameOwnerChanged"),
             Some("/org/freedesktop/DBus"),
-            None,
-            DBusSignalFlags::NONE,
+            Some("org.mpris.MediaPlayer2"),
+            DBusSignalFlags::MATCH_ARG0_NAMESPACE,
             on_owner,
         ),
         connection.subscribe_to_signal(

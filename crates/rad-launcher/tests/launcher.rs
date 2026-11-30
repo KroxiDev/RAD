@@ -1,4 +1,5 @@
 use rad_launcher::*;
+use rustix::process::{Pid, Signal, kill_process};
 use std::{
     fs,
     path::PathBuf,
@@ -175,9 +176,8 @@ fn bounded_32_jobs_keep_residuals_while_helper_is_stopped_and_never_retry() {
         l.pump().unwrap();
         l.catalog().is_some()
     });
-    let pid = l.process_id().unwrap();
-    // SAFETY: signal only our retained, unreaped helper child PID.
-    assert_eq!(unsafe { libc::kill(pid as i32, libc::SIGSTOP) }, 0);
+    let pid = Pid::from_raw(i32::try_from(l.process_id().unwrap()).unwrap()).unwrap();
+    kill_process(pid, Signal::STOP).unwrap();
     let deadline = monotonic_ms().unwrap() + 30;
     let mut originals = std::collections::BTreeSet::new();
     for _ in 0..32 {
@@ -195,8 +195,7 @@ fn bounded_32_jobs_keep_residuals_while_helper_is_stopped_and_never_retry() {
     l.pump().unwrap();
     assert_eq!(l.outstanding(), 32);
     assert!(l.take_completion().is_none());
-    // SAFETY: resume only the same owned child; no other process/session touched.
-    assert_eq!(unsafe { libc::kill(pid as i32, libc::SIGCONT) }, 0);
+    kill_process(pid, Signal::CONT).unwrap();
     until(|| {
         l.pump().unwrap();
         while let Some((id, outcome)) = l.take_completion() {
@@ -210,8 +209,6 @@ fn bounded_32_jobs_keep_residuals_while_helper_is_stopped_and_never_retry() {
     stop(&mut l);
 }
 
-// --- Per-application systemd scope (ADR 0013) ---
-/// Private session bus whose activatable services are `(name, exec)`.
 fn private_bus(
     f: &Fixture,
     services: &[(&str, String)],
@@ -306,4 +303,19 @@ fn launched_app_is_moved_to_its_own_transient_scope() {
     assert_eq!(call["aux"], 0);
     stop(&mut l);
     assert_eq!(fs::read_to_string(f.0.join("helper-stderr")).unwrap(), "");
+}
+
+#[test]
+fn missing_scope_service_reports_one_diagnostic_after_launch() {
+    let f = Fixture::new();
+    let (_bus, address) = private_bus(&f, &[], &[]);
+    let path = f.0.join("helper-stderr");
+    let stderr = fs::File::create(&path).unwrap();
+    let (mut launcher, _, _) = launch_fixture_app(&f, &address, stderr);
+    until(|| fs::read_to_string(&path).is_ok_and(|s| s.ends_with('\n')));
+    stop(&mut launcher);
+    let diagnostic = fs::read_to_string(path).unwrap();
+    assert_eq!(diagnostic.lines().count(), 1);
+    assert!(diagnostic.starts_with("rad-launcher-helper: no systemd scope for "));
+    assert!(diagnostic.contains("StartTransientUnit:"));
 }

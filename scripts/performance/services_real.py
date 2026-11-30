@@ -105,7 +105,7 @@ def write_pactl_guard(root, elf):
     config.write_text('autospawn=no\ndaemon-binary=/usr/bin/false\n'
                       'auto-connect-localhost=no\nauto-connect-display=no\n'
                       'cookie-file='+str(cookie)+'\n')
-    cookie.write_bytes(bytes(256))  # Public deterministic dummy; never read a personal authentication cookie.
+    cookie.write_bytes(bytes(256))
     cookie.chmod(0o600)
     branches = []
     for args in READ_QUERIES:
@@ -187,13 +187,11 @@ class ServicesWorld(COMMON.World):
         with DESKTOP.registered_spawn():
             return super().spawn(*args, **kwargs)
 
-    def __init__(self, root, elf, hashes, name, pulse=None, bus=None, app=None):
+    def prepare(self, root, elf, hashes, name, pulse=None, bus=None, app=None):
         self.root, self.name, self.elf, self.hashes = root, name, elf, hashes
-        self.roots, self.owned, self.backends = [], {}, []
-        self.runtime = self.runtime_pid = None
-        self.rows, self.events, self.unobserved, self.observations = [], [], set(), []
-        self.log = subprocess.DEVNULL  # Never retain raw service/runtime stderr.
-        self.epoch, self.visual_count = time.monotonic(), 0
+        self.observations = []
+        self.log = subprocess.DEVNULL
+        self.visual_count = 0
         self.roles, self.pulse, self.app = {}, pulse, app
         root.mkdir(mode=0o700)
         with DESKTOP.registered_spawn():
@@ -246,7 +244,6 @@ class ServicesWorld(COMMON.World):
             for name, candidate in by_path.items():
                 if path == self.elf/name:
                     role, binary = candidate, name
-            # The guard's absolute /bin/sh interpreter is the same frozen shell ELF.
             if path == Path('/bin/sh').resolve():
                 role, binary = 'read_guard', 'sh'
             if path.is_relative_to(self.root/'data/rad/plugins'):
@@ -325,7 +322,7 @@ class ServicesWorld(COMMON.World):
             self.check_disabled(peer)
         self.visual_count = count
         self.events.append(dict(event='transition', visuals=count))
-        time.sleep(2)  # A missing real endpoint/player remains unavailable, not a fake timeout PASS.
+        time.sleep(2)
 
     def capture(self, phase):
         if self.runtime is None or self.runtime.poll() is not None:
@@ -406,9 +403,8 @@ def bounded_probe(world, command):
 
 def validate_filters(out, elf):
     """ROOT runs this owned fixture gate BEFORE any real endpoint is connected."""
-    world = ServicesWorld.__new__(ServicesWorld)
+    world = ServicesWorld()
     world.root, world.elf, world.log = out/'validation', elf, subprocess.DEVNULL
-    world.roots, world.owned, world.events, world.unobserved = [], {}, [], set()
     world.root.mkdir(mode=0o700)
     world.env = METRICS.private_environment(world.root)
     world.env['RAD_READONLY_PROXY_PRIVATE_GATE'] = '1'
@@ -497,11 +493,11 @@ def summarize(world, repetition):
 
 
 def run_case(out, elf, hashes, name, repetition, seconds, interval, pulse=None, bus=None, app=None):
-    world = ServicesWorld.__new__(ServicesWorld)
     stem = f'{name}{repetition}'
     with (out/(stem+'.samples.jsonl')).open('w') as raw:
+        world = ServicesWorld()
         try:
-            world.__init__(out/stem, elf, hashes, name, pulse, bus, app)
+            world.prepare(out/stem, elf, hashes, name, pulse, bus, app)
             world.start_runtime()
             world.configure_buttons()
             world.stop_runtime()
@@ -527,17 +523,16 @@ def run_case(out, elf, hashes, name, repetition, seconds, interval, pulse=None, 
             return summarize(world, repetition), dict(plugin=name, repetition=repetition,
                                                       **availability_summary(world.observations))
         finally:
-            if hasattr(world, 'roots'):
-                with DESKTOP.protected_cleanup():
-                    try:
-                        world.close()
-                    except BaseException:
-                        world.events = [event for event in world.events if event.get('event') != 'complete']
-                        world.events.append(dict(event='cleanup_failed'))
-                        raise
-                    finally:
-                        (out/(stem+'.events.jsonl')).write_text(
-                            ''.join(json.dumps(event)+'\n' for event in world.events))
+            with DESKTOP.protected_cleanup():
+                try:
+                    world.close()
+                except BaseException:
+                    world.events = [event for event in world.events if event.get('event') != 'complete']
+                    world.events.append(dict(event='cleanup_failed'))
+                    raise
+                finally:
+                    (out/(stem+'.events.jsonl')).write_text(
+                        ''.join(json.dumps(event)+'\n' for event in world.events))
 
 
 def provenance():

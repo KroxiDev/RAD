@@ -98,16 +98,12 @@ class MetricsWorld(COMMON.World):
         with DESKTOP.registered_spawn():
             return super().spawn(*args, **kwargs)
 
-    def __init__(self, root, log, hashes):
+    def prepare(self, root, log, hashes):
         self.root, self.name, self.log = root, 'metrics', log
-        self.roots, self.owned, self.backends = [], {}, []
-        self.runtime = self.runtime_pid = None
-        self.rows, self.events, self.unobserved = [], [], set()
-        self.epoch, self.visual_count = time.monotonic(), 0
+        self.visual_count = 0
         self.executable_roles, self.hashes = {}, hashes
         self.observations = []
         root.mkdir(mode=0o700)
-        # Subprocess.run kills/reaps on timeout; defer cancellation until it returns.
         with DESKTOP.registered_spawn():
             result = subprocess.run(seed_command(root), env={'PATH':'/usr/bin:/bin'},
                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=log,
@@ -135,7 +131,6 @@ class MetricsWorld(COMMON.World):
         self.visual_count = count
         self.events.append(dict(event='transition', visuals=count, ns=time.monotonic_ns()-epoch,
             includes='typed client connect, edit and host readiness; not metric readiness'))
-        # CPU requires two samples; missing GPU is legitimate evidence, not a timeout.
         time.sleep(2)
 
     def executable_role(self, process):
@@ -173,7 +168,6 @@ class MetricsWorld(COMMON.World):
                 values.append(process)
             except FileNotFoundError:
                 continue
-        # Incomplete/session-escaped trees must not produce a passing budget.
         values = attribute_processes(values, roles, active=self.visual_count > 0)
         if sum(p['role'] == 'runtime' for p in values) != 1:
             raise ValueError('runtime missing from its own process tree')
@@ -199,8 +193,6 @@ class MetricsWorld(COMMON.World):
         self.events.append(dict(event='phase_begin', phase=phase, visuals=self.visual_count))
         epoch, tick, next_visual = time.monotonic(), 0, 0.
         with COMMON.Bridge(self) as peer:
-            # Record all configured visual bindings once; subsequent samples use
-            # one representative per shared source to avoid a polling-heavy load.
             initial = self.observe_visuals(peer, phase, all_visuals=True)
             self.events.append(dict(event='initial_visual_availability', **initial))
             while True:
@@ -233,14 +225,14 @@ def summarize(world, repetition):
 
 
 def run_case(out, repetition, seconds, interval, hashes):
-    world = MetricsWorld.__new__(MetricsWorld)
     with (out/f'm{repetition}.stderr.log').open('w') as log, \
          (out/f'm{repetition}.samples.jsonl').open('w') as raw:
+        world = MetricsWorld()
         try:
-            world.__init__(out/f'm{repetition}', log, hashes)
+            world.prepare(out/f'm{repetition}', log, hashes)
             world.start_runtime()
             world.configure_buttons()
-            world.stop_runtime()  # Setup/editing history is outside the measured PID.
+            world.stop_runtime()
             world.start_runtime()
             time.sleep(1)
             world.window('installed', seconds, interval, raw)
@@ -264,13 +256,12 @@ def run_case(out, repetition, seconds, interval, hashes):
                             if len(o['sources']) <= 4]
             return summarize(world, repetition), observations
         finally:
-            if hasattr(world, 'roots'):
-                with DESKTOP.protected_cleanup():
-                    try:
-                        world.close()
-                    finally:
-                        (out/f'm{repetition}.events.jsonl').write_text(
-                            ''.join(json.dumps(event)+'\n' for event in world.events))
+            with DESKTOP.protected_cleanup():
+                try:
+                    world.close()
+                finally:
+                    (out/f'm{repetition}.events.jsonl').write_text(
+                        ''.join(json.dumps(event)+'\n' for event in world.events))
 
 
 def validate_output(output, seconds, repetitions, interval):

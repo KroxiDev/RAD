@@ -1,19 +1,18 @@
-//! Revision-bound, bounded projection of used plugins, never installation authority.
 use crate::{Request, session::Error};
 use serde_json::Value;
 use std::collections::BTreeSet;
 
-// The canonical configuration is bounded to 1 MiB. Every distinct reference
-// consumes at least six bytes (`"a":""` in plugin_settings, excluding commas);
-// action, visual and dependency-hint references cost more. Count the union once.
 const DOCUMENT_BYTES: usize = 1024 * 1024;
-const MAX_REFERENCES: usize = DOCUMENT_BYTES / 6;
-// IDs/origins already fit in the document. Allow 160 additional bytes per item
-// for field names, delimiters, nulls and even a full three-u32 version object.
-// Only installed plugins add credential slots: <=32 plugins, <=32 ASCII slots
-// per manifest, <=96 bytes per slot plus quotes/comma. No up-front allocation.
-const MAX_ITEMS_BYTES: usize =
-    DOCUMENT_BYTES + MAX_REFERENCES * 160 + rad_plugin_contract::MAX_PLUGINS * 32 * 99;
+const MIN_REFERENCE_BYTES: usize = r#""a":"""#.len();
+const MAX_REFERENCES: usize = DOCUMENT_BYTES / MIN_REFERENCE_BYTES;
+const ITEM_OVERHEAD_BYTES: usize = 160;
+const MAX_CREDENTIAL_SLOTS: usize = 32;
+const MAX_SLOT_ID_BYTES: usize = 96;
+const JSON_QUOTES_AND_COMMA_BYTES: usize = 3;
+const MAX_SLOT_JSON_BYTES: usize = MAX_SLOT_ID_BYTES + JSON_QUOTES_AND_COMMA_BYTES;
+const MAX_ITEMS_BYTES: usize = DOCUMENT_BYTES
+    + MAX_REFERENCES * ITEM_OVERHEAD_BYTES
+    + rad_plugin_contract::MAX_PLUGINS * MAX_CREDENTIAL_SLOTS * MAX_SLOT_JSON_BYTES;
 
 /// One page per worker turn. Partial lists are never offered for installation.
 #[derive(Default)]
@@ -63,12 +62,10 @@ impl Dependencies {
             .as_array()
             .filter(|items| items.len() <= 32)
             .ok_or_else(Error::protocol)?;
-        // Budget retained items, not page envelopes: a valid peer may return
-        // fewer than 32 items per page without inflating the retained payload.
         let item_bytes = serde_json::to_vec(items)
             .map_err(|_| Error::protocol())?
             .len();
-        if bytes > 49152
+        if bytes > rad_api::MAX_PAGE_BYTES
             || self.bytes + item_bytes > MAX_ITEMS_BYTES
             || self.items.len() + items.len() > MAX_REFERENCES
         {
@@ -110,12 +107,13 @@ impl Dependencies {
             }
             let slots = item["credential_slots"]
                 .as_array()
-                .filter(|slots| slots.len() <= 32)
+                .filter(|slots| slots.len() <= MAX_CREDENTIAL_SLOTS)
                 .ok_or_else(Error::protocol)?;
-            if slots
-                .iter()
-                .any(|slot| slot.as_str().is_none_or(|s| s.is_empty() || s.len() > 96))
-                || !(item["needs_credentials"].is_null() || item["needs_credentials"].is_boolean())
+            if slots.iter().any(|slot| {
+                slot.as_str()
+                    .is_none_or(|s| s.is_empty() || s.len() > MAX_SLOT_ID_BYTES)
+            }) || !(item["needs_credentials"].is_null()
+                || item["needs_credentials"].is_boolean())
             {
                 return Err(Error::protocol());
             }

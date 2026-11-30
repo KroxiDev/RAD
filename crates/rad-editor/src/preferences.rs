@@ -1,7 +1,5 @@
-//! Editor-owned preferences, never part of the deck document or backups.
 use std::{
-    fs,
-    io::{self, Read, Write},
+    fs, io,
     path::{Path, PathBuf},
 };
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,17 +39,12 @@ impl Preferences {
             .unwrap_or_else(|| Language::from_locale(locale))
     }
     pub fn load(path: &Path) -> io::Result<Self> {
-        match fs::symlink_metadata(path) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
-            Ok(m) if m.is_file() && m.len() <= 4096 => {}
-            Ok(_) => return Err(invalid()),
-            Err(e) => return Err(e),
-        }
-        let mut bytes = Vec::new();
-        fs::File::open(path)?.take(4097).read_to_end(&mut bytes)?;
-        if bytes.len() > 4096 {
-            return Err(invalid());
-        }
+        let bytes = match rad_private_file::read(path, 4096) {
+            Ok(Some(bytes)) => bytes,
+            Ok(None) => return Ok(Self::default()),
+            Err(rad_private_file::ReadError::Invalid) => return Err(invalid()),
+            Err(rad_private_file::ReadError::Io(error)) => return Err(error),
+        };
         let value: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
         let object = value.as_object().ok_or_else(invalid)?;
         if value["version"] != 1 || object.keys().any(|k| k != "version" && k != "language") {
@@ -70,10 +63,8 @@ impl Preferences {
         write_private(path, &bytes)
     }
 }
-/// Replaces `path` with `bytes`, readable only by this user: temporary file, sync,
-/// atomic rename and sync of the directory. A failed attempt leaves `path` untouched.
 pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    use std::os::unix::fs::DirBuilderExt;
     let parent = path
         .parent()
         .filter(|p| p.is_absolute())
@@ -82,26 +73,7 @@ pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
         .recursive(true)
         .mode(0o700)
         .create(parent)?;
-    static NEXT_TEMPORARY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let (mut file, mut temporary) = loop {
-        let nonce = NEXT_TEMPORARY.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let temporary = path.with_extension(format!("json.{}.{nonce}.tmp", std::process::id()));
-        match fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&temporary)
-        {
-            Ok(file) => break (file, PendingFile(Some(temporary))),
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
-            Err(error) => return Err(error),
-        }
-    };
-    file.write_all(bytes)?;
-    file.sync_all()?;
-    fs::rename(temporary.0.as_ref().expect("unpublished temporary"), path)?;
-    temporary.0 = None;
-    fs::File::open(parent)?.sync_all()
+    rad_private_file::write(path, bytes)
 }
 fn invalid() -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, "invalid editor preferences")
@@ -118,14 +90,4 @@ pub fn default_path() -> Option<PathBuf> {
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
     base.is_absolute().then(|| base.join("rad/editor.json"))
-}
-
-// Own only the file created by this attempt, never an existing collision or the published path.
-struct PendingFile(Option<PathBuf>);
-impl Drop for PendingFile {
-    fn drop(&mut self) {
-        if let Some(path) = &self.0 {
-            let _ = fs::remove_file(path);
-        }
-    }
 }

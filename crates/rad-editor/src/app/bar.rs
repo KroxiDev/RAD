@@ -1,4 +1,3 @@
-//! Top bar, connection notices and the status line.
 use super::{
     App,
     look::{Icon, Look, icon_button, state_pill},
@@ -84,8 +83,6 @@ impl App {
         }
         self.previous_exit_notice(ui, look);
     }
-    /// Once per run of the runtime: the previous one ended with an error. The code and time
-    /// stay under "View details"; closing it keeps it closed until the runtime reports another.
     fn previous_exit_notice(&mut self, ui: &mut egui::Ui, look: &Look) {
         let Some((code, at)) = crate::diagnostics::previous_exit(&self.status) else {
             return;
@@ -104,8 +101,6 @@ impl App {
             }
         });
     }
-    /// "Starting RAD…", or what stopped it with the way out (docs/ux.md); technical text
-    /// only under "View details".
     fn service_bar(&mut self, ui: &mut egui::Ui, look: &Look) {
         let Some(failure) = self.service_notice() else {
             ui.colored_label(look.muted, tr(self.es, "Starting RAD…"));

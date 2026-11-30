@@ -27,7 +27,6 @@ fn documented_dependencies(root: &Path) -> BTreeMap<String, Vec<String>> {
         } else if columns[4] == "ninguna" {
             Vec::new()
         } else {
-            // Parenthetical roadmap notes are not extra allowed dependencies.
             columns[4]
                 .split(" (")
                 .next()
@@ -129,6 +128,7 @@ fn check_workspace(root: &Path, workspace: &Path, allowed: &BTreeMap<String, Vec
                     let adapters = [
                         "rad-store",
                         "rad-credentials",
+                        "rad-private-file",
                         "rad-package",
                         "rad-plugin-manager",
                         "rad-plugin-host",
@@ -149,7 +149,8 @@ fn check_workspace(root: &Path, workspace: &Path, allowed: &BTreeMap<String, Vec
                                 "rad-plugin-contract",
                                 "rad-update"
                             ]
-                            .contains(&local.as_str()),
+                            .contains(&local.as_str())
+                                || (name == "rad-editor" && local == "rad-private-file"),
                             "client depends on implementation: {name} -> {local}"
                         );
                     }

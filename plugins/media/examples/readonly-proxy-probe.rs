@@ -1,4 +1,3 @@
-//! Private fake-bus gate only: one connection must remain read-only after GetAll.
 use gio::{Cancellable, DBusCallFlags, DBusConnection, DBusConnectionFlags, DBusError};
 use glib::{Variant, VariantTy, prelude::ToVariant};
 use std::{
@@ -32,15 +31,13 @@ fn private_address(root: &Path) -> Option<String> {
     if root.canonicalize().ok()?.as_path() != root || !gate_layout(&permitted, root) {
         return None;
     }
-    // SAFETY: geteuid takes no pointers and has no preconditions.
-    let uid = unsafe { libc::geteuid() };
+    let uid = rustix::process::geteuid().as_raw();
     for directory in [root.parent()?, root] {
         let metadata = fs::symlink_metadata(directory).ok()?;
         if !metadata.is_dir() || metadata.mode() & 0o077 != 0 || metadata.uid() != uid {
             return None;
         }
     }
-    // Both sockets must be the ones the controller created in its new private gate.
     for name in ["bus", "filtered.sock"] {
         let metadata = fs::symlink_metadata(root.join(name)).ok()?;
         if !metadata.file_type().is_socket() || metadata.uid() != uid {
@@ -99,7 +96,6 @@ fn access_denied(result: Result<Variant, glib::Error>) -> bool {
 
 fn run(root: &Path) -> Option<serde_json::Value> {
     let address = private_address(root)?;
-    // This is the only connection constructed: every subsequent call reuses it.
     let connection = DBusConnection::for_address_sync(
         &address,
         DBusConnectionFlags::AUTHENTICATION_CLIENT | DBusConnectionFlags::MESSAGE_BUS_CONNECTION,

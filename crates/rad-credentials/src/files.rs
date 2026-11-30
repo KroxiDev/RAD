@@ -1,18 +1,19 @@
 use crate::Error;
+use rustix::{
+    fs::{AtFlags, Mode, OFlags, RenameFlags, mkdirat, openat, renameat_with, unlinkat},
+    io::Errno,
+};
 use std::{
-    ffi::{CStr, CString},
-    fs::File,
-    io::{self, Read, Write},
-    os::{
-        fd::{AsRawFd, FromRawFd},
-        unix::fs::MetadataExt,
-    },
+    ffi::CString,
+    fs::{self, File},
+    io::{Read, Write},
+    os::{fd::AsRawFd, unix::fs::MetadataExt},
     path::{Component, Path},
 };
 use zeroize::Zeroizing;
-fn last() -> Error {
-    match io::Error::last_os_error().raw_os_error() {
-        Some(libc::ELOOP | libc::ENOTDIR) => Error::UnsafePath,
+fn path_error(error: Errno) -> Error {
+    match error {
+        Errno::LOOP | Errno::NOTDIR => Error::UnsafePath,
         _ => Error::Io,
     }
 }
@@ -21,8 +22,7 @@ fn name(s: &str) -> Result<CString, Error> {
 }
 pub fn private(f: &File, dir: bool) -> Result<(), Error> {
     let m = f.metadata().map_err(|_| Error::Io)?;
-    // SAFETY: geteuid has no preconditions.
-    if m.uid() != unsafe { libc::geteuid() }
+    if m.uid() != rustix::process::geteuid().as_raw()
         || m.mode() & 0o7777 != if dir { 0o700 } else { 0o600 }
         || if dir {
             !m.is_dir()
@@ -34,36 +34,29 @@ pub fn private(f: &File, dir: bool) -> Result<(), Error> {
     }
     Ok(())
 }
-pub fn child(dir: &File, s: &str, flags: i32) -> Result<Option<File>, Error> {
+pub fn child(dir: &File, s: &str, flags: OFlags) -> Result<Option<File>, Error> {
     let n = name(s)?;
-    // SAFETY: live parent descriptor and NUL terminated component; returned descriptor is uniquely owned.
-    let fd = unsafe {
-        libc::openat(
-            dir.as_raw_fd(),
-            n.as_ptr(),
-            flags | libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK,
-            0o600,
-        )
-    };
-    if fd < 0 {
-        if io::Error::last_os_error().raw_os_error() == Some(libc::ENOENT) {
-            return Ok(None);
-        }
-        return Err(last());
+    match openat(
+        dir,
+        n.as_c_str(),
+        flags | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK,
+        Mode::RUSR | Mode::WUSR,
+    ) {
+        Ok(fd) => Ok(Some(File::from(fd))),
+        Err(Errno::NOENT) => Ok(None),
+        Err(error) => Err(path_error(error)),
     }
-    Ok(Some(unsafe { File::from_raw_fd(fd) }))
 }
 pub fn directory(parent: &File, s: &str, create: bool) -> Result<Option<File>, Error> {
     if create {
         let n = name(s)?;
-        // SAFETY: live fd and component.
-        if unsafe { libc::mkdirat(parent.as_raw_fd(), n.as_ptr(), 0o700) } == 0 {
-            parent.sync_all().map_err(|_| Error::Io)?;
-        } else if io::Error::last_os_error().raw_os_error() != Some(libc::EEXIST) {
-            return Err(last());
+        match mkdirat(parent, n.as_c_str(), Mode::RWXU) {
+            Ok(()) => parent.sync_all().map_err(|_| Error::Io)?,
+            Err(Errno::EXIST) => {}
+            Err(error) => return Err(path_error(error)),
         }
     }
-    let f = child(parent, s, libc::O_RDONLY | libc::O_DIRECTORY)?;
+    let f = child(parent, s, OFlags::RDONLY | OFlags::DIRECTORY)?;
     if let Some(f) = &f {
         private(f, true)?;
         if create {
@@ -86,7 +79,7 @@ pub fn root(path: &Path) -> Result<File, Error> {
                 d = if i == parts.len() - 1 {
                     directory(&d, s, true)?.ok_or(Error::Io)?
                 } else {
-                    child(&d, s, libc::O_RDONLY | libc::O_DIRECTORY)?.ok_or(Error::Io)?
+                    child(&d, s, OFlags::RDONLY | OFlags::DIRECTORY)?.ok_or(Error::Io)?
                 };
             }
             _ => return Err(Error::UnsafePath),
@@ -101,7 +94,7 @@ pub fn read(
     min: usize,
     max: usize,
 ) -> Result<Option<Zeroizing<Vec<u8>>>, Error> {
-    let Some(f) = child(dir, s, libc::O_RDONLY)? else {
+    let Some(f) = child(dir, s, OFlags::RDONLY)? else {
         return Ok(None);
     };
     private(&f, false)?;
@@ -119,46 +112,23 @@ pub fn read(
     Ok(Some(b))
 }
 pub fn entries(dir: &File) -> Result<Vec<String>, Error> {
-    let f = child(dir, ".", libc::O_RDONLY | libc::O_DIRECTORY)?.ok_or(Error::Io)?;
-    use std::os::fd::IntoRawFd;
-    let fd = f.into_raw_fd();
-    // SAFETY: fd is transferred to DIR; closed below on all paths.
-    let p = unsafe { libc::fdopendir(fd) };
-    if p.is_null() {
-        unsafe { libc::close(fd) };
-        return Err(Error::Io);
-    }
-    let mut out = Vec::new();
-    let result = loop {
-        // SAFETY: thread local errno reset, valid DIR, entry valid until next readdir.
-        unsafe { *libc::__errno_location() = 0 };
-        let e = unsafe { libc::readdir(p) };
-        if e.is_null() {
-            break if io::Error::last_os_error().raw_os_error() == Some(0) {
-                Ok(out)
-            } else {
-                Err(Error::Io)
-            };
-        }
-        let s = unsafe { CStr::from_ptr((*e).d_name.as_ptr()) };
-        match s.to_str() {
-            Ok("." | "..") => {}
-            Ok(s) => out.push(s.to_owned()),
-            Err(_) => break Err(Error::UnsafePath),
-        }
-    };
-    unsafe { libc::closedir(p) };
-    result
+    fs::read_dir(format!("/proc/self/fd/{}", dir.as_raw_fd()))
+        .map_err(|_| Error::Io)?
+        .map(|entry| {
+            entry
+                .map_err(|_| Error::Io)?
+                .file_name()
+                .into_string()
+                .map_err(|_| Error::UnsafePath)
+        })
+        .collect()
 }
 pub fn unlink(dir: &File, s: &str) -> Result<(), Error> {
     let n = name(s)?;
-    // SAFETY: live dir and component.
-    if unsafe { libc::unlinkat(dir.as_raw_fd(), n.as_ptr(), 0) } < 0
-        && io::Error::last_os_error().raw_os_error() != Some(libc::ENOENT)
-    {
-        return Err(last());
+    match unlinkat(dir, n.as_c_str(), AtFlags::empty()) {
+        Ok(()) | Err(Errno::NOENT) => Ok(()),
+        Err(error) => Err(path_error(error)),
     }
-    Ok(())
 }
 pub fn publish(dir: &File, dest: &str, bytes: &[u8], exclusive: bool) -> Result<(), Error> {
     #[cfg(test)]
@@ -181,7 +151,7 @@ pub fn publish(dir: &File, dest: &str, bytes: &[u8], exclusive: bool) -> Result<
     let mut owned = false;
     let result = (|| {
         let mut f =
-            child(dir, &temp, libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL)?.ok_or(Error::Io)?;
+            child(dir, &temp, OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL)?.ok_or(Error::Io)?;
         owned = true;
         private(&f, false)?;
         #[cfg(test)]
@@ -198,23 +168,17 @@ pub fn publish(dir: &File, dest: &str, bytes: &[u8], exclusive: bool) -> Result<
         f.sync_all().map_err(|_| Error::Io)?;
         let src = name(&temp)?;
         let dst = name(dest)?;
-        // SAFETY: both names in held directory. NOREPLACE protects an existing master key.
         #[cfg(test)]
         fail(Fault::Rename)?;
-        let r = unsafe {
-            libc::renameat2(
-                dir.as_raw_fd(),
-                src.as_ptr(),
-                dir.as_raw_fd(),
-                dst.as_ptr(),
-                if exclusive { libc::RENAME_NOREPLACE } else { 0 },
-            )
+        let flags = if exclusive {
+            RenameFlags::NOREPLACE
+        } else {
+            RenameFlags::empty()
         };
-        if r < 0 {
-            if exclusive && io::Error::last_os_error().raw_os_error() == Some(libc::EEXIST) {
-                return Ok(());
-            }
-            return Err(Error::Uncertain);
+        match renameat_with(dir, src.as_c_str(), dir, dst.as_c_str(), flags) {
+            Ok(()) => {}
+            Err(Errno::EXIST) if exclusive => return Ok(()),
+            Err(_) => return Err(Error::Uncertain),
         }
         #[cfg(test)]
         fail(Fault::DirectorySync)?;

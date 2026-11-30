@@ -29,10 +29,6 @@ fn invalid_pages_stop_until_explicit_refresh_without_offering_a_partial_tail() {
 
 #[test]
 fn valid_large_plugin_settings_keep_every_dependency_and_tail_offer() {
-    // Each `"p00000":""` settings entry occupies 12 bytes including its comma:
-    // even 24,000 entries leave over 700 KiB for the otherwise empty document.
-    // Empty HEX settings are valid PluginSettings, do not allocate identities,
-    // and validation has no settings-entry cap (only the 1 MiB document cap).
     for count in [10_001, 24_000] {
         let mut expected: Vec<_> = (0..count)
             .map(|i| {
@@ -40,6 +36,12 @@ fn valid_large_plugin_settings_keep_every_dependency_and_tail_offer() {
                 "credential_slots":[],"needs_credentials":null})
             })
             .collect();
+        let settings: serde_json::Map<_, _> = expected
+            .iter()
+            .map(|item| (item["id"].as_str().unwrap().to_owned(), json!("")))
+            .collect();
+        let settings_bytes = serde_json::to_vec(&settings).unwrap().len();
+        assert!(settings_bytes + 700 * 1024 < 1024 * 1024);
         expected[count - 1]["origin"] = json!("known/installable-plugin");
         expected[count - 1]["version"] = json!({"major":1,"minor":2,"patch":3});
         let mut d = Dependencies::default();

@@ -1,10 +1,13 @@
 use crate::TransportError as Error;
+use rustix::{
+    fs::{Mode, OFlags, mkdirat, openat},
+    io::Errno,
+};
 use std::os::unix::ffi::OsStrExt;
 use std::{
-    fs::{self, File, OpenOptions},
-    io,
+    fs::{self, File, OpenOptions, TryLockError},
     os::{
-        fd::{AsRawFd, FromRawFd},
+        fd::AsRawFd,
         unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt},
     },
     path::{Component, Path, PathBuf},
@@ -16,8 +19,7 @@ pub(super) struct Instance {
 }
 fn private(file: &File, mode: u32, directory: bool) -> Result<(), Error> {
     let m = file.metadata().map_err(|_| Error::Io)?;
-    // SAFETY:geteuid has no preconditions.
-    if m.uid() != unsafe { libc::geteuid() }
+    if m.uid() != rustix::process::geteuid().as_raw()
         || m.mode() & 0o7777 != mode
         || (directory && !m.is_dir())
         || (!directory && (!m.is_file() || m.nlink() != 1))
@@ -26,21 +28,16 @@ fn private(file: &File, mode: u32, directory: bool) -> Result<(), Error> {
     }
     Ok(())
 }
-fn child(dir: &File, name: &str, flags: i32, mode: u32) -> Result<File, Error> {
+fn child(dir: &File, name: &str, flags: OFlags, mode: Mode) -> Result<File, Error> {
     let name = std::ffi::CString::new(name).map_err(|_| Error::UnsafePath)?;
-    // SAFETY:live directory fd,NUL terminated name; returned fd uniquely owned.
-    let fd = unsafe {
-        libc::openat(
-            dir.as_raw_fd(),
-            name.as_ptr(),
-            flags | libc::O_NOFOLLOW | libc::O_CLOEXEC,
-            mode,
-        )
-    };
-    if fd < 0 {
-        return Err(Error::UnsafePath);
-    }
-    Ok(unsafe { File::from_raw_fd(fd) })
+    openat(
+        dir,
+        name.as_c_str(),
+        flags | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        mode,
+    )
+    .map(File::from)
+    .map_err(|_| Error::UnsafePath)
 }
 impl Instance {
     pub fn acquire(runtime: &Path) -> Result<Self, Error> {
@@ -66,39 +63,36 @@ impl Instance {
                     dir = child(
                         &dir,
                         s.to_str().ok_or(Error::UnsafePath)?,
-                        libc::O_RDONLY | libc::O_DIRECTORY,
-                        0,
+                        OFlags::RDONLY | OFlags::DIRECTORY,
+                        Mode::empty(),
                     )?;
                 }
                 _ => return Err(Error::UnsafePath),
             }
         }
         private(&dir, 0o700, true)?;
-        let name = c"rad";
-        // SAFETY:live fd and constant name. EEXIST is verified by openat below.
-        let result = unsafe { libc::mkdirat(dir.as_raw_fd(), name.as_ptr(), 0o700) };
-        if result < 0 && io::Error::last_os_error().raw_os_error() != Some(libc::EEXIST) {
-            return Err(Error::Io);
+        match mkdirat(&dir, c"rad", Mode::RWXU) {
+            Ok(()) | Err(Errno::EXIST) => {}
+            Err(_) => return Err(Error::Io),
         }
-        let directory = child(&dir, "rad", libc::O_RDONLY | libc::O_DIRECTORY, 0)?;
+        let directory = child(
+            &dir,
+            "rad",
+            OFlags::RDONLY | OFlags::DIRECTORY,
+            Mode::empty(),
+        )?;
         private(&directory, 0o700, true)?;
         let lock = child(
             &directory,
             "instance.lock",
-            libc::O_RDWR | libc::O_CREAT,
-            0o600,
+            OFlags::RDWR | OFlags::CREATE,
+            Mode::RUSR | Mode::WUSR,
         )?;
         private(&lock, 0o600, false)?;
-        // SAFETY:lock file fd remains owned for Instance lifetime.
-        if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } < 0 {
-            return Err(
-                if io::Error::last_os_error().raw_os_error() == Some(libc::EWOULDBLOCK) {
-                    Error::InstanceBusy
-                } else {
-                    Error::Io
-                },
-            );
-        }
+        lock.try_lock().map_err(|error| match error {
+            TryLockError::WouldBlock => Error::InstanceBusy,
+            TryLockError::Error(_) => Error::Io,
+        })?;
         Ok(Self {
             directory,
             _lock: lock,
@@ -113,7 +107,7 @@ impl Instance {
         ));
         if let Ok(m) = fs::symlink_metadata(&path) {
             if !m.file_type().is_socket()
-                || m.uid() != unsafe { libc::geteuid() }
+                || m.uid() != rustix::process::geteuid().as_raw()
                 || m.mode() & 0o7777 != 0o600
             {
                 return Err(Error::UnsafePath);

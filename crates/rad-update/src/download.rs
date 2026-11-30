@@ -1,5 +1,4 @@
-//! Bounded HTTPS subprocesses, private staging and complete-artifact verification.
-use crate::{Cancellation, Error, Progress, ReleaseMetadata};
+use crate::{Cancellation, Error, Progress, ReleaseMetadata, cleanup::current_uid};
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File},
@@ -54,8 +53,7 @@ pub fn verify_file(
     metadata: &ReleaseMetadata,
     cancel: &Cancellation,
 ) -> Result<(), Error> {
-    // SAFETY: geteuid has no preconditions and reads the current process identity.
-    let uid = unsafe { libc::geteuid() };
+    let uid = current_uid();
     let file = crate::installation::private_file(path, uid)?;
     verify_reader(file, metadata, cancel)
 }
@@ -107,8 +105,7 @@ impl Temporary {
             .iter()
             .map(|b| format!("{b:02x}"))
             .collect::<String>();
-        // SAFETY: geteuid has no preconditions.
-        let uid = unsafe { libc::geteuid() };
+        let uid = current_uid();
         if !fs::symlink_metadata(parent)?.is_dir() {
             return Err(Error("unsafe temporary parent".into()));
         }
@@ -183,7 +180,6 @@ impl crate::release::Source for Curl {
     }
 }
 impl Curl {
-    /// curl >=8.4 bounds streamed output even without Content-Length; private file avoids a large in-memory body.
     pub(crate) fn fetch_file(
         &mut self,
         url: &str,
@@ -349,8 +345,7 @@ pub(crate) fn save_candidate(
 }
 /// Deletes only a validated updater-created directory and its two known files; never recursive deletion.
 pub fn discard_prepared(prepared: &crate::Prepared) -> Result<(), Error> {
-    // SAFETY: geteuid has no preconditions.
-    let uid = unsafe { libc::geteuid() };
+    let uid = current_uid();
     let path = &prepared.directory;
     let name = path
         .file_name()
@@ -452,8 +447,7 @@ mod temporary_cleanup_tests {
         let mut response = temporary.create("response").unwrap();
         response.write_all(b"consumer bytes").unwrap();
         drop(response);
-        // SAFETY: geteuid only reads the current process identity.
-        let uid = unsafe { libc::geteuid() };
+        let uid = rustix::process::geteuid().as_raw();
         let marker: serde_json::Value =
             serde_json::from_slice(&fs::read(temporary.path.join(".owner.json")).unwrap()).unwrap();
         assert_eq!(marker["pid"], std::process::id());

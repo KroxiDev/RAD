@@ -1,5 +1,3 @@
-// Private headless instrument, not a product administrative CLI.
-// Only --live downloads the explicitly authorized public synthetic fixture.
 use rad_client::connection::{Client, Endpoint};
 use rad_runtime::server::Server;
 use serde_json::{Value, json};
@@ -80,7 +78,6 @@ fn seed(root: &Path, bin: &Path) {
         rad_plugin_manager::CommitOutcome::Applied
     ));
 }
-// Enumerate only this instrument's threads and their direct children, never system PIDs.
 fn own_children() -> Vec<u32> {
     let mut ids = vec![];
     for t in std::fs::read_dir("/proc/self/task").unwrap() {
@@ -183,8 +180,7 @@ fn scenario(root: PathBuf, live: bool, measure: bool, idle: bool, baseline: Vec<
         .unwrap();
     assert_eq!(denied.error.unwrap().code, "permission_denied");
     if measure {
-        // No IPC during idle. The instrument and runtime share a process; plugin PID is separate.
-        let clk = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
+        let clk = rustix::param::clock_ticks_per_second();
         assert!(clk > 0);
         println!("clk_tck,{clk}");
         if idle {
@@ -205,7 +201,6 @@ fn scenario(root: PathBuf, live: bool, measure: bool, idle: bool, baseline: Vec<
                 }
             }
         }
-        // Transport deliberately expires idle clients; reconnect, never replay.
         c = Client::connect(&root.join("runtime"), Endpoint::Editor).unwrap();
         let mut admission = vec![];
         let mut complete = vec![];

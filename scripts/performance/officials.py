@@ -5,6 +5,7 @@ No personal services, hardware, GUI or external network. Audio fails closed insi
 bwrap with fake_pactl mounted over the only selected production pactl path.
 """
 import argparse
+from collections import deque
 import hashlib
 import importlib.util
 import json
@@ -104,24 +105,51 @@ class Bridge:
             raise RuntimeError(f'typed client failed: {code}')
 
 
+class ControlLines:
+    def __init__(self):
+        self.pending = deque(maxlen=256)
+        self.changed = threading.Condition()
+        self.overflowed = False
+
+    def consume(self, output):
+        for line in output:
+            if self.overflowed:
+                continue
+            with self.changed:
+                if len(self.pending) == self.pending.maxlen:
+                    self.overflowed = True
+                else:
+                    self.pending.append(line.strip())
+                self.changed.notify_all()
+
+    def get(self, timeout):
+        with self.changed:
+            if not self.changed.wait_for(lambda: self.overflowed or self.pending, timeout):
+                raise queue.Empty
+            if self.overflowed:
+                raise RuntimeError('fixture control response queue overflow')
+            return self.pending.popleft()
+
+
 class World:
-    def __init__(self, root, name, log):
-        self.root, self.name, self.log = root, name, log
+    def __init__(self):
         self.roots, self.owned = [], {}
         self.runtime = None
         self.runtime_pid = None
         self.backends = []
         self.rows, self.events, self.unobserved = [], [], set()
         self.epoch = time.monotonic()
+
+    def prepare(self, root, name, log):
+        self.root, self.name, self.log = root, name, log
         root.mkdir(mode=0o700)
-        # Seeding runs elsewhere: its executable/package buffers cannot inflate this PID.
         result = subprocess.run([str(REPO/'target/release/examples/official_profile_seed'), str(root), name],
                                 env={'PATH':'/usr/bin:/bin'}, stdin=subprocess.DEVNULL,
                                 stdout=subprocess.PIPE, stderr=log, text=True, timeout=30, check=True)
         self.events.append(json.loads(result.stdout))
         machine = root/'data/rad/machine.json'
         machine.write_text(json.dumps(dict(version=1,use_stream_deck=False,start_with_session=False)))
-        machine.chmod(0o600)  # Explicit before product startup, not merely a default or post-start assertion.
+        machine.chmod(0o600)
         self.env = dict(PATH='/usr/bin:/bin', LANG='C.UTF-8')
         for key, directory in (
                 ('HOME','home'), ('XDG_RUNTIME_DIR','runtime'), ('XDG_DATA_HOME','data'),
@@ -137,16 +165,18 @@ class World:
                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.log,
                                  text=True, bufsize=1, start_new_session=True)
         self.roots.append((child, role))
-        self.remember(child.pid, child.pid)
+        try:
+            self.remember(child.pid, child.pid)
+        except BaseException:
+            try:
+                os.killpg(child.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            child.wait(timeout=3)
+            raise
         if drain:
-            child.lines = queue.Queue(maxsize=256)
-            def consume():
-                for line in child.stdout:
-                    try:
-                        child.lines.put_nowait(line.strip())
-                    except queue.Full:
-                        pass  # Only bounded readiness/control responses are needed.
-            child.reader = threading.Thread(target=consume, daemon=True)
+            child.lines = ControlLines()
+            child.reader = threading.Thread(target=child.lines.consume, args=(child.stdout,), daemon=True)
             child.reader.start()
         return child
 
@@ -175,8 +205,6 @@ class World:
             try:
                 self.remember(pid,session)
             except ValueError:
-                # This identity must neither be sampled nor signalled. Its
-                # discovery must not prevent stopping/reaping the known roots.
                 self.note_unobserved(pid,session)
 
     def signal(self, pid, sig):
@@ -233,12 +261,9 @@ class World:
     def start_runtime(self):
         pidfile = self.root/'runtime.pid'
         if pidfile.exists():
-            # Only a file this World wrote in its new private root is retired.
             previous = self.root/f'runtime-{len(self.events)}.pid'
             pidfile.rename(previous)
         if self.name == 'audio':
-            # The first pactl search path is a readonly fake; network and personal
-            # home/run/config are absent. Environment alone is NOT the isolation.
             libraries = [part for path in ('/lib','/lib64') if os.path.exists(path)
                          for part in ('--ro-bind',path,path)]
             command = ['/usr/bin/bwrap','--die-with-parent','--unshare-net',
@@ -284,7 +309,6 @@ class World:
             for position in range(32):
                 peer.call('create_button', folder_id=folder, position=position, name=f'Private {position}')
             if self.name == 'obs':
-                # This is a fixed oracle credential, never a personal secret.
                 peer.call('credential_replace',plugin_id='org.rad.obs',slot='password',secret='correct')
             self.wait_host(peer, 'absent')
 
@@ -373,7 +397,6 @@ class World:
         self.events.append(dict(event='runtime_stopped',clean_shutdown=True))
 
     def close(self):
-        # Cleanup also covers exceptions during preparation or typed IPC startup.
         for child, _ in self.roots:
             if child.poll() is None:
                 self.remember_descendants(child.pid)
@@ -388,7 +411,7 @@ class World:
                     self.signal(child.pid, signal.SIGKILL)
                     child.wait(timeout=3)
             if child.stdout and not child.stdout.closed:
-                if hasattr(child,'reader'):
+                if hasattr(child, 'reader') and child.reader.ident is not None:
                     child.reader.join(timeout=1)
                 child.stdout.close()
         deadline = time.monotonic()+3
@@ -422,14 +445,12 @@ def run_case(out, name, repetition, seconds, interval):
     root = out/f'{name}{repetition}'
     with (out/f'{name}{repetition}.stderr.log').open('w') as log, \
          (out/f'{name}{repetition}.samples.jsonl').open('w') as raw:
-        world = None
+        world = World()
         try:
-            # __new__ lets finally clean children even if backend preparation raises.
-            world = World.__new__(World)
-            world.__init__(root,name,log)
+            world.prepare(root,name,log)
             world.start_runtime()
             world.configure_buttons()
-            world.stop_runtime()  # Configuration editing history is outside every measured runtime.
+            world.stop_runtime()
             world.start_runtime()
             time.sleep(1)
             world.window('installed',seconds,interval,raw)
@@ -450,8 +471,7 @@ def run_case(out, name, repetition, seconds, interval):
                 ''.join(json.dumps(event)+'\n' for event in world.events))
             return summary
         finally:
-            if world is not None and hasattr(world,'roots'):
-                world.close()
+            world.close()
 
 
 def main():

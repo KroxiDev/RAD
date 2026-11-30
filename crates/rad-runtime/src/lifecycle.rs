@@ -25,10 +25,42 @@ impl Options {
     }
 }
 
+pub fn notify_ready(socket: Option<&std::ffi::OsStr>) -> std::io::Result<()> {
+    use std::io::{Error, ErrorKind};
+    use std::os::{
+        linux::net::SocketAddrExt,
+        unix::{
+            ffi::OsStrExt,
+            net::{SocketAddr, UnixDatagram},
+        },
+    };
+    let Some(socket) = socket else { return Ok(()) };
+    let address = match socket.as_bytes() {
+        [b'/', ..] => SocketAddr::from_pathname(socket)?,
+        [b'@', name @ ..] => SocketAddr::from_abstract_name(name)?,
+        _ => {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                "invalid NOTIFY_SOCKET address",
+            ));
+        }
+    };
+    let message = b"READY=1";
+    let sent = UnixDatagram::unbound()?.send_to_addr(message, &address)?;
+    if sent != message.len() {
+        return Err(Error::new(
+            ErrorKind::WriteZero,
+            "incomplete readiness datagram",
+        ));
+    }
+    Ok(())
+}
+
 /// Builds the inherited-session helper command; never invokes a shell.
 pub fn helper_command(path: &std::path::Path) -> std::process::Command {
     use std::os::unix::process::CommandExt;
     let mut command = std::process::Command::new(path);
+    command.env_remove("NOTIFY_SOCKET");
     // SAFETY: the post-fork closure uses only async-signal-safe libc signal
     // operations and constructs an OS error without allocation on failure.
     unsafe {
@@ -92,8 +124,6 @@ impl Paths {
         self.prepare_runtime()?;
         self.prepare_data()
     }
-    /// Apart from the data directory because the exit classes differ (ADR 0011): an unsafe
-    /// runtime directory blocks any restart, an unsafe data directory does not.
     pub fn prepare_runtime(&self) -> Result<(), LifecycleError> {
         check_directories(&self.runtime, false)?;
         check_private(&self.runtime)
@@ -136,7 +166,7 @@ fn check_private(path: &std::path::Path) -> Result<(), LifecycleError> {
     use std::os::unix::fs::MetadataExt;
     let metadata = std::fs::symlink_metadata(path).map_err(|_| LifecycleError::Path)?;
     if !metadata.is_dir()
-        || metadata.uid() != unsafe { libc::geteuid() }
+        || metadata.uid() != rustix::process::geteuid().as_raw()
         || metadata.mode() & 0o777 != 0o700
     {
         return Err(LifecycleError::Path);
@@ -147,7 +177,7 @@ fn check_private(path: &std::path::Path) -> Result<(), LifecycleError> {
 /// Install on the main thread BEFORE creating Server, workers, or helpers.
 /// Kept !Send/!Sync because the saved signal mask belongs to this thread.
 pub struct ShutdownSignals {
-    fd: std::os::fd::OwnedFd,
+    fd: std::fs::File,
     original: libc::sigset_t,
     _thread: std::marker::PhantomData<std::rc::Rc<()>>,
 }
@@ -170,7 +200,7 @@ impl ShutdownSignals {
                 return Err(LifecycleError::Signals);
             }
             Ok(Self {
-                fd: std::os::fd::OwnedFd::from_raw_fd(fd),
+                fd: std::fs::File::from_raw_fd(fd),
                 original,
                 _thread: std::marker::PhantomData,
             })
@@ -178,27 +208,16 @@ impl ShutdownSignals {
     }
     /// Consumes at most the two standard shutdown signals; repeated requests coalesce.
     pub fn take_shutdown(&self) -> Result<bool, LifecycleError> {
-        use std::os::fd::AsRawFd;
+        use std::io::{ErrorKind, Read};
+        let mut info = [0u8; size_of::<libc::signalfd_siginfo>()];
         let mut shutdown = false;
         for _ in 0..2 {
-            let mut info = std::mem::MaybeUninit::<libc::signalfd_siginfo>::uninit();
-            // SAFETY: writable buffer has exactly the supplied size; contents not inspected.
-            let count = unsafe {
-                libc::read(
-                    self.fd.as_raw_fd(),
-                    info.as_mut_ptr().cast(),
-                    std::mem::size_of::<libc::signalfd_siginfo>(),
-                )
-            };
-            if count == std::mem::size_of::<libc::signalfd_siginfo>() as isize {
-                shutdown = true;
-            } else if count < 0 {
-                match std::io::Error::last_os_error().kind() {
-                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted => break,
-                    _ => return Err(LifecycleError::Signals),
+            match (&self.fd).read(&mut info) {
+                Ok(n) if n == info.len() => shutdown = true,
+                Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted) => {
+                    break;
                 }
-            } else {
-                return Err(LifecycleError::Signals);
+                _ => return Err(LifecycleError::Signals),
             }
         }
         Ok(shutdown)

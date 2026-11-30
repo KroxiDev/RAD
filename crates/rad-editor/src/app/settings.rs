@@ -1,5 +1,3 @@
-//! Settings screen: device, language, backup, plugins and global automation permissions,
-//! one section at a time, filling the window until Back or Esc (E4).
 use super::{
     App,
     inspector::permission_ui,
@@ -15,9 +13,7 @@ use eframe::egui;
 use serde_json::json;
 use std::path::PathBuf;
 
-/// Widest the settings grow: wider, the eye loses the line between a label and its value.
 const WIDTH: f32 = 640.;
-/// Width of the labels in the General section, so the values line up.
 const LABEL: f32 = 170.;
 
 impl App {
@@ -45,8 +41,6 @@ impl App {
     fn general_unapplied(&self) -> bool {
         !self.status["settings"].is_null() && self.settings != self.status["settings"]
     }
-    /// What leaving the settings would lose: the General draft, a plugin's settings or a
-    /// password being typed.
     pub(super) fn settings_unapplied(&self) -> bool {
         let form = self
             .plugins
@@ -58,7 +52,6 @@ impl App {
             || ((form.is_some() || self.plugins.dependency_credentials.is_some())
                 && self.credentials.editing())
     }
-    /// Back or Esc: to the keys, unless something unapplied makes the screen ask first.
     pub(super) fn leave_settings(&mut self) {
         if self.navigation.screen() == Screen::Settings(Section::Updates) {
             if self.updates.relaying() {
@@ -78,7 +71,6 @@ impl App {
         self.navigation.discard();
         self.settings_closed();
     }
-    /// Nothing of the settings outlives their screen.
     fn settings_closed(&mut self) {
         self.updates.leave();
         self.update_outcome_asked = false;
@@ -141,7 +133,6 @@ impl App {
             .frame(look.panel(look.background, 18))
             .show(ui, |ui| {
                 if section == Section::Plugins {
-                    // Two columns that scroll on their own, across the whole window.
                     ui.add_enabled_ui(self.connected, |ui| self.plugin_settings(ui, look));
                     return;
                 }
@@ -152,7 +143,6 @@ impl App {
                         self.settings_section(ui, look, section);
                     });
             });
-        // Plugin status is asked for only while its section is in view.
         self.plugins.section_open = section == Section::Plugins;
         if !matches!(section, Section::Plugins | Section::Updates)
             && self.plugins.dependency_credentials.take().is_some()
@@ -238,7 +228,6 @@ impl App {
             }
         }
     }
-    /// RAD's own recent events, read on request: technical, so they live in Advanced.
     fn runtime_log_ui(&mut self, ui: &mut egui::Ui) {
         if self.connected
             && !self.worker.busy()
@@ -273,7 +262,6 @@ impl App {
             ));
         }
     }
-    /// A label in the General section's column, followed by its value.
     fn setting_label(ui: &mut egui::Ui, look: &Look, text: &str) {
         ui.allocate_ui_with_layout(
             egui::vec2(LABEL, ui.spacing().interact_size.y),
@@ -351,7 +339,6 @@ impl App {
                 }
             }
         });
-        // Shown only when there is something to save, as on a key.
         if self.general_unapplied() {
             ui.add_space(8.);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
@@ -431,7 +418,6 @@ impl App {
         });
         self.restore_confirmation(ui, look);
     }
-    /// Once a copy is uploaded: what it holds, and the choice to replace everything with it.
     pub(super) fn restore_confirmation(&mut self, ui: &mut egui::Ui, look: &Look) {
         if let Some(token) = self.restore_token.clone() {
             ui.add_space(4.);
@@ -459,7 +445,6 @@ impl App {
 mod backup_tests {
     use super::*;
 
-    // Rendering Updates must never read or maintain the real session's updater state.
     struct InMemoryUpdates;
     impl crate::updates::Backend for InMemoryUpdates {
         fn check(&self, _: &rad_update::Cancellation) -> Result<rad_update::CheckResult, String> {

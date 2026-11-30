@@ -479,7 +479,6 @@ fn content(state: &VisualState) -> Option<&VisualContent> {
         VisualState::Unavailable => None,
     }
 }
-/// The plugin's image, PNG or JPEG: the contract allows at most one of them.
 fn image_hex(content: &VisualContent) -> Option<&String> {
     content.png_hex.as_ref().or(content.jpeg_hex.as_ref())
 }
@@ -494,7 +493,6 @@ fn decode(hex: &str) -> Option<rad_media::NormalizedImage> {
     if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") && !bytes.starts_with(&[0xff, 0xd8, 0xff]) {
         return None;
     }
-    // rad-media caps input dimensions 2048² and decoder allocation 64MiB before decode.
     let image = rad_media::normalize(&bytes).ok()?;
     (image.png_bytes().len() <= 256 * 1024).then_some(image)
 }

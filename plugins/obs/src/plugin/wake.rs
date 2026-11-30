@@ -1,38 +1,24 @@
-//! One eventfd joins SDK demand and socket readiness in the worker's wait.
 use rad_plugin_sdk::FailureCode;
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use rustix::event::{EventfdFlags, eventfd};
+use std::{
+    fs::File,
+    io::{Read, Write},
+    os::fd::AsRawFd,
+};
 
-pub(super) struct Wake(OwnedFd);
+pub(super) struct Wake(File);
 impl Wake {
     pub fn new() -> Result<Self, FailureCode> {
-        // SAFETY: no pointer arguments; ownership of a fresh fd transfers exactly once.
-        let fd = unsafe { libc::eventfd(0, libc::EFD_NONBLOCK | libc::EFD_CLOEXEC) };
-        if fd < 0 {
-            return Err(FailureCode::Unavailable);
-        }
-        Ok(Self(unsafe { OwnedFd::from_raw_fd(fd) }))
+        let fd = eventfd(0, EventfdFlags::NONBLOCK | EventfdFlags::CLOEXEC)
+            .map_err(|_| FailureCode::Unavailable)?;
+        Ok(Self(File::from(fd)))
     }
     pub fn notify_one(&self) {
         self.notify_all();
     }
     pub fn notify_all(&self) {
-        let value = 1_u64;
-        // SAFETY: live owned eventfd and initialized u64 of the required size.
         // EAGAIN means a wake is already pending; no additional notification is needed.
-        loop {
-            let written = unsafe {
-                libc::write(
-                    self.0.as_raw_fd(),
-                    (&value as *const u64).cast(),
-                    size_of::<u64>(),
-                )
-            };
-            if written >= 0
-                || std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted
-            {
-                break;
-            }
-        }
+        let _ = (&self.0).write_all(&1_u64.to_ne_bytes());
     }
     pub fn wait(&self, mut sockets: Vec<libc::pollfd>, timeout: i32) {
         sockets.push(libc::pollfd {
@@ -44,15 +30,29 @@ impl Wake {
         // Socket retirement may race the snapshot; POLLNVAL simply causes a fresh turn.
         let ready = unsafe { libc::poll(sockets.as_mut_ptr(), sockets.len() as _, timeout) };
         if ready > 0 && sockets.last().unwrap().revents & libc::POLLIN != 0 {
-            let mut value = 0_u64;
-            // SAFETY: live eventfd and writable u64 buffer; one read consumes its counter.
-            unsafe {
-                libc::read(
-                    self.0.as_raw_fd(),
-                    (&mut value as *mut u64).cast(),
-                    size_of::<u64>(),
-                );
-            }
+            let _ = (&self.0).read(&mut [0u8; 8]);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Wake;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn one_wait_consumes_all_pending_notifications() {
+        let wake = Wake::new().unwrap();
+        wake.notify_one();
+        wake.notify_all();
+        wake.notify_one();
+
+        let notified = Instant::now();
+        wake.wait(vec![], 5000);
+        assert!(notified.elapsed() < Duration::from_secs(2));
+
+        let drained = Instant::now();
+        wake.wait(vec![], 50);
+        assert!(drained.elapsed() >= Duration::from_millis(45));
     }
 }

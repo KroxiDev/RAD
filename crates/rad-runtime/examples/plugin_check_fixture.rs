@@ -30,16 +30,9 @@ fn emit(e: Envelope) {
         }
     }
 }
-/// Bytes the host has not read yet from this fixture's output pipe.
 fn unread_output() -> usize {
-    let mut queued: libc::c_int = 0;
-    // SAFETY: FIONREAD writes one int for the pipe on fd 1.
-    if unsafe { libc::ioctl(1, libc::FIONREAD, &mut queued) } < 0 {
-        return 0;
-    }
-    queued as usize
+    rustix::io::ioctl_fionread(std::io::stdout()).unwrap_or(0) as usize
 }
-/// The reply a slow option query sends when it finishes: larger than a `busy` refusal.
 fn large_choices() -> Message {
     Message::Choices {
         list: ChoiceList::Available {
@@ -58,16 +51,12 @@ fn main() {
         libc::fcntl(0, libc::F_SETFL, libc::O_NONBLOCK);
         libc::fcntl(1, libc::F_SETFL, libc::O_NONBLOCK);
     }
-    // A child that lives until EOF, as a plugin's helper process does; it is ended on EOF.
     let mut helper = (mode == "child-until-eof").then(|| {
         std::process::Command::new("/bin/sleep")
             .arg("30")
             .spawn()
             .unwrap()
     });
-    // One option query runs at a time, as in the SDK: the others are refused at once with a
-    // small `busy` reply while the running one finishes when the host waits for it or when the
-    // output can no longer take its larger reply.
     let mut slow_query = None;
     let mut last_input = Instant::now();
     let mut options = 0;
@@ -151,7 +140,6 @@ fn main() {
                         message: large_choices(),
                     };
                     if unread_output() + encode(&large).unwrap().len() > 4096 {
-                        // Its reply no longer fits, while a `busy` one still would.
                         emit(large);
                     }
                     Message::Choices {
@@ -234,7 +222,6 @@ fn main() {
         if let Some(slow) = slow_query
             && last_input.elapsed() > Duration::from_millis(20)
         {
-            // The host is waiting for this reply.
             slow_query = None;
             emit(Envelope {
                 protocol: 1,

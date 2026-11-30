@@ -1,4 +1,3 @@
-//! RAD Action Deck media plugin: control a media player and show its cover through MPRIS.
 mod actions;
 mod address;
 mod bus;
@@ -8,6 +7,7 @@ pub mod names;
 mod options;
 mod player;
 mod plugin;
+mod source;
 mod timing;
 mod visual;
 mod wake;

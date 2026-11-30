@@ -45,7 +45,6 @@ fn main() {
         .join("../..")
         .canonicalize()
         .unwrap();
-    // Measurements and scripts/dev-run.sh seed fresh roots only inside these folders.
     let target = repo.join("target").canonicalize().unwrap();
     assert!(root.is_absolute() && root.canonicalize().unwrap() == root);
     assert!(["performance", "dev-run"].iter().any(|folder| {
@@ -53,8 +52,11 @@ fn main() {
         root.starts_with(&permitted) && root != permitted
     }));
     let meta = fs::symlink_metadata(&root).unwrap();
-    // SAFETY: geteuid takes no pointers and has no preconditions.
-    assert!(meta.is_dir() && meta.mode() & 0o077 == 0 && meta.uid() == unsafe { libc::geteuid() });
+    assert!(
+        meta.is_dir()
+            && meta.mode() & 0o077 == 0
+            && meta.uid() == rustix::process::geteuid().as_raw()
+    );
     for part in ["data", "data/rad", "data/rad/plugins"] {
         fs::DirBuilder::new()
             .mode(0o700)

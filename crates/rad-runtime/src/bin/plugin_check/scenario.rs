@@ -5,7 +5,6 @@ use serde::Deserialize;
 #[serde(deny_unknown_fields)]
 pub struct Scenario {
     pub version: u32,
-    /// Explicit consent to execute native code; not a sandbox declaration.
     pub trusted_native_code: bool,
     pub timeout_ms: u64,
     pub freshness_ms: u64,
@@ -43,20 +42,9 @@ pub struct Visual {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Pressure {
-    /// Index in options: only this explicitly repeatable query is replayed.
-    Options {
-        index: usize,
-        safe_to_repeat: bool,
-    },
-    /// Repeated subscribe/unsubscribe to this explicitly safe source.
-    Visual {
-        index: usize,
-        safe_to_repeat: bool,
-    },
-    Action {
-        index: usize,
-        safe_to_repeat: bool,
-    },
+    Options { index: usize, safe_to_repeat: bool },
+    Visual { index: usize, safe_to_repeat: bool },
+    Action { index: usize, safe_to_repeat: bool },
 }
 fn press() -> Gesture {
     Gesture::Press

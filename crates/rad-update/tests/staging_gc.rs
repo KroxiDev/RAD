@@ -46,8 +46,7 @@ fn namespace() -> String {
     format!("{:016x}{:016x}", meta.dev(), meta.ino())
 }
 fn uid() -> u32 {
-    // SAFETY: geteuid has no preconditions.
-    unsafe { libc::geteuid() }
+    rustix::process::geteuid().as_raw()
 }
 fn file(path: &Path, bytes: &[u8]) {
     fs::write(path, bytes).unwrap();
@@ -60,6 +59,13 @@ impl Liveness for State {
     }
 }
 #[test]
+fn process_liveness_recognizes_its_own_pid_and_keeps_invalid_pids_unknown() {
+    let probe = cleanup::ProcessLiveness;
+    assert_eq!(probe.state(std::process::id()), ProcessState::Alive);
+    assert_eq!(probe.state(0), ProcessState::Unknown);
+    assert_eq!(probe.state(u32::MAX), ProcessState::Unknown);
+}
+#[test]
 fn collects_only_proven_dead_owned_directory_with_known_contents_and_free_lease() {
     let parent = Parent::new();
     let path = parent.directory("fetch", 1, 12345);
@@ -69,9 +75,23 @@ fn collects_only_proven_dead_owned_directory_with_known_contents_and_free_lease(
     assert!(!path.exists());
     assert_eq!(report.inspected, 1);
 }
+
+#[test]
+fn collecting_abandoned_directories_preserves_non_utf8_siblings() {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+    let parent = Parent::new();
+    let unrelated = parent.0.join(OsStr::from_bytes(b"rad-update-fetch-\xff"));
+    file(&unrelated, b"keep");
+    let abandoned = parent.directory("fetch", 1, 12345);
+    let report = cleanup::collect_in(&parent.0, uid(), &State(ProcessState::Dead)).unwrap();
+    assert_eq!(report.inspected, 1);
+    assert_eq!(report.removed, 1);
+    assert!(!abandoned.exists());
+    assert_eq!(fs::read(unrelated).unwrap(), b"keep");
+}
+
 #[test]
 fn live_reused_or_unknown_owner_and_shared_consumers_are_retained_without_signals() {
-    use std::os::fd::AsRawFd;
     let parent = Parent::new();
     let path = parent.directory("fetch", 2, std::process::id());
     file(&path.join("response"), b"keep this transfer");
@@ -89,11 +109,7 @@ fn live_reused_or_unknown_owner_and_shared_consumers_are_retained_without_signal
         .write(true)
         .open(path.join(".lease"))
         .unwrap();
-    // SAFETY: lease is live and LOCK_SH acquires a nonblocking shared lock only.
-    assert_eq!(
-        unsafe { libc::flock(lease.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB) },
-        0
-    );
+    rustix::fs::flock(&lease, rustix::fs::FlockOperation::NonBlockingLockShared).unwrap();
     assert_eq!(
         cleanup::collect_in(&parent.0, uid(), &State(ProcessState::Dead))
             .unwrap()

@@ -1,14 +1,7 @@
-//! Exit classes (ADR 0011): codes, the last unexpected exit, and the unit file that depends on them.
-use rad_runtime::exit::{self};
-use std::{fs, path::Path};
+use rad_runtime::exit;
 
-#[test]
-fn the_unit_restarts_only_unexpected_failures_with_a_cap_and_never_the_blocking_code() {
-    let unit = fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packaging/rad-runtime.service"),
-    )
-    .unwrap();
-    // Directives by section: the start limit is only honored in [Unit].
+fn unit_directives() -> Vec<(&'static str, &'static str)> {
+    let unit = include_str!("../../../packaging/rad-runtime.service");
     let mut section = "";
     let mut directives = Vec::new();
     for line in unit.lines().map(str::trim) {
@@ -18,6 +11,29 @@ fn the_unit_restarts_only_unexpected_failures_with_a_cap_and_never_the_blocking_
             directives.push((section, line));
         }
     }
+    directives
+}
+
+#[test]
+fn the_unit_starts_when_the_runtime_reports_ready_within_a_bounded_wait() {
+    let directives = unit_directives();
+    for directive in [
+        "Type=notify",
+        "NotifyAccess=main",
+        "TimeoutStartFailureMode=kill",
+        "TimeoutStartSec=8s",
+    ] {
+        assert!(
+            directives.contains(&("[Service]", directive)),
+            "{directive}"
+        );
+    }
+    assert!(!directives.contains(&("[Service]", "Type=simple")));
+}
+
+#[test]
+fn the_unit_restarts_only_unexpected_failures_with_a_cap_and_never_the_blocking_code() {
+    let directives = unit_directives();
     let has = |section: &str, directive: &str| directives.contains(&(section, directive));
     for directive in ["StartLimitBurst=5", "StartLimitIntervalSec=300"] {
         assert!(has("[Unit]", directive), "{directive}");

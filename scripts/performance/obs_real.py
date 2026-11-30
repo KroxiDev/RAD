@@ -71,7 +71,6 @@ class ObsPeer(COMMON.Bridge):
         try:
             return super().call(operation, **args)
         except Exception:
-            # Never surface untrusted IPC details, parameters or synthetic credentials.
             raise RuntimeError('private OBS client request failed') from None
 
 
@@ -154,9 +153,8 @@ def retain(out, metadata):
 class RelayOwner(COMMON.World):
     """Owns only the relay and optional private oracle, never personal OBS."""
     def __init__(self, root, real):
+        super().__init__()
         self.root, self.log = root, subprocess.DEVNULL
-        self.roots, self.owned, self.events, self.unobserved = [], {}, [], set()
-        self.runtime = self.runtime_pid = None
         root.mkdir(mode=0o700)
         self.env = SERVICES.METRICS.private_environment(root)
         if real:
@@ -236,8 +234,6 @@ class RelayProcess:
         after = SAMPLER.parse_stat(path.read_text())
         if after['start_ticks'] != p['start_ticks'] or after['session'] != p['session']:
             raise ValueError('relay PID changed while sampling')
-        # PR_SET_DUMPABLE=0 protects the password. No ptrace bypass: smaps, fd
-        # and live /proc/exe are unavailable; never substitute zero measurements.
         p.update(role='readonly_relay', measurement='stat_only_nondumpable')
         return p
 
@@ -302,13 +298,11 @@ def validate_window(before, after, visuals):
 
 
 class ObsWorld(SERVICES.ServicesWorld):
-    def __init__(self, root, elf, hashes, relay):
+    def prepare(self, root, elf, hashes, relay):
         self.root, self.name, self.elf, self.hashes, self.relay = root, 'obs', elf, hashes, relay
-        self.roots, self.owned, self.backends = [], {}, []
-        self.runtime = self.runtime_pid = None
-        self.rows, self.events, self.unobserved, self.observations = [], [], set(), []
+        self.observations = []
         self.log, self.roles, self.bus_proxy = subprocess.DEVNULL, {}, None
-        self.epoch, self.visual_count, self.configured = time.monotonic(), 0, False
+        self.visual_count, self.configured = 0, False
         root.mkdir(mode=0o700)
         with DESKTOP.registered_spawn():
             result = subprocess.run([str(elf/'official_profile_seed'), str(root), 'obs', '--real-obs'],
@@ -329,8 +323,6 @@ class ObsWorld(SERVICES.ServicesWorld):
         machine.chmod(0o600)
 
     def start_runtime(self):
-        # Only filesystem/PID isolation: trusted fixed production plugin is pinned
-        # to the checked guard port. This is not a network sandbox for hostile code.
         command = [v for v in SERVICES.namespace_command(self.root, self.elf) if v != '--unshare-net']
         started = time.time_ns()
         self.runtime = self.spawn(command, 'runtime_namespace')
@@ -422,11 +414,11 @@ class ObsWorld(SERVICES.ServicesWorld):
 
 
 def run_case(out, elf, hashes, relay, repetition, seconds, interval):
-    world = ObsWorld.__new__(ObsWorld)
     primary = None
     with (out/f'obs{repetition}.samples.jsonl').open('w') as raw:
+        world = ObsWorld()
         try:
-            world.__init__(out/f'obs{repetition}', elf, hashes, relay)
+            world.prepare(out/f'obs{repetition}', elf, hashes, relay)
             world.start_runtime()
             world.events.append(dict(event='setup_step', step='configure_buttons'))
             world.configure_buttons()
@@ -457,30 +449,27 @@ def run_case(out, elf, hashes, relay, repetition, seconds, interval):
             return summarize(world, repetition), dict(repetition=repetition, **summary)
         except BaseException as error:
             primary = error
-            if hasattr(world, 'events'):
-                world.events.append(dict(event='case_error', error_type=type(error).__name__,
-                                         error_errno=error_errno(error),
-                                         error_frames=error_frames(error)))
+            world.events.append(dict(event='case_error', error_type=type(error).__name__,
+                                     error_errno=error_errno(error),
+                                     error_frames=error_frames(error)))
             raise
         finally:
-            if hasattr(world, 'roots'):
-                with DESKTOP.protected_cleanup():
-                    try:
-                        world.close()
-                    except BaseException as error:
-                        world.events = [e for e in world.events if e.get('event') != 'complete']
-                        world.events.append(dict(event='cleanup_failed', error_type=type(error).__name__,
-                                                 error_errno=error_errno(error),
-                                                 error_frames=error_frames(error)))
-                        if primary is None:
-                            raise
-                    finally:
-                        (out/f'obs{repetition}.events.jsonl').write_text(
-                            ''.join(json.dumps(e)+'\n' for e in world.events))
+            with DESKTOP.protected_cleanup():
+                try:
+                    world.close()
+                except BaseException as error:
+                    world.events = [e for e in world.events if e.get('event') != 'complete']
+                    world.events.append(dict(event='cleanup_failed', error_type=type(error).__name__,
+                                             error_errno=error_errno(error),
+                                             error_frames=error_frames(error)))
+                    if primary is None:
+                        raise
+                finally:
+                    (out/f'obs{repetition}.events.jsonl').write_text(
+                        ''.join(json.dumps(e)+'\n' for e in world.events))
 
 
 def summarize(world, repetition):
-    # Do not let the generic summarizer turn protected relay metrics into zeros.
     result = [r for r in SERVICES.summarize(world, repetition) if r['group'] != 'readonly_proxy']
     for phase in PHASES:
         rows = [r for r in world.rows if r['phase'] == phase]
@@ -630,7 +619,7 @@ def main(argv=None):
             ['git', 'rev-parse', 'HEAD'], cwd=REPO, text=True).strip(), kernel=os.uname().release,
             architecture=os.uname().machine)
         elf = retain(out, metadata)
-        write_metadata(out, metadata)  # Before gate, prompt or personal endpoint.
+        write_metadata(out, metadata)
         metadata['stage'] = 'synthetic_gate_then_observation'
         metadata.update(execute(out, elf, metadata, args))
         if provenance() != {k:metadata[k] for k in ('source_sha256', 'executable_sha256')}:

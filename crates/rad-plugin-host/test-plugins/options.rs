@@ -18,8 +18,7 @@ const VERSION: Version = Version {
     minor: 0,
     patch: 0,
 };
-/// 16x16 baseline JPEG (301 bytes) written by ImageMagick; small enough to be a visual state.
-const JPEG_HEX: &str = "ffd8ffe000104a46494600010100000100010000ffdb0043000d090a0b0a080d0b0a0b0e0e0d0f13201513121213271c1e17202e2931302e292d2c333a4a3e333646372c2d405741464c4e525352323e5a615a50604a51524fffdb0043010e0e0e131113261515264f352d354f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4fffc00011080010001003012200021101031101ffc400160001010100000000000000000000000000000405ffc400161000030000000000000000000000000000001461ffc4001501010100000000000000000000000000000002ffc40017110003010000000000000000000000000000146115ffda000c03010002110311003f0089581586cab02b09d6a1187fffd9";
+const VISUAL_JPEG_HEX: &str = "ffd8ffe000104a46494600010100000100010000ffdb0043000d090a0b0a080d0b0a0b0e0e0d0f13201513121213271c1e17202e2931302e292d2c333a4a3e333646372c2d405741464c4e525352323e5a615a50604a51524fffdb0043010e0e0e131113261515264f352d354f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4fffc00011080010001003012200021101031101ffc400160001010100000000000000000000000000000405ffc400161000030000000000000000000000000000001461ffc4001501010100000000000000000000000000000002ffc40017110003010000000000000000000000000000146115ffda000c03010002110311003f0089581586cab02b09d6a1187fffd9";
 
 #[derive(Default)]
 struct Shared {
@@ -63,7 +62,7 @@ fn probe_state(shared: &Shared) -> Message {
                         }),
                 ),
                 png_hex: None,
-                jpeg_hex: Some(JPEG_HEX.into()),
+                jpeg_hex: Some(VISUAL_JPEG_HEX.into()),
                 color: None,
             },
         },
@@ -95,7 +94,6 @@ fn answer_options(correlation: Correlation, field: &str, context: &Parameters) {
     let delay = match context.values.get("scenario").and_then(Value::as_str) {
         Some("crash") => std::process::exit(29),
         Some("invalid") => {
-            // Deliberately outside the contract: 65 options. Raw JSON bypasses `encode`.
             let options: Vec<_> = (0..=MAX_CHOICES)
                 .map(|n| json!({"value":format!("v{n}"),"label":format!("Option {n}")}))
                 .collect();
@@ -112,7 +110,6 @@ fn answer_options(correlation: Correlation, field: &str, context: &Parameters) {
         list: list(field, context),
     };
     match delay {
-        // A thread keeps the plugin serving other frames while the reply is pending.
         Some(ms) => {
             std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_millis(ms));
@@ -185,7 +182,6 @@ fn handle(envelope: Envelope, shared: &Arc<Shared>) {
 fn main() {
     let shared = Arc::new(Shared::default());
     let ticker = Arc::clone(&shared);
-    // The runtime expires visuals after 1000 ms: refresh well inside that.
     std::thread::spawn(move || {
         loop {
             std::thread::sleep(Duration::from_millis(250));

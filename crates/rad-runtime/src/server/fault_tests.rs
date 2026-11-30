@@ -1,6 +1,7 @@
 //! Critical whole-Server fault boundaries. All external endpoints are owned fixtures.
 use super::*;
 use rad_client::connection::{Client, Endpoint};
+use rustix::process::{Pid, Signal, kill_process, kill_process_group};
 use std::{
     fs,
     io::{BufRead, BufReader, Read, Write},
@@ -628,11 +629,11 @@ fn non_reading_plugin_retains_real_pipe_output_but_not_unrelated_core_execution(
     world.attach(|_, _, _| panic!("no network in private fixture"));
     world.run(|runtime| {
         let mut editor = connect(&runtime); ready(&mut editor);
-        // The canonical document stores opaque parameters as hex, whose scalar
-        // budget is 8192 bytes. Include the JSON wrapper before doubling its size.
-        // Sixteen frames exceed a normal x86_64 pipe; write interest proves retention.
         let parameters = json!({"schema_version":1,"values":{"payload0":"x".repeat(4000)}});
-        assert!(serde_json::to_vec(&parameters).unwrap().len() * 2 < 8190);
+        const MAX_SCALAR_BYTES: usize = 8192;
+        const JSON_STRING_QUOTES: usize = 2;
+        let hex_chars = serde_json::to_vec(&parameters).unwrap().len() * 2;
+        assert!(hex_chars + JSON_STRING_QUOTES < MAX_SCALAR_BYTES);
         let blocked = button(&mut editor, 0, "Blocked", &format!("{BLOCKED}:run"), parameters.clone());
         for index in 1..rad_plugin_host::MAX_PLUGIN_JOBS {
             let response = editor.request("add_action", json!({"button_id":blocked,"type":format!("{BLOCKED}:run"),"parameters":parameters})).unwrap();
@@ -687,7 +688,6 @@ fn non_reading_plugin_retains_real_pipe_output_but_not_unrelated_core_execution(
     );
 }
 
-/// Only owned, deterministic D-Bus/fake-player processes. No shell or desktop bus.
 struct FixtureChild {
     child: Child,
     lines: mpsc::Receiver<String>,
@@ -782,10 +782,7 @@ impl FixtureChild {
         }
         self.child.stdin.take();
         if !eof && self.child.try_wait().unwrap().is_none() {
-            // SAFETY: unreaped Child still owns this live PID; no unrelated process is selected.
-            unsafe {
-                libc::kill(self.child.id() as i32, libc::SIGTERM);
-            }
+            let _ = kill_process(Pid::from_child(&self.child), Signal::TERM);
         }
         let deadline = Instant::now() + Duration::from_secs(3);
         while self.child.try_wait().unwrap().is_none() && Instant::now() < deadline {
@@ -793,10 +790,7 @@ impl FixtureChild {
         }
         let graceful = self.child.try_wait().unwrap().is_some();
         if !graceful {
-            // SAFETY: this Child was launched as the leader of its own process group.
-            unsafe {
-                libc::kill(-(self.child.id() as i32), libc::SIGKILL);
-            }
+            let _ = kill_process_group(Pid::from_child(&self.child), Signal::KILL);
         }
         self.child.wait().unwrap();
         self.reaped = true;
@@ -901,8 +895,6 @@ fn retained_official_converter_does_not_hold_text_visual_core_or_server_and_reap
         let cover_button = button(&mut editor, 1, "Cover", "wait", json!({"milliseconds":0}));
         call(&mut editor, "edit", json!({"changes":[{"kind":"set","id":cover_button,"field":"visual","value":{"type":"org.rad.media#now_playing","parameters":{"schema_version":1,"values":{"player":"cover"}}}}]}));
         let mut entered = [0]; gate.read_exact(&mut entered).expect("the official converter must accept and retain real cover bytes"); assert_eq!(entered, [b'E']);
-        // A changed value proves progress of the unrelated official reader, not
-        // merely a cached visual renewed by the SDK heartbeat.
         text.command("status Paused");
         await_value(&mut editor, "plugin_visual", json!({"id":text_button}), |v| v["availability"] == "current" && v["text"] == "Paused");
         for _ in 0..3 {

@@ -1,16 +1,16 @@
-//! User-session owner of a single requested installation update. No deck-data access.
-use crate::{Error, InstallOutcome, Prepared, gate};
+use crate::{Error, InstallOutcome, Prepared, cleanup::current_uid, gate};
+use mio::unix::pipe::{Receiver, Sender};
 use serde::{Deserialize, Serialize};
 use std::{
     ffi::OsString,
     fs::{File, OpenOptions},
     io::{Read, Write},
     os::{
-        fd::{AsRawFd, FromRawFd, OwnedFd},
+        fd::AsRawFd,
         unix::fs::{MetadataExt, OpenOptionsExt},
     },
     path::{Path, PathBuf},
-    process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus, Stdio},
+    process::{Child, Command, ExitStatus, Stdio},
     time::{Duration, Instant},
 };
 const LIMIT: usize = 16_384;
@@ -88,9 +88,7 @@ pub fn handoff(prepared: &Prepared) -> Result<(), Error> {
     }
     // The editor's live owner marker protects Prepared before handoff; this
     // shared lease overlaps the coordinator's independent pin through READY.
-    // SAFETY: geteuid only reads this process's identity.
-    let _prepared_lease =
-        crate::cleanup::Lease::pin(&prepared.directory, unsafe { libc::geteuid() })?;
+    let _prepared_lease = crate::cleanup::Lease::pin(&prepared.directory, current_uid())?;
     let state = state_directory()?;
     collect_ipc_opportunistically(&state, Some(gate.directory()));
     let nonce = nonce()?;
@@ -126,8 +124,6 @@ pub fn handoff(prepared: &Prepared) -> Result<(), Error> {
             Ok(Some(answer)) if answer.nonce == nonce => {
                 let _ = std::fs::remove_file(&ack);
                 return if answer.ready {
-                    // Publication is the local consent commit point. No coordinator
-                    // may infer consent from an editor that later closes normally.
                     publish_grant(
                         &gate.directory().join("grant.json"),
                         &nonce,
@@ -149,8 +145,6 @@ pub fn handoff(prepared: &Prepared) -> Result<(), Error> {
         std::thread::sleep(Duration::from_millis(20));
     }
 }
-/// Only read by the Updates screen after a user-requested operation, not globally.
-/// An interrupted record is a failure, never success and never an automatic retry.
 pub fn operation_result() -> Result<Option<OperationResult>, Error> {
     let state = state_directory()?;
     let session = gate::session_gate().ok();
@@ -187,8 +181,7 @@ pub fn acknowledge_reopen() -> Result<(), Error> {
 /// Entrypoint only for the independent user service. Arguments never select a
 /// privileged program, a package name or a shell command.
 pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<(), Error> {
-    // SAFETY: geteuid has no preconditions. Session control never runs as root.
-    if unsafe { libc::geteuid() } == 0 {
+    if current_uid() == 0 {
         return Err(Error(
             "RAD update coordination must run as the original user, not root".into(),
         ));
@@ -226,9 +219,7 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<(), Error> {
         .validate(&prepared.candidate.tag)?;
     // Retain the user's package even after its creator exits and until root
     // has copied it; a collector must not treat the editor's death as abandonment.
-    // SAFETY: geteuid only reads the coordinator's original user identity.
-    let _prepared_lease =
-        crate::cleanup::Lease::pin(&prepared.directory, unsafe { libc::geteuid() })?;
+    let _prepared_lease = crate::cleanup::Lease::pin(&prepared.directory, current_uid())?;
     let session = gate::session_gate()?;
     collect_ipc_opportunistically(&state, Some(session.directory()));
     let ack = session.directory().join("handoff.json");
@@ -255,14 +246,12 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<(), Error> {
         write_ack(&ack, &nonce, true, "authorized")?;
         wait_for_grant(&grant, &nonce, editor_pid, Duration::from_secs(10))
     });
-    // Dropping a pre-commit helper closes stdin, aborting its prepared transaction.
     let editor_closed = control.editor_closed;
     drop(control);
     record.phase = Phase::Finished;
     record.result = Some(transaction_result(result));
     save_record(&state, &record)?;
     if !editor_closed {
-        // An auth refusal leaves the current window and runtime intact.
         write_ack(
             &ack,
             &nonce,
@@ -379,10 +368,6 @@ fn publish_grant(path: &Path, nonce: &str, editor_pid: u32) -> Result<(), Error>
         file.write_all(&bytes)?;
         file.sync_all()?;
         std::fs::rename(&temporary, path)?;
-        // After publication the coordinator may accept this grant. Returning an
-        // error now would falsely tell the UI it can remain open or close normally.
-        // The runtime-directory grant is intentionally ephemeral across reboot;
-        // attempt directory durability without undoing the already-visible consent.
         if let Err(error) = File::open(parent).and_then(|directory| directory.sync_all()) {
             eprintln!("RAD update grant directory sync: {error}");
         }
@@ -521,9 +506,8 @@ fn read_private(path: &Path) -> Result<Option<Vec<u8>>, Error> {
         Err(error) => return Err(error.into()),
     };
     let metadata = file.metadata()?;
-    // SAFETY: geteuid has no preconditions.
     if !metadata.is_file()
-        || metadata.uid() != unsafe { libc::geteuid() }
+        || metadata.uid() != current_uid()
         || metadata.mode() & 0o077 != 0
         || metadata.nlink() != 1
         || metadata.len() > (LIMIT * 2) as u64
@@ -696,32 +680,29 @@ impl SessionControl for NativeControl {
     }
 }
 fn wait_editor(pid: u32) -> Result<(), Error> {
-    // SAFETY: pidfd_open returns a new owned descriptor, never sends a signal.
-    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid as libc::pid_t, 0) };
-    if fd < 0 {
-        let error = std::io::Error::last_os_error();
-        return if error.raw_os_error() == Some(libc::ESRCH) {
-            Ok(())
-        } else {
-            Err(error.into())
-        };
-    }
-    // SAFETY: the successful syscall transfers this descriptor exactly once.
-    let fd = unsafe { OwnedFd::from_raw_fd(fd as i32) };
-    let mut poll = libc::pollfd {
-        fd: fd.as_raw_fd(),
-        events: libc::POLLIN,
-        revents: 0,
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+    use rustix::io::Errno;
+    use rustix::process::{Pid, PidfdFlags, pidfd_open};
+    let pid = i32::try_from(pid)
+        .ok()
+        .and_then(Pid::from_raw)
+        .ok_or_else(|| std::io::Error::from(Errno::INVAL))?;
+    let fd = match pidfd_open(pid, PidfdFlags::empty()) {
+        Ok(fd) => fd,
+        Err(Errno::SRCH) => return Ok(()),
+        Err(error) => return Err(std::io::Error::from(error).into()),
+    };
+    let mut fds = [PollFd::new(&fd, PollFlags::IN)];
+    let interval = Timespec {
+        tv_sec: 0,
+        tv_nsec: 100_000_000,
     };
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
-        // SAFETY: poll points at one initialized live pollfd.
-        let result = unsafe { libc::poll(&mut poll, 1, 100) };
-        if result > 0 && poll.revents & libc::POLLIN != 0 {
-            return Ok(());
-        }
-        if result < 0 && std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
-            return Err(std::io::Error::last_os_error().into());
+        match poll(&mut fds, Some(&interval)) {
+            Ok(ready) if ready > 0 && fds[0].revents().contains(PollFlags::IN) => return Ok(()),
+            Ok(_) | Err(rustix::io::Errno::INTR) => {}
+            Err(error) => return Err(std::io::Error::from(error).into()),
         }
         if Instant::now() >= deadline {
             return Err(Error(
@@ -832,7 +813,6 @@ fn stop_session() -> Result<(), Error> {
         }
         std::thread::sleep(Duration::from_millis(50));
     }
-    // BindsTo normally stops the tray. Request only its main process if it remains.
     if !quiet(&unit("rad-tray.service")?) {
         terminate_main("rad-tray.service")?;
     }
@@ -850,9 +830,9 @@ fn stop_session() -> Result<(), Error> {
 }
 struct InstallerProcess {
     child: Child,
-    input: Option<ChildStdin>,
-    stdout: ChildStdout,
-    stderr: ChildStderr,
+    input: Option<Sender>,
+    stdout: Receiver,
+    stderr: Receiver,
     out: Vec<u8>,
     err: Vec<u8>,
     committed: bool,
@@ -871,14 +851,17 @@ impl InstallerProcess {
         let input = child
             .stdin
             .take()
+            .map(Sender::from)
             .ok_or_else(|| Error("missing installer stdin".into()))?;
         let stdout = child
             .stdout
             .take()
+            .map(Receiver::from)
             .ok_or_else(|| Error("missing installer stdout".into()))?;
         let stderr = child
             .stderr
             .take()
+            .map(Receiver::from)
             .ok_or_else(|| Error("missing installer stderr".into()))?;
         let mut process = Self {
             child,
@@ -891,9 +874,13 @@ impl InstallerProcess {
             finished: false,
             authorization_deadline: Instant::now() + Duration::from_secs(180),
         };
-        nonblocking(process.input.as_ref().expect("installer stdin"))?;
-        nonblocking(&process.stdout)?;
-        nonblocking(&process.stderr)?;
+        process
+            .input
+            .as_ref()
+            .expect("installer stdin")
+            .set_nonblocking(true)?;
+        process.stdout.set_nonblocking(true)?;
+        process.stderr.set_nonblocking(true)?;
         let bytes = serde_json::to_vec(prepared).map_err(|e| Error(e.to_string()))?;
         if bytes.len() > LIMIT {
             return Err(Error("installer request exceeded its bound".into()));
@@ -966,7 +953,6 @@ impl InstallerProcess {
         }
     }
     fn commit(&mut self) -> Result<InstallOutcome, Error> {
-        // From this point every error is waited for, never cancelled by killing pacman.
         self.committed = true;
         let sent = self
             .input
@@ -992,25 +978,12 @@ impl Drop for InstallerProcess {
     fn drop(&mut self) {
         self.input.take();
         if !self.finished {
-            // EOF cancels pre-commit preparation. After commit, wait indefinitely:
-            // killing pkexec/pacman is not a transaction cancellation mechanism.
             if !self.committed {
                 let _ = self.child.kill();
             }
             let _ = self.child.wait();
         }
     }
-}
-fn nonblocking(stream: &impl AsRawFd) -> Result<(), Error> {
-    // SAFETY: only changes flags on a live owned pipe descriptor.
-    unsafe {
-        let flags = libc::fcntl(stream.as_raw_fd(), libc::F_GETFL);
-        if flags < 0 || libc::fcntl(stream.as_raw_fd(), libc::F_SETFL, flags | libc::O_NONBLOCK) < 0
-        {
-            return Err(std::io::Error::last_os_error().into());
-        }
-    }
-    Ok(())
 }
 fn drain(stream: &mut impl Read, bytes: &mut Vec<u8>) -> Result<(), Error> {
     let mut block = [0; 4096];
@@ -1039,7 +1012,6 @@ pub trait SessionControl {
     fn commit(&mut self) -> Result<crate::InstallOutcome, Error>;
     fn installed_version(&mut self) -> Result<String, Error>;
 }
-/// Authentication must succeed before ACK; every old process must close before commit.
 pub fn transact(
     control: &mut impl SessionControl,
     prepared: &Prepared,
@@ -1072,14 +1044,10 @@ pub fn collect_ipc_in(
     uid: u32,
     liveness: &(impl crate::cleanup::Liveness + ?Sized),
 ) -> Result<usize, Error> {
-    use crate::cleanup::ProcessState;
-    // This entrypoint never creates directories or scans an implicit temporary root.
-    let anchor = open_ipc_directory(directory, uid)?;
-    // A numeric PID is only meaningful in the creator's PID namespace. Unknown
-    // or foreign namespace identities never reach the process-liveness probe.
+    use crate::cleanup::{ProcessState, entry_metadata, open_at, unlink};
+    use rustix::fs::{AtFlags, Mode, OFlags};
+    let anchor = crate::cleanup::private_directory_anchor(directory, uid)?;
     let namespace = crate::cleanup::pid_namespace()?;
-    // The proc-fd link is our own live directory descriptor, not an entry supplied
-    // by a user or a candidate. Enumeration and unlinkat stay on this pinned inode.
     let entries = std::fs::read_dir(format!("/proc/self/fd/{}", anchor.as_raw_fd()))?;
     let mut removed = 0;
     for entry in entries.take(256) {
@@ -1087,31 +1055,20 @@ pub fn collect_ipc_in(
             continue;
         };
         let name = entry.file_name();
-        let Some((pid, name)) = name
-            .to_str()
-            .and_then(|name| ipc_creator(name, &namespace).map(|pid| (pid, name)))
-        else {
+        let Some(pid) = name.to_str().and_then(|name| ipc_creator(name, &namespace)) else {
             continue;
         };
         if liveness.state(pid) != ProcessState::Dead {
             continue;
         }
-        let name = std::ffi::CString::new(name)
-            .map_err(|_| Error("invalid updater IPC filename".into()))?;
-        // SAFETY: anchor is a live owned directory fd and name has no embedded NUL.
-        // NOFOLLOW rejects links, NONBLOCK makes a forged FIFO non-blocking.
-        let fd = unsafe {
-            libc::openat(
-                anchor.as_raw_fd(),
-                name.as_ptr(),
-                libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC,
-            )
-        };
-        if fd < 0 {
+        let Ok(file) = open_at(
+            &anchor,
+            &name,
+            OFlags::RDONLY | OFlags::NONBLOCK,
+            Mode::empty(),
+        ) else {
             continue;
-        }
-        // SAFETY: openat returned a new descriptor transferred exactly once.
-        let file = unsafe { File::from_raw_fd(fd) };
+        };
         let Ok(metadata) = file.metadata() else {
             continue;
         };
@@ -1122,22 +1079,9 @@ pub fn collect_ipc_in(
         {
             continue;
         }
-        let mut current = std::mem::MaybeUninit::<libc::stat>::uninit();
-        // SAFETY: fstatat initializes current on success; AT_SYMLINK_NOFOLLOW
-        // checks the directory entry, never its target.
-        if unsafe {
-            libc::fstatat(
-                anchor.as_raw_fd(),
-                name.as_ptr(),
-                current.as_mut_ptr(),
-                libc::AT_SYMLINK_NOFOLLOW,
-            )
-        } != 0
-        {
+        let Ok(current) = entry_metadata(&anchor, &name) else {
             continue;
-        }
-        // SAFETY: successful fstatat initialized every stat field.
-        let current = unsafe { current.assume_init() };
+        };
         if current.st_dev != metadata.dev()
             || current.st_ino != metadata.ino()
             || current.st_uid != uid
@@ -1148,24 +1092,11 @@ pub fn collect_ipc_in(
         {
             continue;
         }
-        // SAFETY: unlinkat removes only this exact non-directory entry from the
-        // pinned private directory. No recursive removal or followed links.
-        if unsafe { libc::unlinkat(anchor.as_raw_fd(), name.as_ptr(), 0) } == 0 {
+        if unlink(&anchor, &name, AtFlags::empty()).is_ok() {
             removed += 1;
         }
     }
     Ok(removed)
-}
-fn open_ipc_directory(directory: &Path, uid: u32) -> Result<File, Error> {
-    // SAFETY: geteuid has no preconditions; even privileged callers only collect
-    // IPC belonging to their own identity. The shared walker pins each ancestor
-    // using openat/NOFOLLOW and rejects writable or unexpected owners.
-    if uid != unsafe { libc::geteuid() } {
-        return Err(Error(
-            "IPC collection requires this user's private directory".into(),
-        ));
-    }
-    crate::cleanup::private_directory_anchor(directory, uid)
 }
 
 fn ipc_creator(name: &str, namespace: &str) -> Option<u32> {
@@ -1193,9 +1124,7 @@ fn ipc_creator(name: &str, namespace: &str) -> Option<u32> {
     (number <= i32::MAX as u32 && number > 0).then_some(number)
 }
 fn collect_ipc_opportunistically(state: &Path, runtime: Option<&Path>) {
-    // Maintenance failure is not an update failure and never emits a global notice.
-    // SAFETY: geteuid only reads this process's identity.
-    let uid = unsafe { libc::geteuid() };
+    let uid = current_uid();
     let _ = collect_ipc_in(state, uid, &crate::cleanup::ProcessLiveness);
     if let Some(runtime) = runtime {
         let _ = collect_ipc_in(runtime, uid, &crate::cleanup::ProcessLiveness);
@@ -1205,6 +1134,22 @@ fn collect_ipc_opportunistically(state: &Path, runtime: Option<&Path>) {
 #[cfg(test)]
 mod recovery_tests {
     use super::*;
+    #[test]
+    fn handover_rejects_an_unrepresentable_editor_pid() {
+        assert!(wait_editor(u32::MAX).is_err());
+    }
+
+    #[test]
+    fn handover_waits_for_editor_exit_and_accepts_a_reaped_pid() {
+        let mut editor = Command::new("/bin/sleep").arg("0.05").spawn().unwrap();
+        let pid = editor.id();
+        wait_editor(pid).unwrap();
+        let exited = editor.try_wait().unwrap().is_some();
+        assert!(editor.wait().unwrap().success());
+        assert!(exited);
+        wait_editor(pid).unwrap();
+    }
+
     #[test]
     fn failed_launcher_and_late_ready_cannot_reuse_missing_expired_or_foreign_grants() {
         let root =
@@ -1263,7 +1208,6 @@ mod recovery_tests {
                     details: noisy,
                 }))),
             };
-            // This is exactly the durable write before run releases the update gate.
             save_record(&root, &record).unwrap();
             let reopened = std::cell::Cell::new(false);
             reopen_record(

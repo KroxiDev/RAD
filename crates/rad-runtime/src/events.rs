@@ -8,9 +8,7 @@
 use rad_api::{EventCode, RuntimeEvent, RuntimeLogView};
 use std::collections::VecDeque;
 
-/// Events kept; older ones are dropped and counted.
 pub const CAPACITY: usize = 128;
-/// Bytes of subject kept.
 pub const SUBJECT_LIMIT: usize = 128;
 
 struct Entry {
@@ -48,7 +46,6 @@ impl Events {
     pub fn new() -> Self {
         Self::with(|line| eprintln!("{line}"), crate::exit::now_unix_ms)
     }
-    /// The seam for tests: where lines go and what time it is.
     pub fn with(sink: impl FnMut(&str) + Send + 'static, clock: fn() -> u64) -> Self {
         Self {
             ring: VecDeque::new(),
@@ -130,7 +127,6 @@ pub(crate) struct ConnectionFailures {
 }
 impl ConnectionFailures {
     pub const INTERVAL_MS: u64 = 60_000;
-    /// Adds `count` new failures seen at monotonic `now_ms`; the total to report, if due.
     pub fn note(&mut self, count: u64, now_ms: u64) -> Option<u64> {
         self.unreported = self.unreported.saturating_add(count);
         let due = self

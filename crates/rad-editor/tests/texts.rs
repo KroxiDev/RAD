@@ -1,8 +1,17 @@
 use rad_editor::texts;
 use std::collections::BTreeMap;
+
+fn english_catalog() -> BTreeMap<String, String> {
+    let (_, source) = texts::EMBEDDED
+        .iter()
+        .find(|(locale, _)| *locale == "en")
+        .unwrap();
+    serde_json::from_str(source).unwrap()
+}
+
 #[test]
 fn every_embedded_catalog_has_the_same_nonempty_keys_and_english_fallback() {
-    let en: BTreeMap<String, String> = serde_json::from_str(texts::EN).unwrap();
+    let en = english_catalog();
     assert!(en.len() > 150);
     for (locale, source) in texts::EMBEDDED {
         let catalog: BTreeMap<String, String> = serde_json::from_str(source).unwrap();
@@ -28,7 +37,7 @@ fn every_embedded_catalog_has_the_same_nonempty_keys_and_english_fallback() {
 
 #[test]
 fn every_literal_lookup_in_editor_source_has_a_catalog_entry() {
-    let catalog: BTreeMap<String, String> = serde_json::from_str(texts::EN).unwrap();
+    let catalog = english_catalog();
     fn files(path: &std::path::Path, result: &mut Vec<std::path::PathBuf>) {
         for entry in std::fs::read_dir(path).unwrap() {
             let path = entry.unwrap().path();

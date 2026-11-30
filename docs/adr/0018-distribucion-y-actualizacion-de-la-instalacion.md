@@ -54,6 +54,10 @@ no solo Latest; se excluyen draft, prerelease y versiones semánticas prerelease
 La revisión se compara con `vercmp` de Arch, también para `-1 → -2`. Límites de
 páginas, bytes, redirecciones y tiempo fallan explícitamente si impiden decidir.
 Las URLs y cada redirección se restringen a HTTPS y hosts oficiales previstos.
+La descarga limita los bytes mientras los escribe en un archivo privado, incluso
+si el servidor omite `Content-Length`. Por eso el
+[paquete](../../packaging/arch/PKGBUILD.in) exige una versión de curl que aplique
+`--max-filesize` durante la transferencia.
 
 Solo `rad-update-installer` obtiene privilegios mediante pkexec y autorización por
 operación, nunca una contraseña en RAD ni un ejecutor genérico como root. Debido a
@@ -80,6 +84,11 @@ se consulta la versión instalada y el coordinador de usuario reabre el editor e
 Actualizaciones, sin consulta de red automática. Si falla la reapertura, el
 diagnóstico persiste y la recuperación manual no borra configuración ni credenciales.
 No se promete rollback: una migración de datos no se revierte con un downgrade.
+
+El consentimiento se hace efectivo cuando el editor publica el permiso en el
+directorio de ejecución. Desde ese momento el coordinador puede iniciar el
+relevo. Si después falla la sincronización del directorio, el editor registra el
+error y continúa el relevo con el permiso efímero ya publicado.
 
 La confianza inicial consiste en descargar del repositorio oficial por HTTPS y
 comprobar el nombre del origen. No hay renovación de claves en este modelo;
@@ -110,5 +119,8 @@ conservadoramente, sin señales de terminación.
 La limpieza es local, acotada y oportunista dentro de trabajos del actualizador;
 no introduce red, temporizadores ni mensajes globales. Nunca elimina
 `operation.json`, diagnósticos finales, configuración, vault, plugins, backups o
-artefactos de compilación. Un fallo de mantenimiento no se confunde con éxito de
-una actualización ni autoriza matar procesos o borrar el lock de pacman.
+artefactos de compilación. Si falla la limpieza, la actualización conserva el
+resultado de la instalación. Un fallo de mantenimiento tampoco autoriza matar
+procesos o borrar el lock de pacman.
+
+El ensamblado del paquete usa un directorio de staging neutro para evitar grabar rutas personales en BUILDINFO. Cargo compila en el disco del checkout, fuera de ese staging.

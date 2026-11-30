@@ -5,9 +5,10 @@ use rad_authority::{Authority, Effect};
 use rad_core::execution::{Completion, Failure};
 use rad_launcher::{LaunchOutcome, Launcher, LauncherError, monotonic_ms};
 use rad_transport::Transport;
+use rustix::process::{Pid, PidfdFlags, pidfd_open};
 use std::{
     collections::VecDeque,
-    os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd},
+    os::fd::{AsFd, AsRawFd, OwnedFd},
 };
 pub struct Native {
     pub launcher: Launcher,
@@ -16,19 +17,16 @@ pub struct Native {
     writable: bool,
     plugin_io: PluginIo,
     events: Vec<Occurrence>,
-    /// The launcher's end has been reported or was asked for: it is not reported (again).
     launcher_settled: bool,
 }
 impl Native {
     pub fn attach(launcher: Launcher, transport: &Transport) -> Result<Self, LauncherError> {
         let pid = launcher.process_id().ok_or(LauncherError::Unavailable)?;
-        // SAFETY: pid is our retained, unreaped child, flags0; returns a new owned fd.
-        let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
-        if fd < 0 {
-            return Err(LauncherError::Io);
-        }
-        // SAFETY: successful pidfd_open returns an exclusive, valid descriptor.
-        let exit = unsafe { OwnedFd::from_raw_fd(fd as i32) };
+        let pid = i32::try_from(pid)
+            .ok()
+            .and_then(Pid::from_raw)
+            .ok_or(LauncherError::Io)?;
+        let exit = pidfd_open(pid, PidfdFlags::empty()).map_err(|_| LauncherError::Io)?;
         let writable = launcher.needs_write();
         let interest = if writable {
             mio::Interest::READABLE | mio::Interest::WRITABLE
@@ -155,7 +153,6 @@ impl Native {
         // Closing our reaped helper's pidfd removes its permanent exit readiness.
         if self.launcher.process_id().is_none() {
             self._exit.take();
-            // Gone without being asked to stop: the helper died on its own.
             self.report_launcher_lost();
         }
         if self.follow_launcher_interest(transport).is_err() {
@@ -169,7 +166,6 @@ impl Native {
     }
 }
 
-/// Descriptors of the plugin processes that the shared wait already watches.
 #[derive(Default)]
 struct PluginIo {
     registered: std::collections::BTreeSet<(u64, i32)>,
@@ -266,7 +262,6 @@ impl Native {
         self.plugin_io
             .sync(&mut self.plugins.host, transport, &mut self.events);
     }
-    /// What happened below the server since the last call, for it to record.
     pub(crate) fn take_events(&mut self) -> Vec<Occurrence> {
         let mut events = std::mem::take(&mut self.events);
         events.append(&mut self.plugins.events);

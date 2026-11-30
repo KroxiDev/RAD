@@ -1,5 +1,3 @@
-//! A worker thread that dies must neither leave the editor busy nor repeat its job.
-
 use super::*;
 use crate::worker::Respawner;
 use std::sync::{Arc, Mutex};
@@ -27,7 +25,6 @@ fn app() -> App {
     app.es = crate::preferences::Language::En;
     app
 }
-/// A worker whose thread dies on its first job, as a panic inside `run` does.
 fn dying() -> Worker<Job, Event> {
     Worker::spawn(|_job: Job| -> Event { panic!("synthetic worker death") })
 }
@@ -45,7 +42,6 @@ fn a_mutation_lost_with_its_worker_is_resolved_by_rereading_and_never_repeated()
     let mut app = app();
     let seen = Arc::new(Mutex::new(Vec::new()));
     let record = seen.clone();
-    // Replacement workers record what they are given, and reach the runtime for real.
     app.worker_respawn = Respawner::new(move || {
         let record = record.clone();
         Worker::spawn(move |job: Job| {

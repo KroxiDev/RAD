@@ -1,4 +1,3 @@
-//! Trusted, embedded SVGs and their bounded raster cache. No filesystem or runtime state.
 use crate::preview::Pixels;
 use image::ImageEncoder;
 use std::collections::BTreeMap;
@@ -47,6 +46,7 @@ fn searchable(text: &str) -> String {
 }
 /// Size of the symbol inside the key, in percent: 100 is the full fit, 50 the smallest.
 pub const SCALES: std::ops::RangeInclusive<u8> = 50..=100;
+const FULL_SCALE_ICON_FRACTION: f32 = 0.84;
 pub const SCALE_STEP: u8 = 5;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Choice {
@@ -129,10 +129,8 @@ fn mask(icon: usize, size: u32, scale: u8) -> Result<Vec<u8>, String> {
     let tree = resvg::usvg::Tree::from_str(entry.svg, &options)
         .map_err(|e| format!("{}: {e}", entry.id))?;
     let mut pixmap = resvg::tiny_skia::Pixmap::new(size, size).ok_or("icon image allocation")?;
-    // At full size the symbol leaves an 8% margin; a smaller one stays centered. The
-    // SVG's own viewBox remains proportional.
     let percent = f32::from(scale.clamp(*SCALES.start(), *SCALES.end())) / 100.;
-    let room = size as f32 * 0.84 * percent;
+    let room = size as f32 * FULL_SCALE_ICON_FRACTION * percent;
     let offset = (size as f32 - room) / 2.;
     let factor = room / tree.size().width().max(tree.size().height());
     resvg::render(

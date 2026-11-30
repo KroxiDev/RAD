@@ -41,6 +41,15 @@ El target queda en el disco del repo: los builds en tmpfs agotaron su cuota.
   obtienen de la salida de Cargo de esa preparación, con el directorio del
   paquete como directorio de trabajo; no se eligen por fecha ni por un glob de
   artefactos anteriores. Los doctests se ejecutan también.
+- Tras la compilación, `test-performance` descubre los tests de los controladores
+  en [`scripts/performance/`](../scripts/performance/). El informe final muestra
+  cuántos ejecutó. La prueba de builds arranca un runtime y un cliente propios con
+  el deck desactivado; la del perfil físico usa `physical_profile --dry-run`,
+  un deck simulado, sockets en un directorio privado corto de `/tmp` y `fuser`
+  sobre un archivo de prueba. Las pruebas de escritorio, plugins oficiales, OBS,
+  servicios, métricas y wakeups usan procesos propios, datos o sustitutos de los
+  servicios y contadores. Los modos de medición con hardware o servicios reales
+  requieren el encargo específico indicado arriba.
 - Los cuatro verificadores de plugins corren en paralelo y conservan sus
   ventanas reales de vigencia y cancelación. Las conformidades integradas de
   Audio/Media, OBS y Metrics se ejecutan una vez cada una, conservando sus casos.
@@ -85,6 +94,46 @@ el real dentro de `bwrap`, sin acceso al audio personal. Multimedia usa un bus
 D-Bus privado y reproductores falsos; OBS, servidores loopback efímeros; métricas,
 archivos y NVML falsos. Si el sandbox no permite ejecutarlos, informar lo no
 verificado: una suite verde no certifica hardware real ni todas las distribuciones.
+
+## Comentarios
+
+El gate completo ejecuta `python3 -B scripts/comment_lint.py`. Compara cada
+comentario con los de la misma ruta en la base de Git y admite sus eliminaciones.
+Rechaza textos nuevos, sustituciones y repeticiones adicionales, con tres
+excepciones automáticas según el [ADR 0027](adr/0027-politica-de-comentarios.md).
+
+- En Rust se admite un comentario de línea que empieza con `// SAFETY:` y sus
+  continuaciones `//` si la siguiente línea de código contiene la palabra clave
+  `unsafe`. Esto comprende bloques, funciones, implementaciones, declaraciones
+  externas y atributos `#[unsafe(...)]`.
+- En `.github/workflows/*.yml` se admite el comentario final `# vX.Y.Z` en una
+  línea `uses:` que fija una Action o subacción por su SHA completo.
+- En los archivos Rust de `plugins/sdk/src/` y `crates/rad-plugin-contract/src/`
+  se admiten las líneas rustdoc `///` y `//!`.
+
+El inventario incluye los tres casos. Los renombres que Git reconoce conservan
+su procedencia. Un archivo nuevo parte de cero.
+Localmente usa el ancestro común de HEAD y `origin/beta`; para otra rama de
+destino, o un clon sin esa referencia, usa `--base <commit>` o exporta
+`RAD_COMMENT_BASE` al ejecutar el gate. La CI usa la base de la PR y, en un
+push, el estado anterior de la rama.
+
+Cubre Rust (incluido rustdoc), Python, Bash, Make, SQLite, TOML, YAML y los pasos
+Bash de los workflows, XML/SVG propios, unidades systemd, entradas de escritorio
+y reglas de Git. Cuenta también los archivos nuevos que Git mostraría al añadir.
+Los literales, los docstrings de Python, el shebang, las declaraciones de
+codificación y las rutas de ShellCheck tienen significado para sus consumidores.
+Los notices, iconos de terceros, fuentes históricas conservadas como texto y
+lockfiles generados quedan fuera del inventario.
+
+Requiere Pygments, PyYAML y shfmt (en Arch, `python-pygments`, `python-yaml`
+y `shfmt`). Se usa el shfmt del PATH o una copia local en
+`target/comment-tools/shfmt`. El gate funciona sin red. Para revisar deuda
+existente, `--inventory` imprime JSONL con ruta, línea, texto y si la línea es
+exclusiva. `--inventory --revision <commit>` usa los blobs de esa revisión.
+Contar una sola vez cada pareja de ruta y línea evita duplicar las líneas con
+varios comentarios. El [procedimiento de revisión](../.agentic/skills/delete-comment.md)
+describe cómo dejar trazabilidad de las decisiones.
 
 ## Integración continua
 
@@ -191,6 +240,7 @@ Casos que se conservan, o se añaden si falta cobertura.
 | Dos estados | Manifest binario estricto y negociación; observación real y reposo sin texto; edición/vínculo atómicos y undo; dos imágenes retenidas juntas ante desconexión, GC/copias/reinicio; destino de biblioteca capturado por estado |
 | Textos | Todas las claves existen en cada catálogo; ningún código en bruto en la UI; respaldo en inglés; las etiquetas de estado de los plugins oficiales de dos estados tienen traducción al español |
 | Publicación y Store | Fallos de escritura, sync o rollback; before/after; reinicio; hold de evidencia corrupta; medios cambiados en la segunda pasada |
+| Archivos privados | [Reemplazo atómico con modo 0600 y limpieza tras un fallo](../crates/rad-private-file/tests/write.rs), [conservación de un temporal ajeno](../crates/rad-private-file/tests/collision.rs), [lectura acotada y errores](../crates/rad-private-file/tests/read.rs). En el editor, [permisos 0700 del directorio y diagnóstico de preferencias inválidas](../crates/rad-editor/tests/preferences.rs) |
 | Formatos | Golden real de cada versión; importadores de v1, v2, v3, v4, v5 y v6 en el Store y en la restauración; rechazo de versiones futuras y de campos v7 bajo etiqueta v6; migración de la posición base a las caras v6; brillo histórico 0–9 normalizado a 10 sin aceptar valores mayores de 100 |
 | Estilo del texto | Misma tabla de resolución en dominio y API; Hidden conserva el texto guardado; estilo independiente por cara; campos base omitidos conservados y null restablecido; mapa de estados completo con revisión; caracterización RGB predeterminada del deck y escala de preview/rejilla |
 | Iconos de aplicaciones | Demanda solo visible en Applications, límites de carga y reducción, caducidad de resultados positivos y negativos a los 30 s sin mostrarse |
@@ -201,7 +251,7 @@ Casos que se conservan, o se añaden si falta cobertura.
 | Demanda | Metadata sin proceso, primera demanda, reutilización, última baja, reactivación durante la parada, preparación administrativa retenida |
 | Credenciales | Revisión antigua y nueva, captura antes de esperar, Unknown, release con consumidor vivo, limpieza y ACK, desconexión |
 | SDK y salida | Salida parcial o sin lector, concurrencia máxima sin cola creciente, baja y cierre, vigencia vencida en el host, fuente sana sin cambios, renovación sin carga |
-| Operación | Clases de salida, tope de reinicios, modo recuperación, plugins e hijos que mueren con el runtime, aplicaciones que sobreviven en su scope, servicio instalado y arrancado sin autoinicio |
+| Operación | Clases de salida, tope de reinicios, modo recuperación, plugins e hijos que mueren con el runtime, aplicaciones que sobreviven en su scope, servicio instalado y arrancado sin autoinicio. Aviso de disponibilidad tras abrir los sockets en modo normal y de recuperación, ausencia de aviso si falla el arranque, helper sin `NOTIFY_SOCKET`, plazo de arranque menor que el límite del editor y diagnóstico de un `start` fallido |
 | Dispositivo | Detección por VID/PID en cualquier puerto, ausencia y reconexión, rejilla desde el modelo |
 | Escritorio | Entrada del menú e ícono instalados y reescritos solo si cambian; bandeja registrada también cuando aparece tarde; un solo editor abierto; «Salir» con parada limpia; ninguna ventana flotante; editor oculto sin bloquearse; redibujado limitado a 60 fps |
 | Capas | Test de arquitectura contra la tabla y sus invariantes |

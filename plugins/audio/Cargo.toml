@@ -11,6 +11,7 @@ rad-plugin-sdk = { path = "../sdk" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 libc = { workspace = true }
+rustix = { workspace = true, features = ["std", "event"] }
 
 [lib]
 name = "rad_plugin_audio"
