@@ -110,6 +110,32 @@ navegación fue más lenta en 12 pares, el límite fijado antes de medir para
 descartar el cambio. Ese ensayo consulta la proyección cada 10 ms y no mide la
 demora con precisión. Se conservan los ajustes predeterminados de glibc.
 
+### Lectura de fotos en el editor
+
+El 1 de diciembre de 2026 se compararon `3950d3c` y `8d9c72c` en 15 pares
+alternados con el worker del editor, un deck simulado y dos carpetas de 32 fotos
+sintéticas de 256 × 256 px. El runtime valida la imagen al empezar a leerla y
+reutiliza sus bytes para los trozos siguientes. Desde pedir las 32 fotos visibles
+hasta recibirlas decodificadas, la mediana bajó de 1.343,9 a 261,0 ms (80,6 %).
+Cada lectura del candidato terminó antes que la más rápida de la base. La prueba
+termina en el worker. La presentación en la ventana y los píxeles del XL quedan
+fuera de la medición.
+
+Con el lector pidiendo imágenes en bucle, la mediana de los p50 de navegación
+IPC subió de 0,327 a 0,352 ms. El candidato fue más lento en 13 de 15 pares,
+por encima del umbral de 12 fijado antes de medir. Se aceptó este coste de
+25 µs para esta mejora. Cada variante leyó a su propio ritmo y el candidato
+atendió 899.118 peticiones de trozos frente a 200.277 de la base. Sin lector,
+el peor p95 de navegación IPC del candidato fue de 0,571 ms.
+
+La carga en frío, la navegación del deck simulado y la generación de 32 JPEG
+cumplieron el criterio de comparación. En cinco pares por condición tampoco
+hubo un aumento repetible de memoria privada del runtime. Tras abandonar una
+lectura, las medianas por proceso estuvieron entre 19,41 y 19,79 MiB en el
+candidato y entre 19,86 y 20,00 MiB en la base. Al conectar el deck en frío
+con el lector en bucle, ambas variantes devolvieron las 4.288 fotos pedidas
+como ausentes.
+
 ### Cómo leer las cifras
 
 - MiB = 1.048.576 B. Los picos son **máximos muestreados**, no máximos absolutos;
