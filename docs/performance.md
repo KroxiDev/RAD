@@ -88,9 +88,10 @@ repetición. Con compactación, el trayecto desde el reporte de tecla simulado
 hasta la recepción de la proyección esperada (`Desired`) tuvo p50 de
 0,236–0,243 ms y p95 de 0,269–0,316 ms. El mayor p95 de respuesta IPC fue
 0,568 ms. El dibujo se midió por separado con 15 repeticiones alternadas por
-representación. Generar 32 JPEG sumó entre 11,76 y 12,88 ms de mediana en las
-cuatro combinaciones de fotos o degradados, con o sin texto. La latencia hasta
-los píxeles del XL queda sin verificar.
+representación. En las cuatro combinaciones de fotos o degradados, con o sin
+texto, la mediana para generar 32 JPEG pasó de 17,45–26,19 a 29,79–38,45 ms,
+entre 11,76 y 12,88 ms más (45–73 %). La latencia hasta los píxeles del XL queda
+sin verificar.
 
 Con Audio y OBS instalados y cero procesos de plugin, se compararon otros
 cinco pares con y sin compactación de los iconos de estado de sus manifiestos.
@@ -98,8 +99,16 @@ La memoria privada del runtime pasó de 17,25–17,62 a 16,58–17,02 MiB y la P
 de 17,26–17,63 a 16,59–17,03 MiB. El ahorro de memoria privada fue de
 0,23–1,02 MiB por par. Los 22 iconos conservaron sus píxeles RGBA. En
 15 repeticiones por variante, la mediana del primer `poll` pasó de 2,074 a
-2,949 ms. Los ensayos de navegación e importación llevaron a conservar los
-ajustes predeterminados de glibc.
+2,949 ms.
+
+Importar imágenes grandes deja más memoria en uso. En cinco procesos nuevos con
+`d2080f9`, tras importar tres PNG de 2.048 × 2.048 px, el runtime en reposo usó
+entre 15,57 y 16,70 MiB privados más que antes. `malloc_trim` devolvió 0,61 MiB.
+Sobre `9a33ef4` se probó un `M_MMAP_THRESHOLD` fijo de 1 MiB en 15 pares. La
+memoria privada tras importar pasó de 24,86–25,22 a 10,59–10,84 MiB, pero la
+navegación fue más lenta en 12 pares, el límite fijado antes de medir para
+descartar el cambio. Ese ensayo consulta la proyección cada 10 ms y no mide la
+demora con precisión. Se conservan los ajustes predeterminados de glibc.
 
 ### Cómo leer las cifras
 
