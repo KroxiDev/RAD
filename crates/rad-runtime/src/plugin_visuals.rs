@@ -1,6 +1,7 @@
 //! Visible-folder subscriptions and one bounded PNG/JPEG decoder, independent of execution.
 use rad_authority::{Authority, Visible};
 use rad_core::{configuration::Origin, identity::ShortId};
+use rad_media::DisplayImage;
 use rad_plugin_contract::{Correlation, VisualContent, VisualState};
 use rad_plugin_host::Host;
 use serde_json::{Value, json};
@@ -55,7 +56,7 @@ pub(crate) struct Visuals {
 struct SelectionIcons {
     selection: u64,
     definitions: BTreeMap<String, Vec<rad_plugin_contract::VisualStateDefinition>>,
-    images: BTreeMap<(String, String), Arc<rad_media::NormalizedImage>>,
+    images: BTreeMap<(String, String), Arc<DisplayImage>>,
 }
 struct Entry {
     selection: Option<u64>,
@@ -71,7 +72,7 @@ struct Entry {
     image_revision: u64,
     image_waiting: bool,
     pending: Option<String>,
-    image: Option<Arc<rad_media::NormalizedImage>>,
+    image: Option<Arc<DisplayImage>>,
     invalid_image: bool,
 }
 struct Decode {
@@ -82,7 +83,7 @@ struct Decode {
 struct Decoded {
     id: ShortId,
     revision: u64,
-    image: Option<Arc<rad_media::NormalizedImage>>,
+    image: Option<Arc<DisplayImage>>,
 }
 impl Visuals {
     pub fn new(wake: Arc<dyn Fn() + Send + Sync>) -> Self {
@@ -92,7 +93,7 @@ impl Visuals {
             .name("rad-plugin-images".into())
             .spawn(move || {
                 while let Ok(job) = jobs.recv() {
-                    let image = decode(&job.hex).map(Arc::new);
+                    let image = decode(&job.hex).map(|image| Arc::new(DisplayImage::from(image)));
                     if results
                         .send(Decoded {
                             id: job.id,
@@ -132,7 +133,10 @@ impl Visuals {
             for visual in &manifest.visuals {
                 for state in &visual.states {
                     if let Some(image) = state.icon.as_deref().and_then(decode) {
-                        images.insert((visual.id.clone(), state.id.clone()), Arc::new(image));
+                        images.insert(
+                            (visual.id.clone(), state.id.clone()),
+                            Arc::new(DisplayImage::from(image)),
+                        );
                     }
                 }
             }
@@ -401,7 +405,7 @@ impl Visuals {
             .and_then(|id| states.iter().find(|s| s.id == id))
             .or_else(|| states.get(1))
     }
-    pub fn image(&self, id: ShortId) -> Option<Arc<rad_media::NormalizedImage>> {
+    pub fn image(&self, id: ShortId) -> Option<Arc<DisplayImage>> {
         let entry = self.entries.get(&id)?;
         self.selected_state(id)
             .and_then(|state| {
@@ -663,8 +667,9 @@ mod text_style_tests {
     fn plugin_picture_without_text_hides_name() {
         let (actor, mut visuals, id) = fixture(Appearance::default());
         let png = include_bytes!("../../../plugins/audio/icons/microphone-muted.png");
-        visuals.entries.get_mut(&id).unwrap().image =
-            Some(Arc::new(rad_media::normalize(png).unwrap()));
+        visuals.entries.get_mut(&id).unwrap().image = Some(Arc::new(DisplayImage::from(
+            rad_media::normalize(png).unwrap(),
+        )));
         let resolved = visuals.resolved(&actor, id);
         assert_eq!(resolved.text, "");
         assert_eq!(resolved.position, TextPosition::Hidden);

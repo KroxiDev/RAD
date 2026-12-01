@@ -123,11 +123,7 @@ fn edit_publishes_only_on_real_store_completion_and_undo_redo_use_retained_revis
     }
 }
 
-const PNG: &[u8] = &[
-    137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0,
-    0, 0, 31, 21, 196, 137, 0, 0, 0, 13, 73, 68, 65, 84, 120, 156, 99, 248, 207, 192, 240, 31, 0,
-    5, 0, 1, 255, 137, 153, 61, 29, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
-];
+const PNG: &[u8] = include_bytes!("../../../plugins/audio/icons/microphone-muted.png");
 fn transfer(
     p: &mut Persistence,
     a: &mut Authority,
@@ -277,6 +273,8 @@ fn retained_image_binds_to_authority_commit_and_rejected_candidate_cleans_on_wor
     settle(&mut actor, &mut p, &mut poll, request);
     assert!(p.transfer_metadata().unwrap().handles.is_empty());
     assert_eq!(p.take_released(), vec![id]);
+    let stored = Store::open(&path.join("db")).unwrap().image(&key).unwrap();
+    assert_eq!(stored, rad_media::normalize(PNG).unwrap());
     match transfer(
         &mut p,
         &mut actor,
@@ -284,7 +282,10 @@ fn retained_image_binds_to_authority_commit_and_rejected_candidate_cleans_on_wor
         1,
         Op::LoadVisual { resolved_key: key },
     ) {
-        Output::Visual { image } => assert_eq!(image, rad_media::normalize(PNG).unwrap()),
+        Output::Visual { image } => {
+            assert_eq!(rad_media::normalize(image.png_bytes()).unwrap(), stored);
+            assert!(image.png_bytes().len() < stored.png_bytes().len());
+        }
         _ => panic!(),
     }
     let (id, key) = import(&mut p, &mut actor, &mut poll, 2);

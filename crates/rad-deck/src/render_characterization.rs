@@ -1,5 +1,6 @@
 use crate::{KeyVisual, TextPlacement, render};
 use image::ImageEncoder;
+use rad_media::DisplayImage;
 use std::sync::Arc;
 
 fn fnv1a(bytes: &[u8]) -> u64 {
@@ -17,7 +18,10 @@ fn default_text_rendering_preserves_baseline_pixels() {
     image::codecs::png::PngEncoder::new(&mut png)
         .write_image(image.as_raw(), 96, 96, image::ExtendedColorType::Rgba8)
         .unwrap();
-    let picture = Arc::new(rad_media::normalize(&png).unwrap());
+    let normalized = rad_media::normalize(&png).unwrap();
+    let compact = Arc::new(DisplayImage::compact(normalized.clone()));
+    let picture = Arc::new(DisplayImage::from(normalized));
+    assert!(compact.png_bytes().len() < picture.png_bytes().len());
     let expected = [
         0x4bb48f83b6620d08,
         0x3a2f5a94b5e27f20,
@@ -54,6 +58,14 @@ fn default_text_rendering_preserves_baseline_pixels() {
                     .text_at(placement);
                 let pixels = render::rgb(&key).unwrap();
                 assert_eq!(pixels.dimensions(), (96, 96));
+                if with_image {
+                    let key = KeyVisual::new(text, Some(compact.clone()), false, false)
+                        .text_at(placement);
+                    assert!(
+                        render::rgb(&key).unwrap() == pixels,
+                        "compact pixels differ for {placement:?}, text={text:?}"
+                    );
+                }
                 assert_eq!(
                     fnv1a(pixels.as_raw()),
                     expected.next().unwrap(),
@@ -71,7 +83,7 @@ fn text_color_and_disabled_band_reach_pixels() {
     image::codecs::png::PngEncoder::new(&mut png)
         .write_image(image.as_raw(), 96, 96, image::ExtendedColorType::Rgb8)
         .unwrap();
-    let picture = Arc::new(rad_media::normalize(&png).unwrap());
+    let picture = Arc::new(DisplayImage::from(rad_media::normalize(&png).unwrap()));
     let key = KeyVisual::new("MMMM", Some(picture), false, false)
         .text_at(TextPlacement::Middle)
         .text_style(13, [255, 0, 0], false);

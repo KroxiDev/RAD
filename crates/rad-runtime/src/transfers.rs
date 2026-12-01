@@ -103,7 +103,7 @@ pub enum Operation {
 #[derive(Debug)]
 pub enum Output {
     Visual {
-        image: rad_media::NormalizedImage,
+        image: rad_media::DisplayImage,
     },
     Begun {
         transfer_id: String,
@@ -477,7 +477,9 @@ impl Transfers {
             Operation::LoadVisual { resolved_key } => store
                 .ok_or(Error::NotAllowed)?
                 .image(&resolved_key)
-                .map(|image| Output::Visual { image })
+                .map(|image| Output::Visual {
+                    image: rad_media::DisplayImage::compact(image),
+                })
                 .map_err(|_| Error::NotFound),
             Operation::MediaRead {
                 resolved_key,

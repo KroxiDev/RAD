@@ -1,5 +1,5 @@
 use image::{DynamicImage, ImageFormat, RgbaImage};
-use rad_media::normalize;
+use rad_media::{DisplayImage, normalize};
 use std::io::Cursor;
 fn encoded(width: u32, height: u32, format: ImageFormat) -> Vec<u8> {
     let image = DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
@@ -62,10 +62,9 @@ fn png_decoder_budget_is_enforced_at_the_real_locked_metadata_boundary() {
     assert_eq!(normalize(&over_budget), Err(MediaError::DecoderLimit));
 }
 
-#[test]
-fn strips_metadata_and_has_deterministic_reachable_encoder_bound() {
+fn noise_pixels() -> RgbaImage {
     let mut seed = 17u32;
-    let noise = RgbaImage::from_fn(256, 256, |_, _| {
+    RgbaImage::from_fn(256, 256, |_, _| {
         let mut pixel = [0; 4];
         for byte in &mut pixel {
             seed ^= seed << 13;
@@ -74,7 +73,43 @@ fn strips_metadata_and_has_deterministic_reachable_encoder_bound() {
             *byte = seed as u8;
         }
         image::Rgba(pixel)
+    })
+}
+
+fn checked_display_images(original: RgbaImage) -> (DisplayImage, DisplayImage) {
+    let mut source = Cursor::new(Vec::new());
+    original.write_to(&mut source, ImageFormat::Png).unwrap();
+    let normalized = normalize(source.get_ref()).unwrap();
+    let plain = DisplayImage::from(normalized.clone());
+    assert_eq!(plain.png_bytes(), normalized.png_bytes());
+    let compact = DisplayImage::compact(normalized);
+    assert_eq!(pixels(compact.png_bytes()), original);
+    assert!(compact.png_bytes().len() <= plain.png_bytes().len());
+    (plain, compact)
+}
+
+#[test]
+fn display_png_preserves_exact_rgba_and_never_grows() {
+    let icon = RgbaImage::from_fn(256, 256, |x, y| {
+        if x.abs_diff(y) < 20 {
+            image::Rgba([220, 90, 35, 255])
+        } else {
+            image::Rgba([30, 42, 54, 255])
+        }
     });
+    let transparent = RgbaImage::from_fn(83, 47, |x, y| {
+        image::Rgba([180, x as u8, 240, if y < 17 { 0 } else { 127 }])
+    });
+    let (plain, compact) = checked_display_images(icon);
+    assert!(compact.png_bytes().len() * 10 < plain.png_bytes().len());
+    checked_display_images(transparent);
+    let (plain, compact) = checked_display_images(noise_pixels());
+    assert_eq!(compact.png_bytes(), plain.png_bytes());
+}
+
+#[test]
+fn strips_metadata_and_has_deterministic_reachable_encoder_bound() {
+    let noise = noise_pixels();
     let mut source = Cursor::new(Vec::new());
     DynamicImage::ImageRgba8(noise.clone())
         .write_to(&mut source, ImageFormat::Png)
