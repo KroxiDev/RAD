@@ -14,4 +14,5 @@ sha256sums=('@BUNDLE_SHA256@')
 
 package() {
   cp -a "$srcdir/rad/usr" "$pkgdir/"
+  hardlink --method memcmp "$pkgdir/usr/share/licenses/$pkgname"
 }

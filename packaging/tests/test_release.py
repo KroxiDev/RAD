@@ -117,6 +117,31 @@ def split_packages(dist, main, debug, defect=None):
 
 
 class ReleaseContract(unittest.TestCase):
+    def test_arch_package_shares_identical_license_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            srcdir = Path(directory) / "src"
+            pkgdir = Path(directory) / "pkg"
+            licenses = Path("usr/share/licenses") / SOURCE["package"]
+            first = licenses / "first/LICENSE"
+            second = licenses / "second/COPYING"
+            distinct = licenses / "third/LICENSE"
+            outside = Path("usr/share/doc/sample")
+            bundle = srcdir / "rad"
+            for relative in (first, second, distinct, outside):
+                (bundle / relative).parent.mkdir(parents=True, exist_ok=True)
+            (bundle / first).write_bytes(b"same notice")
+            shutil.copy2(bundle / first, bundle / second)
+            shutil.copy2(bundle / first, bundle / outside)
+            (bundle / distinct).write_bytes(b"other terms")
+            pkgdir.mkdir()
+            recipe = (ROOT / "packaging/arch/PKGBUILD.in").read_text()
+            subprocess.run(["bash", "-e"], input=recipe.replace("@PACKAGE@", SOURCE["package"]) + "\npackage\n",
+                           text=True, env={**os.environ, "srcdir": str(srcdir), "pkgdir": str(pkgdir)}, check=True)
+            self.assertTrue((pkgdir / first).samefile(pkgdir / second))
+            self.assertEqual((pkgdir / second).read_bytes(), b"same notice")
+            self.assertEqual((pkgdir / distinct).read_bytes(), b"other terms")
+            self.assertFalse((pkgdir / first).samefile(pkgdir / outside))
+
     def package(self, directory, version=None, startdir=None):
         return synthetic_package(directory, version, startdir)
 
