@@ -135,7 +135,7 @@ impl Visuals {
                     if let Some(image) = state.icon.as_deref().and_then(decode) {
                         images.insert(
                             (visual.id.clone(), state.id.clone()),
-                            Arc::new(DisplayImage::from(image)),
+                            Arc::new(DisplayImage::compact(image)),
                         );
                     }
                 }
