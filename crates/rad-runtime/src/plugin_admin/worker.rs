@@ -11,7 +11,7 @@ pub(super) fn run(
     wake: Arc<dyn Fn() + Send + Sync>,
 ) {
     let opened = open_store(&root);
-    let boot = opened.as_ref().map_err(|e| *e).and_then(|m| m.installed());
+    let boot = opened.as_ref().map_err(|e| *e).and_then(inventory);
     if results.send(Reply::Boot(boot)).is_err() {
         return;
     }
@@ -40,7 +40,7 @@ pub(super) fn run(
                 } else {
                     None
                 };
-                Reply::Committed(key, outcome, m.installed())
+                Reply::Committed(key, outcome, inventory(m))
             }
             Job::Abort(prepared) => {
                 let mut p = Some(prepared);
@@ -66,6 +66,14 @@ pub(super) fn run(
         }
         wake();
     }
+}
+
+fn inventory(manager: &Manager) -> Result<Vec<InventoryEntry>, Error> {
+    Ok(manager
+        .installed()?
+        .into_iter()
+        .map(InventoryEntry::from)
+        .collect())
 }
 
 fn prepare(
