@@ -29,7 +29,7 @@ pub struct KeyVisual {
     text_size: u8,
     text_color: [u8; 3],
     text_band: bool,
-    image: Option<Arc<rad_media::NormalizedImage>>,
+    image: Option<Arc<rad_media::DisplayImage>>,
     unavailable: bool,
     stale: bool,
     background: Option<[u8; 4]>,
@@ -45,7 +45,7 @@ impl Default for KeyVisual {
 impl KeyVisual {
     pub fn new(
         text: &str,
-        image: Option<Arc<rad_media::NormalizedImage>>,
+        image: Option<Arc<rad_media::DisplayImage>>,
         unavailable: bool,
         generic_launcher: bool,
     ) -> Self {

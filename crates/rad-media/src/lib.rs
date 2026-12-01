@@ -27,6 +27,53 @@ impl NormalizedImage {
         (self.width, self.height)
     }
 }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DisplayImage {
+    png: Box<[u8]>,
+}
+
+impl DisplayImage {
+    pub fn compact(image: NormalizedImage) -> Self {
+        if let Ok(png) = adaptive_png(image.png_bytes())
+            && png.len() < image.png.len()
+        {
+            return Self {
+                png: png.into_boxed_slice(),
+            };
+        }
+        Self::from(image)
+    }
+
+    pub fn png_bytes(&self) -> &[u8] {
+        &self.png
+    }
+}
+
+fn adaptive_png(bytes: &[u8]) -> image::ImageResult<Vec<u8>> {
+    use image::ImageEncoder;
+    use image::codecs::png::{CompressionType, FilterType, PngEncoder};
+
+    let pixels = image::load_from_memory_with_format(bytes, image::ImageFormat::Png)?.into_rgba8();
+    let mut png = Vec::new();
+    PngEncoder::new_with_quality(&mut png, CompressionType::Fast, FilterType::Adaptive)
+        .write_image(
+            &pixels,
+            pixels.width(),
+            pixels.height(),
+            image::ExtendedColorType::Rgba8,
+        )?;
+    Ok(png)
+}
+
+impl From<NormalizedImage> for DisplayImage {
+    fn from(image: NormalizedImage) -> Self {
+        Self {
+            png: image.png.into_boxed_slice(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MediaError {
     EmptyInput,
