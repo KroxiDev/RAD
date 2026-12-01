@@ -41,7 +41,7 @@ RAD se distribuye como el paquete Arch `rust-action-deck`, construido para
 sudo pacman -U ./rust-action-deck-<version>-<pkgrel>-x86_64.pkg.tar.zst
 ```
 
-El editor, el runtime, la bandeja, la CLI y el actualizador ocupan **unos 41 MB** instalados.
+Tamaño instalado: **unos 41 MB** (editor, runtime, bandeja, CLI y actualizador).
 Los plugins se instalan aparte, desde el editor. Abre RAD desde el menú de
 aplicaciones y activa **Usar el Stream Deck con RAD** en Ajustes.
 

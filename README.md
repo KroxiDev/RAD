@@ -40,7 +40,7 @@ x86-64**. Download `rust-action-deck-<version>-<pkgrel>-x86_64.pkg.tar.zst` from
 sudo pacman -U ./rust-action-deck-<version>-<pkgrel>-x86_64.pkg.tar.zst
 ```
 
-The editor, runtime, tray, CLI and updater occupy **about 41 MB** installed. Plugins
+Installed size: **about 41 MB** (editor, runtime, tray, CLI and updater). Plugins
 are installed separately, from the editor. Open RAD from the applications menu and
 turn on **Use the Stream Deck with RAD** in Settings.
 
