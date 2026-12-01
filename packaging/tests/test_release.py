@@ -5,6 +5,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import shutil
 import tarfile
@@ -15,7 +16,11 @@ import importlib.util
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = json.loads((ROOT / "packaging/release.json").read_text())
-FILENAME = f"{SOURCE['package']}-{SOURCE['version']}-{SOURCE['pkgrel']}-x86_64.pkg.tar.zst"
+VERSION = f"{SOURCE['version']}-{SOURCE['pkgrel']}"
+FILENAME = f"{SOURCE['package']}-{VERSION}-x86_64.pkg.tar.zst"
+DEBUG_FILENAME = f"{SOURCE['package']}-debug-{VERSION}-x86_64.pkg.tar.zst"
+BINARIES = ("rad-cli", "rad-editor", "rad-launcher-helper", "rad-runtime", "rad-tray",
+            "rad-update-coordinator", "rad-update-installer")
 
 SPEC = importlib.util.spec_from_file_location("rad_release", ROOT / "packaging/release.py")
 TOOL = importlib.util.module_from_spec(SPEC)
@@ -35,6 +40,80 @@ def synthetic_package(directory, version=None, startdir=None):
             entry.size = len(buildinfo)
             archive.addfile(entry, io.BytesIO(buildinfo))
     return path
+
+
+def compile_binaries(directory):
+    directory.mkdir(parents=True)
+    for number, name in enumerate(BINARIES):
+        subprocess.run(["cc", "-x", "c", "-g0", "-Wl,--build-id", "-o", directory / name, "-"],
+                       input=f"int main(void) {{ return {number}; }}\n", text=True, check=True)
+
+
+def write_package_info(root, name, version, startdir):
+    (root / ".PKGINFO").write_text(f"pkgname = {name}\npkgver = {version}\narch = x86_64\n")
+    (root / ".BUILDINFO").write_text(f"format = 2\nstartdir = {startdir}\nbuilddir = /tmp/rad-package-fixture\n")
+    (root / ".MTREE").touch()
+
+
+def archive_package(package, tree):
+    subprocess.run(["bsdtar", "--zstd", "-cf", package, "-C", tree, ".PKGINFO", ".BUILDINFO",
+                    ".MTREE", "usr"], check=True)
+
+
+def package_checksums(*packages):
+    return "".join(f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n" for path in packages)
+
+
+def split_packages(dist, main, debug, defect=None):
+    startdir = "/tmp/rad-recipe-fixture"
+    write_package_info(main, SOURCE["package"], VERSION, startdir)
+    debug.mkdir()
+    write_package_info(debug, SOURCE["package"] + "-debug",
+                       "9.9.9-7" if defect == "wrong version" else VERSION,
+                       "/home/synthetic/checkout" if defect == "personal build path" else startdir)
+    binaries = main / "usr/lib/rad"
+    symbols = debug / "usr/lib/debug/usr/lib/rad"
+    symbols.mkdir(parents=True)
+    if defect == "repeated build ID":
+        shutil.copyfile(binaries / BINARIES[0], binaries / BINARIES[1])
+    for name in BINARIES:
+        binary = binaries / name
+        symbol = symbols / (name + ".debug")
+        subprocess.run(["objcopy", "--only-keep-debug", binary, symbol], check=True)
+        if defect != "unstripped" or name != BINARIES[0]:
+            subprocess.run(["strip", "--strip-unneeded", binary], check=True)
+        notes = subprocess.run(["readelf", "-n", binary], env={**os.environ, "LC_ALL": "C"},
+                               text=True, capture_output=True, check=True).stdout
+        build_id = re.search(r"Build ID: ([a-f0-9]+)", notes)[1]
+        link = debug / "usr/lib/debug/.build-id" / build_id[:2] / (build_id[2:] + ".debug")
+        link.parent.mkdir(parents=True, exist_ok=True)
+        if not link.is_symlink():
+            target = symbol
+            if defect == "wrong link" and name == BINARIES[0]:
+                target = symbols / (BINARIES[1] + ".debug")
+            link.symlink_to(os.path.relpath(target, link.parent))
+            link.with_suffix("").symlink_to(os.path.relpath(debug / "usr/lib/rad" / name, link.parent))
+    first, second = [symbols / (name + ".debug") for name in BINARIES[:2]]
+    if defect == "missing build ID":
+        subprocess.run(["objcopy", "--remove-section", ".note.gnu.build-id", binaries / BINARIES[0]], check=True)
+    if defect == "swapped symbols":
+        first_bytes = first.read_bytes()
+        first.write_bytes(second.read_bytes())
+        second.write_bytes(first_bytes)
+    if defect in (".debug_info", ".zdebug_info"):
+        subprocess.run(["objcopy", "--add-section", f"{defect}={main / '.PKGINFO'}", first], check=True)
+    sources = debug / "usr/src/debug" / SOURCE["package"]
+    sources.mkdir(parents=True)
+    if defect == "extra file":
+        (sources / "fixture.c").write_text("int fixture;")
+    for name in BINARIES:
+        subprocess.run(["objcopy", f"--add-gnu-debuglink={symbols / (name + '.debug')}", binaries / name], check=True)
+    if defect == "bad CRC":
+        with first.open("ab") as output:
+            output.write(b"changed")
+    archive_package(dist / FILENAME, main)
+    if defect != "missing debug":
+        archive_package(dist / DEBUG_FILENAME, debug)
 
 
 class ReleaseContract(unittest.TestCase):
@@ -71,8 +150,7 @@ class ReleaseContract(unittest.TestCase):
             base = Path(directory)
             binaries = base / "bin"
             binaries.mkdir()
-            names = {"rad-editor", "rad-runtime", "rad-launcher-helper", "rad-tray", "rad-cli",
-                     "rad-update-coordinator", "rad-update-installer"}
+            names = set(BINARIES)
             for name in names | {"plugin-integration-fixture", "rad-launcher-fixture"}:
                 (binaries / name).write_bytes(Path("/usr/bin/true").read_bytes())
             stage = base / "stage"
@@ -145,78 +223,104 @@ class ReleaseContract(unittest.TestCase):
             with self.subTest(host=host), self.assertRaisesRegex(ValueError, "build base"):
                 self.plan_for_host(host)
 
+    def build_fixture(self, repo, development=False, defect=None):
+        shutil.copytree(ROOT / "packaging", repo / "packaging")
+        for relative in ("LICENSE", "README.md", "README.es.md",
+                         "crates/rad-editor/assets/phosphor/LICENSE",
+                         "crates/rad-editor/assets/phosphor/SOURCE.json"):
+            destination = repo / relative
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / relative, destination)
+        (repo / ".gitignore").write_text("target/\n")
+        git_env = {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1",
+                   "GIT_AUTHOR_NAME": "Synthetic", "GIT_AUTHOR_EMAIL": "synthetic@example.invalid",
+                   "GIT_COMMITTER_NAME": "Synthetic", "GIT_COMMITTER_EMAIL": "synthetic@example.invalid"}
+        for args in (("init", "--quiet"), ("add", "."), ("commit", "--quiet", "-m", "fixture")):
+            subprocess.run(["git", *args], cwd=repo, env=git_env, check=True)
+
+        read_text, run = Path.read_text, subprocess.run
+
+        def fixture_read(path, *args, **kwargs):
+            if path == Path("/etc/os-release"):
+                return 'ID="omarchy"\nVERSION_ID="4.5.0"\n'
+            return read_text(path, *args, **kwargs)
+
+        def external_tools(args, **kwargs):
+            command = Path(args[0]).name
+            if command == "cargo" and args[1] == "build":
+                binaries = Path(kwargs["env"]["CARGO_TARGET_DIR"]) / "x86_64-unknown-linux-gnu/release"
+                compile_binaries(binaries)
+                output = ""
+            elif command == "cargo" and args[1] == "metadata":
+                output = '{"packages": []}'
+            elif command == "rustc":
+                manifest = json.loads((repo / "packaging/notices/manifest.json").read_text())
+                output = f"commit-hash: {manifest['groups']['rust-std']['revision']}\n"
+            elif command == "pacman":
+                output = "glibc 2.42-1\n"
+            elif command == "makepkg":
+                config = args[args.index("--config") + 1]
+                check = 'source "$1"; source "$2"; printf "%s\\n" "${COMPRESSZST[@]}" "$STRIP_SHARED" "${options[@]}"'
+                values = run(["bash", "-c", check, "bash", config, Path(kwargs["cwd"]) / "PKGBUILD"],
+                             capture_output=True, text=True, check=True)
+                self.assertEqual(values.stdout.splitlines(),
+                                 ["zstd", "-c", "-T1", "-19", "--long=26", "-", "--strip-unneeded", "strip", "debug"])
+                dist = Path(kwargs["env"]["PKGDEST"])
+                bundle = Path(kwargs["cwd"]) / f"rad-{SOURCE['version']}-{SOURCE['pkgrel']}.tar.zst"
+                with tempfile.TemporaryDirectory() as extracted:
+                    run(["/usr/bin/bsdtar", "-xf", str(bundle), "-C", extracted], check=True)
+                    split_packages(dist, Path(extracted) / "rad", Path(extracted) / "debug", defect)
+                output = ""
+            else:
+                return run(args, **kwargs)
+            return subprocess.CompletedProcess(args, 0, stdout=output, stderr="")
+
+        with (mock.patch.object(TOOL, "ROOT", repo),
+              mock.patch.object(Path, "read_text", fixture_read),
+              mock.patch.object(TOOL.subprocess, "run", external_tools),
+              mock.patch.object(TOOL.os, "geteuid", return_value=1000),
+              mock.patch.object(TOOL.platform, "machine", return_value="x86_64"),
+              mock.patch.dict(os.environ, {"CARGO_TARGET_DIR": str(repo / "target"),
+                                           "CARGO_HOME": str(repo / "target/cargo-home")}),
+              contextlib.redirect_stdout(io.StringIO())):
+            return TOOL.build(development=development)
+
+    def test_build_verifies_package_pair_before_writing_metadata_or_development_marker(self):
+        for defect in ("missing debug", "unstripped", "missing build ID", "repeated build ID",
+                       "swapped symbols", "bad CRC", "wrong version", "personal build path",
+                       ".debug_info", ".zdebug_info", "extra file", "wrong link"):
+            with self.subTest(defect=defect), tempfile.TemporaryDirectory() as directory:
+                repo = Path(directory)
+                with self.assertRaises(ValueError):
+                    self.build_fixture(repo, development=defect == "missing debug", defect=defect)
+                dist, = (repo / "target/dist").iterdir()
+                for marker in ("DEVELOPMENT-NOT-FOR-RELEASE", "rad-update.json", "SHA256SUMS"):
+                    self.assertFalse((dist / marker).exists())
+
+    def test_development_pair_has_its_marker_without_update_metadata(self):
+        with tempfile.TemporaryDirectory() as directory:
+            dist = self.build_fixture(Path(directory), development=True)
+            for name in (FILENAME, DEBUG_FILENAME, "DEVELOPMENT-NOT-FOR-RELEASE"):
+                self.assertTrue((dist / name).is_file())
+            for name in ("rad-update.json", "SHA256SUMS"):
+                self.assertFalse((dist / name).exists())
+
     def test_build_persists_real_host_and_compatible_identity_in_both_environment_files(self):
         with tempfile.TemporaryDirectory() as directory:
-            repo = Path(directory)
-            shutil.copytree(ROOT / "packaging", repo / "packaging")
-            for relative in ("LICENSE", "README.md", "README.es.md",
-                             "crates/rad-editor/assets/phosphor/LICENSE",
-                             "crates/rad-editor/assets/phosphor/SOURCE.json"):
-                destination = repo / relative
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(ROOT / relative, destination)
-            (repo / ".gitignore").write_text("target/\n")
-            git_env = {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1",
-                       "GIT_AUTHOR_NAME": "Synthetic", "GIT_AUTHOR_EMAIL": "synthetic@example.invalid",
-                       "GIT_COMMITTER_NAME": "Synthetic", "GIT_COMMITTER_EMAIL": "synthetic@example.invalid"}
-            for args in (("init", "--quiet"), ("add", "."), ("commit", "--quiet", "-m", "fixture")):
-                subprocess.run(["git", *args], cwd=repo, env=git_env, check=True)
-
-            read_text, run = Path.read_text, subprocess.run
-
-            def fixture_read(path, *args, **kwargs):
-                if path == Path("/etc/os-release"):
-                    return 'ID="omarchy"\nVERSION_ID="4.5.0"\n'
-                return read_text(path, *args, **kwargs)
-
-            def external_tools(args, **kwargs):
-                command = Path(args[0]).name
-                if command == "cargo" and args[1] == "build":
-                    binaries = Path(kwargs["env"]["CARGO_TARGET_DIR"]) / "x86_64-unknown-linux-gnu/release"
-                    binaries.mkdir(parents=True)
-                    for name in ("rad-editor", "rad-runtime", "rad-launcher-helper", "rad-tray",
-                                 "rad-cli", "rad-update-coordinator", "rad-update-installer"):
-                        shutil.copyfile("/usr/bin/true", binaries / name)
-                    output = ""
-                elif command == "cargo" and args[1] == "metadata":
-                    output = '{"packages": []}'
-                elif command == "rustc":
-                    manifest = json.loads((repo / "packaging/notices/manifest.json").read_text())
-                    output = f"commit-hash: {manifest['groups']['rust-std']['revision']}\n"
-                elif command == "pacman":
-                    output = "glibc 2.42-1\n"
-                elif command == "makepkg":
-                    dist = Path(kwargs["env"]["PKGDEST"])
-                    package = synthetic_package(dist, startdir="/tmp/rad-recipe-fixture")
-                    bundle = Path(kwargs["cwd"]) / f"rad-{SOURCE['version']}-{SOURCE['pkgrel']}.tar.zst"
-                    with tempfile.TemporaryDirectory() as extracted, tarfile.open(package, "a") as archive:
-                        run(["/usr/bin/bsdtar", "-xf", str(bundle), "-C", extracted], check=True)
-                        archive.add(Path(extracted) / "rad/usr", arcname="usr")
-                    output = ""
-                else:
-                    return run(args, **kwargs)
-                return subprocess.CompletedProcess(args, 0, stdout=output, stderr="")
-
-            with (mock.patch.object(TOOL, "ROOT", repo),
-                  mock.patch.object(Path, "read_text", fixture_read),
-                  mock.patch.object(TOOL.subprocess, "run", external_tools),
-                  mock.patch.object(TOOL.os, "geteuid", return_value=1000),
-                  mock.patch.object(TOOL.platform, "machine", return_value="x86_64"),
-                  mock.patch.dict(os.environ, {"CARGO_TARGET_DIR": str(repo / "target"),
-                                               "CARGO_HOME": str(repo / "target/cargo-home")}),
-                  contextlib.redirect_stdout(io.StringIO())):
-                dist = TOOL.build()
-
+            dist = self.build_fixture(Path(directory))
             embedded = "usr/share/doc/rust-action-deck/build-environment.txt"
             recorded = (dist / "build-environment.txt").read_text()
             self.assertEqual((dist / "rad" / embedded).read_text(), recorded)
-            with tarfile.open(dist / FILENAME) as package:
-                self.assertEqual(package.extractfile(embedded).read().decode(), recorded)
+            embedded_info = subprocess.run(["bsdtar", "-xOf", dist / FILENAME, embedded],
+                                           check=True, capture_output=True, text=True)
+            self.assertEqual(embedded_info.stdout, recorded)
             fields = dict(line.split("=", 1) for line in recorded.splitlines() if "=" in line)
             self.assertEqual(fields.get("build_base"), "omarchy-4.5.0")
             self.assertEqual(fields["base"], "omarchy-4.0.6")
             self.assertEqual(fields["development"], "false")
             self.assertEqual(json.loads((dist / "rad-update.json").read_text())["base"], "omarchy-4.0.6")
+            self.assertEqual((dist / "SHA256SUMS").read_text(),
+                             package_checksums(dist / FILENAME, dist / DEBUG_FILENAME))
 
     def test_embedded_fonts_preserve_their_individual_notices(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -320,14 +424,17 @@ class PublishContract(unittest.TestCase):
         self.commit = self.git("rev-parse", "HEAD")
         self.dist = self.base / "dist"
         self.dist.mkdir()
-        self.package = synthetic_package(self.dist)
+        main = self.base / "main-package"
+        compile_binaries(main / "usr/lib/rad")
+        split_packages(self.dist, main, self.base / "debug-package")
+        self.package = self.dist / FILENAME
+        self.debug = self.dist / DEBUG_FILENAME
         recorded = subprocess.run([
             "python3", str(self.repo / "packaging/release.py"), "metadata",
             "--package", str(self.package), "--commit", self.commit,
         ], text=True, capture_output=True, check=True).stdout
         (self.dist / "rad-update.json").write_text(recorded)
-        digest = json.loads(recorded)["sha256"]
-        (self.dist / "SHA256SUMS").write_text(f"{digest}  {FILENAME}\n")
+        (self.dist / "SHA256SUMS").write_text(package_checksums(self.package, self.debug))
 
     def git(self, *args, cwd=None):
         return subprocess.run(["git", *args], cwd=cwd or self.repo, env=self.env, check=True,
@@ -342,13 +449,13 @@ class PublishContract(unittest.TestCase):
         calls = [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
         return [call for call in calls if call[:2] == ["release", "create"]]
 
-    def test_creates_a_draft_titled_by_version_with_empty_notes_and_the_three_assets(self):
+    def test_creates_a_draft_titled_by_version_with_empty_notes_and_the_four_assets(self):
         result = self.publish()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.created(), [[
             "release", "create", TAG, "--repo", "KroxiDev/RAD", "--target", self.commit,
             "--title", f"RAD {SOURCE['version']}-{SOURCE['pkgrel']}", "--notes", "", "--draft",
-            str(self.package), str(self.dist / "rad-update.json"), str(self.dist / "SHA256SUMS"),
+            str(self.package), str(self.debug), str(self.dist / "rad-update.json"), str(self.dist / "SHA256SUMS"),
         ]])
 
     def test_publish_flag_makes_it_visible_to_update_rad_at_once(self):
@@ -389,6 +496,29 @@ class PublishContract(unittest.TestCase):
         self.assertNotEqual(development.returncode, 0)
         self.assertIn("development", development.stderr.lower())
         self.assertFalse(self.log.exists(), "GitHub must not be contacted for an invalid artifact")
+
+    def test_refuses_missing_altered_or_mismatched_symbols_before_contacting_github(self):
+        self.debug.unlink()
+        self.assertNotEqual(self.publish().returncode, 0)
+
+        tree = self.base / "debug-package"
+        (tree / ".MTREE").write_bytes(b"altered metadata")
+        archive_package(self.debug, tree)
+        self.assertNotEqual(self.publish().returncode, 0)
+
+        symbols = tree / "usr/lib/debug/usr/lib/rad"
+        shutil.copyfile(symbols / "rad-editor.debug", symbols / "rad-cli.debug")
+        archive_package(self.debug, tree)
+        (self.dist / "SHA256SUMS").write_text(package_checksums(self.package, self.debug))
+        self.assertNotEqual(self.publish().returncode, 0)
+        self.assertFalse(self.log.exists(), "GitHub must not be contacted for an invalid artifact")
+
+    def test_refuses_missing_or_reordered_checksums_before_contacting_github(self):
+        for packages in ((self.package,), (self.debug, self.package)):
+            with self.subTest(order=[p.name for p in packages]):
+                (self.dist / "SHA256SUMS").write_text(package_checksums(*packages))
+                self.assertNotEqual(self.publish().returncode, 0)
+                self.assertFalse(self.log.exists())
 
 
 if __name__ == "__main__":
