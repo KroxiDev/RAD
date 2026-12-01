@@ -188,12 +188,13 @@ bypass de origen ni release ficticia.
 
 Publicar requiere un encargo separado y un artefacto verificado. La release debe
 ser estable de verdad, no una beta remarcada para hacerla visible al actualizador.
-El tag se deriva de `release.json`. Los cuatro archivos de la release cumplen estas funciones.
+El tag se deriva de `release.json`. Subir exactamente estos cuatro archivos y no
+adjuntar paquetes ambiguos con el mismo nombre:
 
 1. `rust-action-deck-<version>-<pkgrel>-x86_64.pkg.tar.zst`, el paquete que se instala.
 2. `rust-action-deck-debug-<version>-<pkgrel>-x86_64.pkg.tar.zst`, con los símbolos de esa compilación.
 3. `rad-update.json`, que describe solo el paquete principal.
-4. `SHA256SUMS`, con el SHA-256 del paquete principal en la primera línea y el del paquete de símbolos en la segunda.
+4. `SHA256SUMS`, con el SHA-256 del paquete principal en la primera línea y el del paquete de símbolos en la segunda. Es una ayuda de inspección, no una firma independiente.
 
 El actualizador solo usa el paquete principal y su metadata. El paquete de
 símbolos se descarga por separado para diagnóstico.
