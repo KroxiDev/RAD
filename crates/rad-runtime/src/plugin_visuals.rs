@@ -615,6 +615,9 @@ mod text_style_tests {
     use super::*;
     use rad_core::{configuration::*, identity::*};
     fn fixture(appearance: Appearance) -> (Authority, Visuals, ShortId) {
+        fixture_with_states(appearance, json!([]))
+    }
+    fn fixture_with_states(appearance: Appearance, states: Value) -> (Authority, Visuals, ShortId) {
         let c = Configuration::prepare_new(&IdentityRegistry::new(77).unwrap()).unwrap();
         let c = c
             .configuration()
@@ -655,7 +658,7 @@ mod text_style_tests {
             )
             .unwrap();
         let mut actor = Authority::new(c, 1, std::num::NonZeroU128::new(1).unwrap());
-        let manifest=serde_json::from_value(json!({"contract":1,"capabilities":["visual_freshness","visual_states"],"id":"fixture","version":{"major":1,"minor":0,"patch":0},"host_min":1,"host_max":1,"targets":["x86_64-unknown-linux-gnu"],"actions":[],"visuals":[{"id":"mute","label":"Mute","schema":{"version":1,"fields":[]},"credential_slots":[],"states":[]}]})).unwrap();
+        let manifest=serde_json::from_value(json!({"contract":1,"capabilities":["visual_freshness","visual_states"],"id":"fixture","version":{"major":1,"minor":0,"patch":0},"host_min":1,"host_max":1,"targets":["x86_64-unknown-linux-gnu"],"actions":[],"visuals":[{"id":"mute","label":"Mute","schema":{"version":1,"fields":[]},"credential_slots":[],"states":states}]})).unwrap();
         actor
             .register_plugin(manifest, "x86_64-unknown-linux-gnu")
             .unwrap();
@@ -673,6 +676,22 @@ mod text_style_tests {
         let resolved = visuals.resolved(&actor, id);
         assert_eq!(resolved.text, "");
         assert_eq!(resolved.position, TextPosition::Hidden);
+    }
+    #[test]
+    fn state_icon_keeps_its_pixels_in_fewer_bytes() {
+        let png = include_bytes!("../../../plugins/audio/icons/microphone-muted.png");
+        let icon: String = png.iter().map(|byte| format!("{byte:02x}")).collect();
+        let (_, visuals, id) = fixture_with_states(
+            Appearance::default(),
+            json!([
+                {"id": "muted", "label": "Muted", "icon": icon},
+                {"id": "unmuted", "label": "Unmuted", "icon": icon}
+            ]),
+        );
+        let original = rad_media::normalize(png).unwrap();
+        let shown = visuals.image(id).unwrap();
+        assert_eq!(rad_media::normalize(shown.png_bytes()).unwrap(), original);
+        assert!(shown.png_bytes().len() < original.png_bytes().len());
     }
     #[test]
     fn hidden_suppresses_plugin_text() {
