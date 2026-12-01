@@ -76,9 +76,10 @@ aplica en su próximo arranque.
 
 ## Construir sin instalar ni publicar
 
-Prerequisitos: caché Cargo y lockfiles completos, toolchain compatible, herramientas
-de construcción Arch (`makepkg`, `fakeroot`, `bsdtar`, `tar`, `zstd`, `readelf`),
-Python 3 y dependencias de compilación del workspace. No se descargan o instalan
+Se requieren caché Cargo y lockfiles completos, toolchain compatible, herramientas
+de construcción Arch (`makepkg`, `fakeroot`, `bsdtar`, `tar`, `zstd`, `readelf`,
+`objcopy`, `strip` y `debugedit`), Python 3 y dependencias de compilación del workspace.
+`debugedit` forma parte de `base-devel`. No se descargan o instalan
 herramientas por este procedimiento. El entorno debe ser Omarchy 4.0.6 o 4.5.0
 x86_64; cualquier otra base se rechaza.
 Usar un entorno de construcción limpio para una release; revisar también los
@@ -97,9 +98,11 @@ features de producción y binarios explícitos; excluye ejemplos, fixtures, cach
 con versiones y checksums reales; `makepkg` trabaja sobre un bundle local, sin
 `--syncdeps`. No toca ramas, tags, remotos o releases.
 
-Los resultados quedan en una carpeta nueva bajo `target/dist/`: paquete
-`.pkg.tar.zst`, `rad-update.json`, `SHA256SUMS`, receta, bundle y entorno de
-construcción. No sobrescribe una entrega anterior. El mínimo glibc se obtiene de
+Los resultados quedan en una carpeta nueva bajo `target/dist/`. El build de producción
+genera el paquete principal, su paquete de símbolos `rust-action-deck-debug`,
+`rad-update.json` y `SHA256SUMS`. También conserva la receta, el bundle con los
+ejecutables originales y el entorno de construcción. makepkg separa los símbolos
+y comprime ambos paquetes con `zstd -T1 -19 --long=26`. El mínimo glibc se obtiene de
 los símbolos ELF de **ese** build, no de una suposición sobre Omarchy.
 Los [notices recuperados](notices/README.md) tienen procedencia y hashes fijados
 por revisión. El build los usa solo para la versión y commit correspondientes;
@@ -137,12 +140,14 @@ python3 packaging/release.py publish --publish  # Igual, pero la publica en el a
 
 Antes de construir y otra vez antes de crear la release comprueba que el checkout
 es exactamente el `main` remoto vigente y que la versión no tiene tag ni release,
-tampoco en borrador. Construye con el procedimiento de producción, vuelve a validar
-el paquete contra `rad-update.json` y `SHA256SUMS`, y crea `RAD <version>-<pkgrel>`
-con descripción vacía, el tag canónico sobre ese commit y los tres archivos. Un
+tampoco en borrador. Construye con el procedimiento de producción, comprueba que
+los símbolos corresponden a los siete ejecutables y contrasta ambos paquetes con
+`SHA256SUMS` y el principal con `rad-update.json`. Crea `RAD <version>-<pkgrel>`
+con descripción vacía, el tag canónico sobre ese commit y los cuatro archivos. Un
 borrador no aparece en Actualizar RAD hasta publicarlo en GitHub. Si la build
 terminó pero la creación falló, `--dist <directorio de target/dist>` reutiliza esa
-misma build. Una build de desarrollo nunca se publica.
+misma build. Con `--dist`, los símbolos ausentes, alterados o de otra
+compilación se rechazan antes de contactar con GitHub. Una build de desarrollo nunca se publica.
 
 ## Preparar la primera publicación
 
@@ -183,9 +188,15 @@ bypass de origen ni release ficticia.
 
 Publicar requiere un encargo separado y un artefacto verificado. La release debe
 ser estable de verdad, no una beta remarcada para hacerla visible al actualizador.
-Subir exactamente el paquete y su `rad-update.json`; el tag es el derivado de la
-misma fuente. `SHA256SUMS` es una ayuda de inspección, no una firma independiente.
-No adjuntar paquetes ambiguos con el mismo nombre.
+El tag se deriva de `release.json`. Los cuatro archivos de la release cumplen estas funciones.
+
+1. `rust-action-deck-<version>-<pkgrel>-x86_64.pkg.tar.zst`, el paquete que se instala.
+2. `rust-action-deck-debug-<version>-<pkgrel>-x86_64.pkg.tar.zst`, con los símbolos de esa compilación.
+3. `rad-update.json`, que describe solo el paquete principal.
+4. `SHA256SUMS`, con el SHA-256 del paquete principal en la primera línea y el del paquete de símbolos en la segunda.
+
+El actualizador solo usa el paquete principal y su metadata. El paquete de
+símbolos se descarga por separado para diagnóstico.
 
 La metadata de esquema 1 tiene exactamente estos campos:
 
@@ -202,6 +213,25 @@ cliente consulta el origen fijo `KroxiDev/RAD`, enumera páginas y compara con
 una respuesta malformada o un asset ausente/ambiguo producen error, no «al día».
 Los límites concretos de red y representación están en
 [`rad-update`](../crates/rad-update/src/lib.rs).
+
+### Diagnosticar un core con GDB
+
+Sin los símbolos, una traza puede mostrar `??` en lugar del nombre de una función
+de RAD. Descargar el paquete principal y el de símbolos de la misma release que
+el ejecutable que produjo el core. En el directorio de descarga, sustituir
+`version`, `ejecutable` y `core` por los valores del caso. Estos comandos extraen
+ambos paquetes en una carpeta privada nueva y abren el core sin descargar símbolos.
+
+```bash
+version='<version>-<pkgrel>'
+ejecutable='rad-runtime'
+core='/ruta/al/core'
+carpeta=$(mktemp -d)
+bsdtar -xf "rust-action-deck-${version}-x86_64.pkg.tar.zst" -C "$carpeta" usr
+bsdtar -xf "rust-action-deck-debug-${version}-x86_64.pkg.tar.zst" -C "$carpeta" usr
+gdb -iex 'set debuginfod enabled off' -iex "set debug-file-directory $carpeta/usr/lib/debug" \
+    "$carpeta/usr/lib/rad/$ejecutable" "$core"
+```
 
 ### Confianza inicial
 

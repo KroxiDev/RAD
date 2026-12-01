@@ -15,6 +15,9 @@ import platform
 import tempfile
 import fcntl
 import shlex
+import tarfile
+import zlib
+from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = "KroxiDev/RAD"
@@ -32,21 +35,22 @@ def release_source():
     return source
 
 
-def filename(source):
-    return f"{source['package']}-{source['version']}-{source['pkgrel']}-{source['architecture']}.pkg.tar.zst"
+def filename(source, debug=False):
+    name = source["package"] + ("-debug" if debug else "")
+    return f"{name}-{source['version']}-{source['pkgrel']}-{source['architecture']}.pkg.tar.zst"
 
 
-def metadata(package, commit):
-    source = release_source()
-    if not re.fullmatch(r"[a-f0-9]{40}", commit):
-        raise ValueError("commit must be a full lowercase SHA-1 revision")
-    if package.name != filename(source) or package.is_symlink() or not package.is_file():
+def validate_package_identity(package, source, debug=False):
+    if package.name != filename(source, debug) or package.is_symlink() or not package.is_file():
         raise ValueError("package path does not name the expected regular package")
     size = package.stat().st_size
     if not 0 < size <= 536870912:
         raise ValueError("package size is outside the update contract")
-    info = subprocess.run(["/usr/bin/bsdtar", "-xOf", str(package), ".PKGINFO"],
-                          check=True, capture_output=True, timeout=15).stdout
+    result = subprocess.run(["/usr/bin/bsdtar", "-xOf", str(package), ".PKGINFO"],
+                            capture_output=True, timeout=15)
+    if result.returncode:
+        raise ValueError(f"cannot read package identity: {package.name}")
+    info = result.stdout
     if len(info) > 65536:
         raise ValueError("package identity exceeds limit")
     fields = {}
@@ -54,7 +58,7 @@ def metadata(package, commit):
         if " = " in line:
             key, value = line.split(" = ", 1)
             fields.setdefault(key, []).append(value)
-    expected = {"pkgname": source["package"],
+    expected = {"pkgname": source["package"] + ("-debug" if debug else ""),
                 "pkgver": f"{source['version']}-{source['pkgrel']}",
                 "arch": source["architecture"]}
     if any(fields.get(key) != [value] for key, value in expected.items()):
@@ -71,14 +75,137 @@ def metadata(package, commit):
             if key in ("builddir", "startdir") and not value.startswith(
                     ("/tmp/rad-package-", "/tmp/rad-recipe-", "/build/")):
                 raise ValueError("package build directories must be neutral, without personal checkout paths")
-    with package.open("rb") as stream:
-        digest = hashlib.file_digest(stream, "sha256").hexdigest()
-    return {**source, "file": package.name, "size": size, "sha256": digest, "commit": commit}
+    return size
+
+
+def sha256(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def metadata(package, commit):
+    source = release_source()
+    if not re.fullmatch(r"[a-f0-9]{40}", commit):
+        raise ValueError("commit must be a full lowercase SHA-1 revision")
+    size = validate_package_identity(package, source)
+    return {**source, "file": package.name, "size": size, "sha256": sha256(package), "commit": commit}
 
 
 
 BINARIES = ("rad-editor", "rad-runtime", "rad-launcher-helper", "rad-tray", "rad-cli",
             "rad-update-coordinator", "rad-update-installer")
+
+
+@contextlib.contextmanager
+def read_package_archive(package):
+    with (subprocess.Popen(["zstd", "-dc", "--", package], stdout=subprocess.PIPE) as decoder,
+          decoder.stdout as stream):
+        try:
+            with tarfile.open(fileobj=stream, mode="r|") as archive:
+                yield archive
+        except tarfile.TarError as error:
+            raise ValueError(f"invalid package archive: {package.name}") from error
+        while stream.read(65536):
+            pass
+        if decoder.wait():
+            raise ValueError(f"cannot decompress package: {package.name}")
+
+
+def copy_symbol_inputs(package, directory, *, debug):
+    prefix = "usr/lib/debug/usr/lib/rad/" if debug else "usr/lib/rad/"
+    names = [name + ".debug" if debug else name for name in BINARIES]
+    expected = {prefix + name: directory / name for name in names}
+    seen = set()
+    links = {}
+    with read_package_archive(package) as archive:
+        for entry in archive:
+            path = Path(entry.name)
+            if (path.as_posix() != entry.name or path.is_absolute() or ".." in path.parts
+                    or entry.name in seen):
+                raise ValueError(f"ambiguous package entry: {entry.name}")
+            seen.add(entry.name)
+            if entry.name in expected or entry.name in (".BUILDINFO", ".PKGINFO", ".MTREE"):
+                if not entry.isfile():
+                    raise ValueError(f"expected regular file in {package.name}: {entry.name}")
+                if entry.name in expected:
+                    with expected[entry.name].open("xb") as output:
+                        shutil.copyfileobj(archive.extractfile(entry), output)
+            elif debug and entry.issym():
+                links[entry.name] = entry.linkname
+            elif entry.name.startswith(prefix) or (not entry.isdir() and
+                    (debug or entry.name in ("usr", "usr/lib", "usr/lib/rad"))):
+                raise ValueError(f"unexpected entry in {package.name}: {entry.name}")
+    if not (expected.keys() | {".PKGINFO", ".BUILDINFO"}) <= seen:
+        raise ValueError(f"missing entries in {package.name}")
+    return links
+
+
+class ElfSection(NamedTuple):
+    kind: str
+    offset: int
+    size: int
+    entry_size: int
+
+
+def inspect_elf(path):
+    result = subprocess.run(["readelf", "-WSn", path], env={**os.environ, "LC_ALL": "C"},
+                            capture_output=True, text=True, errors="replace", timeout=15)
+    ids = re.findall(r"\bBuild ID: ([0-9a-f]+)$", result.stdout, re.M)
+    if result.returncode or len(ids) != 1:
+        raise ValueError(f"expected one ELF build ID: {path.name}")
+    sections = {}
+    for name, kind, offset, size, entry_size in re.findall(
+            r"^\s*\[\s*\d+\]\s+(\S+)\s+(\S+)\s+[0-9a-f]+\s+([0-9a-f]+)\s+([0-9a-f]+)\s+([0-9a-f]+)\b",
+            result.stdout, re.M):
+        sections[name] = ElfSection(kind, int(offset, 16), int(size, 16), int(entry_size, 16))
+    return ids[0], sections
+
+
+def verify_symbol_pair(binary, symbols):
+    build_id, sections = inspect_elf(binary)
+    debug_id, debug_sections = inspect_elf(symbols)
+    if build_id != debug_id or ".symtab" in sections:
+        raise ValueError(f"mismatched symbols or unstripped executable: {binary.name}")
+    symtab = debug_sections.get(".symtab")
+    if not symtab or symtab.kind != "SYMTAB" or not symtab.size > symtab.entry_size > 0:
+        raise ValueError(f"missing or empty symbol table: {symbols.name}")
+    if any(name.startswith((".debug_", ".zdebug_")) for name in debug_sections):
+        raise ValueError(f"unexpected DWARF sections: {symbols.name}")
+    name = symbols.name.encode() + b"\0"
+    expected = name + bytes(-len(name) % 4) + struct.pack("<I", zlib.crc32(symbols.read_bytes()))
+    link = sections.get(".gnu_debuglink")
+    if not link or link.kind != "PROGBITS" or link.size != len(expected):
+        raise ValueError(f"invalid .gnu_debuglink: {binary.name}")
+    with binary.open("rb") as stream:
+        stream.seek(link.offset)
+        if stream.read(link.size) != expected:
+            raise ValueError(f"incorrect debuglink name or CRC: {binary.name}")
+    return build_id
+
+
+def verify_symbols(package, debug_package, commit):
+    document = metadata(package, commit)
+    validate_package_identity(debug_package, document, debug=True)
+    with tempfile.TemporaryDirectory() as work:
+        directory = Path(work)
+        copy_symbol_inputs(package, directory, debug=False)
+        links = copy_symbol_inputs(debug_package, directory, debug=True)
+        ids = set()
+        for name in BINARIES:
+            build_id = verify_symbol_pair(directory / name, directory / (name + ".debug"))
+            if build_id in ids:
+                raise ValueError(f"duplicate ELF build ID: {name}")
+            ids.add(build_id)
+            link = f"usr/lib/debug/.build-id/{build_id[:2]}/{build_id[2:]}"
+            binary = "usr/lib/rad/" + name
+            debug_target = os.path.relpath("usr/lib/debug/" + binary + ".debug", Path(link).parent)
+            binary_target = os.path.relpath(binary, Path(link).parent)
+            if (links.pop(link + ".debug", None) != debug_target
+                    or links.pop(link, binary_target) != binary_target):
+                raise ValueError(f"invalid build ID link: {name}")
+        if links:
+            raise ValueError(f"unexpected debug package link: {next(iter(links))}")
+    return document
 
 
 def stage(binary_dir, output):
@@ -297,8 +424,7 @@ def build(development=False, plan=False, reuse_build=False):
     bundle = directory / f"rad-{source['version']}-{source['pkgrel']}.tar.zst"
     run("tar", "--sort=name", f"--mtime=@{epoch}", "--owner=0", "--group=0", "--numeric-owner",
         "-I", "zstd -T1 -19", "-cf", str(bundle), "-C", str(directory), "rad", env=env)
-    with bundle.open("rb") as stream:
-        bundle_digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    bundle_digest = sha256(bundle)
     recipe = (ROOT / "packaging/arch/PKGBUILD.in").read_text()
     values = {"PACKAGE": source["package"], "VERSION": source["version"], "PKGREL": str(source["pkgrel"]),
               "GLIBC_MIN": glibc_min(tree / "usr/lib/rad"), "BUNDLE_SHA256": bundle_digest}
@@ -321,18 +447,20 @@ def build(development=False, plan=False, reuse_build=False):
                      "SRCDEST": str(directory / "sources"), "SRCPKGDEST": str(directory),
                      "LOGDEST": str(directory)}
         configuration.write_text("source /etc/makepkg.conf\n" + "".join(
-            f"{key}={shlex.quote(value)}\n" for key, value in overrides.items()))
+            f"{key}={shlex.quote(value)}\n" for key, value in overrides.items())
+            + 'COMPRESSZST=(zstd -c -T1 -19 --long=26 -)\nSTRIP_SHARED="--strip-unneeded"\n')
         subprocess.run(["/usr/bin/makepkg", "--config", str(configuration),
                         "--noconfirm", "--nosign", "--cleanbuild"], cwd=neutral,
                        env=makepkg_environment(make_env, overrides), check=True)
     package = directory / filename(source)
-    document = metadata(package, commit)
+    debug_package = directory / filename(source, debug=True)
+    document = verify_symbols(package, debug_package, commit)
     (directory / "build-environment.txt").write_text(info)
     if not development:
         if git("status", "--porcelain", "--untracked-files=normal") or git("rev-parse", "HEAD") != commit:
             raise ValueError("source changed during build; package is not a release artifact")
         (directory / "rad-update.json").write_text(json.dumps(document, indent=2) + "\n")
-        (directory / "SHA256SUMS").write_text(f"{document['sha256']}  {package.name}\n")
+        (directory / "SHA256SUMS").write_text(package_checksums(document, debug_package))
     else:
         (directory / "DEVELOPMENT-NOT-FOR-RELEASE").write_text(
             "Local behavior check only. No update metadata is emitted. Do not upload as an official stable release.\n")
@@ -341,18 +469,24 @@ def build(development=False, plan=False, reuse_build=False):
     return directory
 
 
+def package_checksums(document, debug_package):
+    return f"{document['sha256']}  {document['file']}\n{sha256(debug_package)}  {debug_package.name}\n"
+
+
 def release_assets(directory):
     """The verified files of a production build, still matching the metadata it recorded."""
     if (directory / "DEVELOPMENT-NOT-FOR-RELEASE").exists():
         raise ValueError("development builds are never published")
-    package = directory / filename(release_source())
+    source = release_source()
+    package = directory / filename(source)
+    debug_package = directory / filename(source, debug=True)
     recorded = json.loads((directory / "rad-update.json").read_text())
-    if metadata(package, recorded.get("commit", "")) != recorded:
+    if verify_symbols(package, debug_package, recorded.get("commit", "")) != recorded:
         raise ValueError("the package no longer matches its rad-update.json")
     sums = directory / "SHA256SUMS"
-    if sums.is_symlink() or sums.read_text() != f"{recorded['sha256']}  {package.name}\n":
-        raise ValueError("SHA256SUMS does not match the package")
-    return recorded["commit"], [package, directory / "rad-update.json", sums]
+    if sums.is_symlink() or sums.read_bytes() != package_checksums(recorded, debug_package).encode():
+        raise ValueError("SHA256SUMS does not match the packages")
+    return recorded["commit"], [package, debug_package, directory / "rad-update.json", sums]
 
 
 def check_publishable(commit, tag):
@@ -371,7 +505,7 @@ def check_publishable(commit, tag):
 
 
 def publish(directory=None, draft=True, plan=False):
-    """Create the GitHub release of the current main with the three files the updater reads."""
+    """Create the GitHub release of the current main with its verified packages and metadata."""
     source = release_source()
     version = f"{source['version']}-{source['pkgrel']}"
     tag = f"v{version}"
