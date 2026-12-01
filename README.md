@@ -33,14 +33,14 @@ Screenshots use a demo configuration.
 ## Install
 
 RAD ships as the Arch package `rust-action-deck`, built for **Omarchy 4.0.6
-x86-64**. Download the `.pkg.tar.zst` file from the
+x86-64**. Download `rust-action-deck-<version>-<pkgrel>-x86_64.pkg.tar.zst` from the
 [latest release](https://github.com/KroxiDev/RAD/releases/latest) and install it:
 
 ```bash
 sudo pacman -U ./rust-action-deck-<version>-<pkgrel>-x86_64.pkg.tar.zst
 ```
 
-Installed size: **about 50 MB** (editor, runtime, tray, CLI and updater). Plugins
+Installed size: **about 39 MB** (editor, runtime, tray, CLI and updater). Plugins
 are installed separately, from the editor. Open RAD from the applications menu and
 turn on **Use the Stream Deck with RAD** in Settings.
 

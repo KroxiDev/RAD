@@ -1,5 +1,10 @@
+mod png_thumbnail;
 mod source;
 pub use source::{MediaEntry, MediaReadError, MediaSource};
+
+const MAX_SIDE: u32 = 2048;
+const THUMBNAIL_SIDE: u32 = 256;
+const DECODER_BYTES: usize = 64 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NormalizedImage {
@@ -27,6 +32,53 @@ impl NormalizedImage {
         (self.width, self.height)
     }
 }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DisplayImage {
+    png: Box<[u8]>,
+}
+
+impl DisplayImage {
+    pub fn compact(image: NormalizedImage) -> Self {
+        if let Ok(png) = adaptive_png(image.png_bytes())
+            && png.len() < image.png.len()
+        {
+            return Self {
+                png: png.into_boxed_slice(),
+            };
+        }
+        Self::from(image)
+    }
+
+    pub fn png_bytes(&self) -> &[u8] {
+        &self.png
+    }
+}
+
+fn adaptive_png(bytes: &[u8]) -> image::ImageResult<Vec<u8>> {
+    use image::ImageEncoder;
+    use image::codecs::png::{CompressionType, FilterType, PngEncoder};
+
+    let pixels = image::load_from_memory_with_format(bytes, image::ImageFormat::Png)?.into_rgba8();
+    let mut png = Vec::new();
+    PngEncoder::new_with_quality(&mut png, CompressionType::Fast, FilterType::Adaptive)
+        .write_image(
+            &pixels,
+            pixels.width(),
+            pixels.height(),
+            image::ExtendedColorType::Rgba8,
+        )?;
+    Ok(png)
+}
+
+impl From<NormalizedImage> for DisplayImage {
+    fn from(image: NormalizedImage) -> Self {
+        Self {
+            png: image.png.into_boxed_slice(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MediaError {
     EmptyInput,
@@ -41,7 +93,6 @@ pub enum MediaError {
     NotNormalized,
 }
 pub fn normalize(input: &[u8]) -> Result<NormalizedImage, MediaError> {
-    use image::ImageEncoder;
     if input.len() > 8 * 1024 * 1024 {
         return Err(MediaError::InputTooLarge);
     }
@@ -54,22 +105,29 @@ pub fn normalize(input: &[u8]) -> Result<NormalizedImage, MediaError> {
     }
     if format == image::ImageFormat::Png {
         check_static_png(input)?;
+        if let Some(thumbnail) = png_thumbnail::by_strips(input)? {
+            return encode_rgba(thumbnail);
+        }
     } else {
         check_single_jpeg(input)?;
     }
     let mut reader = image::ImageReader::with_format(std::io::Cursor::new(input), format);
     let mut limits = image::Limits::default();
-    limits.max_image_width = Some(2048);
-    limits.max_image_height = Some(2048);
-    limits.max_alloc = Some(64 * 1024 * 1024);
+    limits.max_image_width = Some(MAX_SIDE);
+    limits.max_image_height = Some(MAX_SIDE);
+    limits.max_alloc = Some(DECODER_BYTES as u64);
     reader.limits(limits);
     let decoded = reader.decode().map_err(decode_error)?;
-    let decoded = if decoded.width() > 256 || decoded.height() > 256 {
-        decoded.thumbnail(256, 256)
+    let decoded = if decoded.width() > THUMBNAIL_SIDE || decoded.height() > THUMBNAIL_SIDE {
+        decoded.thumbnail(THUMBNAIL_SIDE, THUMBNAIL_SIDE)
     } else {
         decoded
     };
-    let rgba = decoded.to_rgba8();
+    encode_rgba(decoded.to_rgba8())
+}
+
+fn encode_rgba(rgba: image::RgbaImage) -> Result<NormalizedImage, MediaError> {
+    use image::ImageEncoder;
     let (width, height) = rgba.dimensions();
     let mut png = Vec::new();
     image::codecs::png::PngEncoder::new_with_quality(

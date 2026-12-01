@@ -1,6 +1,7 @@
 //! Visible-folder subscriptions and one bounded PNG/JPEG decoder, independent of execution.
 use rad_authority::{Authority, Visible};
 use rad_core::{configuration::Origin, identity::ShortId};
+use rad_media::DisplayImage;
 use rad_plugin_contract::{Correlation, VisualContent, VisualState};
 use rad_plugin_host::Host;
 use serde_json::{Value, json};
@@ -55,7 +56,7 @@ pub(crate) struct Visuals {
 struct SelectionIcons {
     selection: u64,
     definitions: BTreeMap<String, Vec<rad_plugin_contract::VisualStateDefinition>>,
-    images: BTreeMap<(String, String), Arc<rad_media::NormalizedImage>>,
+    images: BTreeMap<(String, String), Arc<DisplayImage>>,
 }
 struct Entry {
     selection: Option<u64>,
@@ -71,7 +72,7 @@ struct Entry {
     image_revision: u64,
     image_waiting: bool,
     pending: Option<String>,
-    image: Option<Arc<rad_media::NormalizedImage>>,
+    image: Option<Arc<DisplayImage>>,
     invalid_image: bool,
 }
 struct Decode {
@@ -82,7 +83,7 @@ struct Decode {
 struct Decoded {
     id: ShortId,
     revision: u64,
-    image: Option<Arc<rad_media::NormalizedImage>>,
+    image: Option<Arc<DisplayImage>>,
 }
 impl Visuals {
     pub fn new(wake: Arc<dyn Fn() + Send + Sync>) -> Self {
@@ -92,7 +93,7 @@ impl Visuals {
             .name("rad-plugin-images".into())
             .spawn(move || {
                 while let Ok(job) = jobs.recv() {
-                    let image = decode(&job.hex).map(Arc::new);
+                    let image = decode(&job.hex).map(|image| Arc::new(DisplayImage::from(image)));
                     if results
                         .send(Decoded {
                             id: job.id,
@@ -132,7 +133,10 @@ impl Visuals {
             for visual in &manifest.visuals {
                 for state in &visual.states {
                     if let Some(image) = state.icon.as_deref().and_then(decode) {
-                        images.insert((visual.id.clone(), state.id.clone()), Arc::new(image));
+                        images.insert(
+                            (visual.id.clone(), state.id.clone()),
+                            Arc::new(DisplayImage::compact(image)),
+                        );
                     }
                 }
             }
@@ -401,7 +405,7 @@ impl Visuals {
             .and_then(|id| states.iter().find(|s| s.id == id))
             .or_else(|| states.get(1))
     }
-    pub fn image(&self, id: ShortId) -> Option<Arc<rad_media::NormalizedImage>> {
+    pub fn image(&self, id: ShortId) -> Option<Arc<DisplayImage>> {
         let entry = self.entries.get(&id)?;
         self.selected_state(id)
             .and_then(|state| {
@@ -611,6 +615,9 @@ mod text_style_tests {
     use super::*;
     use rad_core::{configuration::*, identity::*};
     fn fixture(appearance: Appearance) -> (Authority, Visuals, ShortId) {
+        fixture_with_states(appearance, json!([]))
+    }
+    fn fixture_with_states(appearance: Appearance, states: Value) -> (Authority, Visuals, ShortId) {
         let c = Configuration::prepare_new(&IdentityRegistry::new(77).unwrap()).unwrap();
         let c = c
             .configuration()
@@ -651,7 +658,7 @@ mod text_style_tests {
             )
             .unwrap();
         let mut actor = Authority::new(c, 1, std::num::NonZeroU128::new(1).unwrap());
-        let manifest=serde_json::from_value(json!({"contract":1,"capabilities":["visual_freshness","visual_states"],"id":"fixture","version":{"major":1,"minor":0,"patch":0},"host_min":1,"host_max":1,"targets":["x86_64-unknown-linux-gnu"],"actions":[],"visuals":[{"id":"mute","label":"Mute","schema":{"version":1,"fields":[]},"credential_slots":[],"states":[]}]})).unwrap();
+        let manifest=serde_json::from_value(json!({"contract":1,"capabilities":["visual_freshness","visual_states"],"id":"fixture","version":{"major":1,"minor":0,"patch":0},"host_min":1,"host_max":1,"targets":["x86_64-unknown-linux-gnu"],"actions":[],"visuals":[{"id":"mute","label":"Mute","schema":{"version":1,"fields":[]},"credential_slots":[],"states":states}]})).unwrap();
         actor
             .register_plugin(manifest, "x86_64-unknown-linux-gnu")
             .unwrap();
@@ -663,11 +670,28 @@ mod text_style_tests {
     fn plugin_picture_without_text_hides_name() {
         let (actor, mut visuals, id) = fixture(Appearance::default());
         let png = include_bytes!("../../../plugins/audio/icons/microphone-muted.png");
-        visuals.entries.get_mut(&id).unwrap().image =
-            Some(Arc::new(rad_media::normalize(png).unwrap()));
+        visuals.entries.get_mut(&id).unwrap().image = Some(Arc::new(DisplayImage::from(
+            rad_media::normalize(png).unwrap(),
+        )));
         let resolved = visuals.resolved(&actor, id);
         assert_eq!(resolved.text, "");
         assert_eq!(resolved.position, TextPosition::Hidden);
+    }
+    #[test]
+    fn state_icon_keeps_its_pixels_in_fewer_bytes() {
+        let png = include_bytes!("../../../plugins/audio/icons/microphone-muted.png");
+        let icon: String = png.iter().map(|byte| format!("{byte:02x}")).collect();
+        let (_, visuals, id) = fixture_with_states(
+            Appearance::default(),
+            json!([
+                {"id": "muted", "label": "Muted", "icon": icon},
+                {"id": "unmuted", "label": "Unmuted", "icon": icon}
+            ]),
+        );
+        let original = rad_media::normalize(png).unwrap();
+        let shown = visuals.image(id).unwrap();
+        assert_eq!(rad_media::normalize(shown.png_bytes()).unwrap(), original);
+        assert!(shown.png_bytes().len() < original.png_bytes().len());
     }
     #[test]
     fn hidden_suppresses_plugin_text() {

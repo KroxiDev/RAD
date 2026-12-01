@@ -485,7 +485,7 @@ impl Server {
         }
         Ok(())
     }
-    fn picture_arrived(&mut self, key: String, image: Option<Arc<rad_media::NormalizedImage>>) {
+    fn picture_arrived(&mut self, key: String, image: Option<Arc<rad_media::DisplayImage>>) {
         let shown = self.visual_keys();
         let on_show = shown.contains(&key);
         match image {

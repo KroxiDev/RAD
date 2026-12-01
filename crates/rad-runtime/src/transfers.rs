@@ -11,6 +11,7 @@ mod deadline;
 mod export;
 mod files;
 pub const CHUNK: usize = 8192;
+const MEDIA_READ_IDLE_MS: u64 = 5_000;
 const PACKAGE: u64 = 256 * 1024 * 1024;
 const IMAGE: u64 = 8 * 1024 * 1024;
 const TOTAL: u64 = 512 * 1024 * 1024;
@@ -103,7 +104,7 @@ pub enum Operation {
 #[derive(Debug)]
 pub enum Output {
     Visual {
-        image: rad_media::NormalizedImage,
+        image: rad_media::DisplayImage,
     },
     Begun {
         transfer_id: String,
@@ -225,6 +226,11 @@ struct Transfer {
     file: files::Spool,
     body: Body,
 }
+struct Reading {
+    key: String,
+    png: Box<[u8]>,
+    deadline: u64,
+}
 pub struct Transfers {
     files: files::Area,
     area: StagingArea,
@@ -232,6 +238,7 @@ pub struct Transfers {
     next: u64,
     now: u64,
     entries: BTreeMap<String, Transfer>,
+    reading: Option<Reading>,
     released: Vec<String>,
 }
 impl Transfers {
@@ -247,6 +254,7 @@ impl Transfers {
             next: 1,
             now: 0,
             entries: BTreeMap::new(),
+            reading: None,
             released: vec![],
         })
     }
@@ -269,6 +277,7 @@ impl Transfers {
             next: 1,
             now: 0,
             entries: BTreeMap::new(),
+            reading: None,
             released: vec![],
         })
     }
@@ -477,25 +486,38 @@ impl Transfers {
             Operation::LoadVisual { resolved_key } => store
                 .ok_or(Error::NotAllowed)?
                 .image(&resolved_key)
-                .map(|image| Output::Visual { image })
+                .map(|image| Output::Visual {
+                    image: rad_media::DisplayImage::compact(image),
+                })
                 .map_err(|_| Error::NotFound),
             Operation::MediaRead {
                 resolved_key,
                 offset,
             } => {
-                let image = store
-                    .ok_or(Error::NotAllowed)?
-                    .image(&resolved_key)
-                    .map_err(|_| Error::NotFound)?;
+                let store = store.ok_or(Error::NotAllowed)?;
+                let png = match self.reading.take() {
+                    Some(reading) if offset != 0 && reading.key == resolved_key => reading.png,
+                    _ => store
+                        .image(&resolved_key)
+                        .map_err(|_| Error::NotFound)?
+                        .png_bytes()
+                        .into(),
+                };
                 let offset = usize::try_from(offset).map_err(|_| Error::Invalid)?;
-                if offset > image.png_bytes().len() {
+                if offset > png.len() {
                     return Err(Error::Invalid);
                 }
-                let end = (offset + CHUNK).min(image.png_bytes().len());
-                Ok(Output::Chunk {
-                    bytes: image.png_bytes()[offset..end].to_vec(),
-                    eof: end == image.png_bytes().len(),
-                })
+                let end = (offset + CHUNK).min(png.len());
+                let bytes = png[offset..end].to_vec();
+                let eof = end == png.len();
+                if !eof {
+                    self.reading = Some(Reading {
+                        key: resolved_key,
+                        png,
+                        deadline: context.now_ms.saturating_add(MEDIA_READ_IDLE_MS),
+                    });
+                }
+                Ok(Output::Chunk { bytes, eof })
             }
             Operation::Drop { transfer_id } => {
                 self.lookup(&transfer_id, context.connection)?;
@@ -597,6 +619,13 @@ impl Transfers {
         )
     }
     fn reap(&mut self) -> Result<(), Error> {
+        if self
+            .reading
+            .as_ref()
+            .is_some_and(|reading| reading.deadline <= self.now)
+        {
+            self.reading = None;
+        }
         let ids: Vec<_> = self
             .entries
             .iter()
@@ -646,6 +675,7 @@ impl Transfers {
                 .values()
                 .filter(|t| !t.pending)
                 .map(Self::deadline)
+                .chain(self.reading.as_ref().map(|reading| reading.deadline))
                 .min(),
         }
     }

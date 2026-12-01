@@ -166,7 +166,7 @@ fn text(canvas: &mut image::RgbImage, key: &KeyVisual, over_picture: bool) {
             }
         }
     }
-    let atlas = fonts.image();
+    let atlas = fonts.texture_atlas().image();
     for row in &galley.rows {
         let ox = (SIDE as f32 - row.size.x) / 2.0;
         for glyph in &row.glyphs {

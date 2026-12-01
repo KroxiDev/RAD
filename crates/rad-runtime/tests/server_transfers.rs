@@ -3,7 +3,8 @@ use rad_runtime::server::Server;
 use serde_json::{Value, json};
 use std::{
     num::NonZeroU128,
-    os::unix::fs::PermissionsExt,
+    os::unix::fs::DirBuilderExt,
+    path::PathBuf,
     sync::mpsc,
     time::{Duration, Instant},
 };
@@ -18,13 +19,16 @@ fn ok(c: &mut Client, op: &str, args: Value) -> Value {
     assert!(r.error.is_none(), "{op}: {r:?}");
     serde_json::to_value(r.data).unwrap()
 }
-#[test]
-fn editor_image_export_and_confirmed_restore_cross_the_real_store_lane() {
-    let root = Directory(
-        std::env::temp_dir().join(format!("rad-server-transfers-{}", std::process::id())),
-    );
-    std::fs::create_dir(&root.0).unwrap();
-    std::fs::set_permissions(&root.0, std::fs::Permissions::from_mode(0o700)).unwrap();
+fn directory(label: &str) -> Directory {
+    let path = std::env::temp_dir().join(format!("rad-transfers-{label}-{}", std::process::id()));
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&path)
+        .unwrap();
+    Directory(path)
+}
+
+fn serve(root: Directory, run: impl FnOnce(PathBuf) + Send + 'static) {
     let mut server = Server::new(
         &root.0,
         &root.0.join("data"),
@@ -34,6 +38,21 @@ fn editor_image_export_and_confirmed_restore_cross_the_real_store_lane() {
     let path = root.0.clone();
     let (send, receive) = mpsc::sync_channel(1);
     let client = std::thread::spawn(move || {
+        run(path);
+        send.send(()).unwrap();
+    });
+    let end = Instant::now() + Duration::from_secs(6);
+    while receive.try_recv().is_err() {
+        server.turn().unwrap();
+        assert!(Instant::now() < end);
+        server.wait(Duration::from_millis(10)).unwrap();
+    }
+    client.join().unwrap();
+}
+
+#[test]
+fn editor_image_export_and_confirmed_restore_cross_the_real_store_lane() {
+    serve(directory("store"), |path| {
         let mut c = Client::connect(&path, Endpoint::Editor).unwrap();
         ok(
             &mut c,
@@ -289,13 +308,85 @@ fn editor_image_export_and_confirmed_restore_cross_the_real_store_lane() {
             "Original"
         );
         drop(replacement);
-        send.send(()).unwrap();
     });
-    let end = Instant::now() + Duration::from_secs(6);
-    while receive.try_recv().is_err() {
-        server.turn().unwrap();
-        assert!(Instant::now() < end);
-        server.wait(Duration::from_millis(10)).unwrap();
-    }
-    client.join().unwrap();
+}
+
+#[test]
+fn later_media_chunks_require_current_consult_permission_and_button_image() {
+    use rad_core::{
+        configuration::{Appearance, Configuration, Edit, Origin},
+        identity::IdentityRegistry,
+    };
+    use rad_runtime::transfers::CHUNK;
+    let root = directory("media");
+    let data = root.0.join("data");
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&data)
+        .unwrap();
+    let image = rad_media::normalize(include_bytes!("../../../packaging/rad.png")).unwrap();
+    let key = rad_store::media_key(&image);
+    let initial = Configuration::prepare_new(&IdentityRegistry::new(81).unwrap()).unwrap();
+    let button = initial
+        .configuration()
+        .prepare_edit(
+            initial.registry(),
+            Origin::Editor,
+            Edit::CreateButton {
+                folder: initial.configuration().data().principal,
+                position: 0,
+                name: "Image".into(),
+            },
+        )
+        .unwrap();
+    let board = button
+        .configuration()
+        .prepare_edit(
+            button.registry(),
+            Origin::Editor,
+            Edit::SetAppearance {
+                button: button.configuration().data().buttons[0].binding.identity(),
+                appearance: Appearance {
+                    image: Some(key.clone()),
+                    ..Default::default()
+                },
+            },
+        )
+        .unwrap();
+    rad_store::Store::create_with_media(
+        &data.join(rad_runtime::bootstrap::DATABASE),
+        &board,
+        &[image],
+    )
+    .unwrap();
+    serve(root, move |path| {
+        let mut editor = Client::connect(&path, Endpoint::Editor).unwrap();
+        let mut automation = Client::connect(&path, Endpoint::Automation).unwrap();
+        let first = json!({"id":"b1","media_ref":key,"offset":"0"});
+        let next = json!({"id":"b1","media_ref":key,"offset":CHUNK.to_string()});
+        assert_eq!(
+            ok(&mut automation, "media_read", first.clone())["eof"],
+            false
+        );
+        ok(
+            &mut editor,
+            "set_permissions",
+            json!({"target":"b1","value":{"own":{"consult":false,"modify":false,"execute":false}}}),
+        );
+        let denied = automation.request("media_read", next.clone()).unwrap();
+        assert_eq!(denied.error.unwrap().code, "not_found");
+        ok(
+            &mut editor,
+            "set_permissions",
+            json!({"target":"b1","value":{"inherit":true}}),
+        );
+        assert_eq!(ok(&mut automation, "media_read", first)["eof"], false);
+        ok(
+            &mut editor,
+            "edit",
+            json!({"changes":[{"kind":"set","id":"b1","field":"appearance","value":{"text":"Removed","image":null}}]}),
+        );
+        let removed = automation.request("media_read", next).unwrap();
+        assert_eq!(removed.error.unwrap().code, "not_found");
+    });
 }

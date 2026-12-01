@@ -168,6 +168,7 @@ const PNG: &[u8] = &[
 fn with_image(store: &rad_store::Store, key: String) -> rad_core::configuration::Candidate {
     use rad_core::configuration::{Appearance, Edit};
     let loaded = store.load().unwrap();
+    let position = loaded.configuration.data().buttons.len();
     let c = loaded
         .configuration
         .prepare_edit(
@@ -175,7 +176,7 @@ fn with_image(store: &rad_store::Store, key: String) -> rad_core::configuration:
             Origin::Editor,
             Edit::CreateButton {
                 folder: loaded.configuration.data().principal,
-                position: 0,
+                position,
                 name: "Image".into(),
             },
         )
@@ -185,7 +186,9 @@ fn with_image(store: &rad_store::Store, key: String) -> rad_core::configuration:
             c.registry(),
             Origin::Editor,
             Edit::SetAppearance {
-                button: c.configuration().data().buttons[0].binding.identity(),
+                button: c.configuration().data().buttons[position]
+                    .binding
+                    .identity(),
                 appearance: Appearance {
                     states: Default::default(),
                     text: "Image".into(),
@@ -579,4 +582,206 @@ fn view_conflict_unretains_both_images_without_extending_expiry() {
         drop(store);
         std::fs::remove_dir_all(path).unwrap();
     }
+}
+
+fn publish_image(t: &mut Transfers, store: &mut rad_store::Store, bytes: &[u8]) -> String {
+    let id = begin(
+        t,
+        store,
+        ctx(1, 0),
+        Kind::ImageImport,
+        Some(bytes.len() as u64),
+    );
+    for (index, chunk) in bytes.chunks(CHUNK).enumerate() {
+        t.execute(
+            store,
+            ctx(1, 0),
+            Operation::Write {
+                transfer_id: id.clone(),
+                offset: (index * CHUNK) as u64,
+                bytes: chunk.to_vec(),
+            },
+        )
+        .unwrap();
+    }
+    let Output::ImagePrepared { media_ref } = t
+        .execute(
+            store,
+            ctx(1, 0),
+            Operation::Finish {
+                transfer_id: id.clone(),
+            },
+        )
+        .unwrap()
+    else {
+        panic!("expected a prepared image");
+    };
+    let candidate = with_image(store, media_ref.clone());
+    let outcome = t.commit(store, &candidate, 1, &id);
+    assert!(matches!(outcome, rad_store::CommitOutcome::Applied { .. }));
+    t.resolved(&id, &outcome).unwrap();
+    media_ref
+}
+
+struct MediaFixture {
+    path: std::path::PathBuf,
+    store: rad_store::Store,
+    empty: rad_store::Store,
+    transfers: Transfers,
+    key: String,
+}
+
+impl MediaFixture {
+    fn new() -> Self {
+        let (path, mut store, mut transfers) = fixture();
+        let initial = Configuration::prepare_new(&IdentityRegistry::new(89).unwrap()).unwrap();
+        let empty = rad_store::Store::create(&path.join("empty"), &initial).unwrap();
+        let key = publish_image(
+            &mut transfers,
+            &mut store,
+            include_bytes!("../../../packaging/rad.png"),
+        );
+        Self {
+            path,
+            store,
+            empty,
+            transfers,
+            key,
+        }
+    }
+    fn read(&mut self, now: u64, offset: usize) -> Result<Output, Error> {
+        self.transfers
+            .execute(&mut self.store, ctx(1, now), media(&self.key, offset))
+    }
+
+    fn read_from_empty(&mut self, now: u64, offset: usize) -> Result<Output, Error> {
+        self.transfers
+            .execute(&mut self.empty, ctx(1, now), media(&self.key, offset))
+    }
+}
+
+impl Drop for MediaFixture {
+    fn drop(&mut self) {
+        std::fs::remove_dir_all(&self.path).unwrap();
+    }
+}
+
+fn media(key: &str, offset: usize) -> Operation {
+    Operation::MediaRead {
+        resolved_key: key.to_owned(),
+        offset: offset as u64,
+    }
+}
+
+#[test]
+fn media_chunks_complete_one_validated_image_and_release_it_at_eof() {
+    let mut f = MediaFixture::new();
+    let expected = f.store.image(&f.key).unwrap();
+    assert!(expected.png_bytes().len() > CHUNK);
+    let mut bytes = Vec::new();
+    for (index, part) in expected.png_bytes().chunks(CHUNK).enumerate() {
+        let output = if index == 0 {
+            f.read(0, bytes.len())
+        } else {
+            f.read_from_empty(0, bytes.len())
+        };
+        let Output::Chunk { bytes: chunk, eof } = output.unwrap() else {
+            panic!("expected a media chunk");
+        };
+        bytes.extend_from_slice(&chunk);
+        assert_eq!(chunk.len(), part.len());
+        assert_eq!(eof, bytes.len() == expected.png_bytes().len());
+    }
+    assert_eq!(bytes, expected.png_bytes());
+    assert_eq!(f.transfers.metadata().next_deadline_ms, None);
+    assert!(matches!(f.read_from_empty(0, CHUNK), Err(Error::NotFound)));
+}
+
+#[test]
+fn abandoned_media_expires_five_seconds_after_its_last_chunk() {
+    let mut f = MediaFixture::new();
+    f.read(100, 0).unwrap();
+    assert_eq!(f.transfers.metadata().next_deadline_ms, Some(5100));
+    f.transfers
+        .execute(&mut f.empty, ctx(1, 5099), Operation::Reap)
+        .unwrap();
+    f.read_from_empty(5099, 1).unwrap();
+    assert_eq!(f.transfers.metadata().next_deadline_ms, Some(10099));
+    f.transfers
+        .execute(&mut f.empty, ctx(1, 10099), Operation::Reap)
+        .unwrap();
+    assert_eq!(f.transfers.metadata().next_deadline_ms, None);
+    assert!(matches!(f.read_from_empty(10099, 1), Err(Error::NotFound)));
+}
+
+#[test]
+fn media_restarts_revalidate_and_invalid_offsets_release_partial_reads() {
+    let mut f = MediaFixture::new();
+    f.read(0, 0).unwrap();
+    assert!(matches!(f.read_from_empty(0, 0), Err(Error::NotFound)));
+    assert!(matches!(f.read_from_empty(0, CHUNK), Err(Error::NotFound)));
+    f.read(0, 0).unwrap();
+    let end = f.store.image(&f.key).unwrap().png_bytes().len();
+    assert!(matches!(f.read_from_empty(0, end + 1), Err(Error::Invalid)));
+    assert_eq!(f.transfers.metadata().next_deadline_ms, None);
+    assert!(matches!(f.read_from_empty(0, CHUNK), Err(Error::NotFound)));
+}
+
+#[test]
+fn recovery_requires_a_store_even_during_a_media_read() {
+    let mut f = MediaFixture::new();
+    f.read(0, 0).unwrap();
+    assert!(matches!(
+        f.transfers
+            .execute_with(None, ctx(1, 0), media(&f.key, CHUNK)),
+        Err(Error::NotAllowed)
+    ));
+}
+
+#[test]
+fn interleaved_media_reads_never_return_another_images_bytes() {
+    let mut f = MediaFixture::new();
+    let other = publish_image(&mut f.transfers, &mut f.store, PNG);
+    let expected = f.store.image(&f.key).unwrap();
+    f.read(0, 0).unwrap();
+    let Output::Chunk { bytes, eof } = f
+        .transfers
+        .execute(&mut f.store, ctx(2, 0), media(&other, 1))
+        .unwrap()
+    else {
+        panic!("expected a media chunk")
+    };
+    assert!(eof);
+    assert_eq!(bytes, f.store.image(&other).unwrap().png_bytes()[1..]);
+    assert!(matches!(f.read_from_empty(0, CHUNK), Err(Error::NotFound)));
+    let Output::Chunk { bytes, .. } = f.read(0, CHUNK).unwrap() else {
+        panic!("expected a media chunk")
+    };
+    assert_eq!(bytes, expected.png_bytes().chunks(CHUNK).nth(1).unwrap());
+}
+
+#[test]
+fn media_reads_preserve_the_existing_transfer_quota_and_earlier_expiration() {
+    let mut f = MediaFixture::new();
+    let id = begin(
+        &mut f.transfers,
+        &mut f.store,
+        ctx(2, 0),
+        Kind::ImageImport,
+        Some(25),
+    );
+    let before = f.transfers.metadata();
+    f.read(29_000, 0).unwrap();
+    let during = f.transfers.metadata();
+    assert_eq!(during.handles.len(), 1);
+    assert_eq!(during.handles[0].transfer_id, id);
+    assert_eq!(during.reserved_bytes, before.reserved_bytes);
+    assert_eq!(during.next_deadline_ms, before.next_deadline_ms);
+    f.transfers
+        .execute(&mut f.store, ctx(2, 30_000), Operation::Reap)
+        .unwrap();
+    let after = f.transfers.metadata();
+    assert!(after.handles.is_empty());
+    assert_eq!(after.reserved_bytes, 0);
+    assert_eq!(after.next_deadline_ms, Some(34_000));
 }

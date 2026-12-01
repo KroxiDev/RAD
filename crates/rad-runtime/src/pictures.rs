@@ -1,4 +1,4 @@
-use rad_media::NormalizedImage;
+use rad_media::DisplayImage;
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
@@ -13,7 +13,7 @@ pub(crate) struct Pictures {
     tick: u64,
 }
 struct Held {
-    image: Arc<NormalizedImage>,
+    image: Arc<DisplayImage>,
     wanted: u64,
 }
 impl Held {
@@ -30,7 +30,7 @@ impl Pictures {
             tick: 0,
         }
     }
-    pub(crate) fn get(&self, key: &str) -> Option<Arc<NormalizedImage>> {
+    pub(crate) fn get(&self, key: &str) -> Option<Arc<DisplayImage>> {
         self.held.get(key).map(|held| held.image.clone())
     }
     pub(crate) fn failed(&self, key: &str) -> bool {
@@ -94,7 +94,7 @@ impl Pictures {
             spare -= self.held.remove(&oldest).map_or(0, |held| held.bytes());
         }
     }
-    pub(crate) fn loaded(&mut self, key: String, image: Arc<NormalizedImage>) {
+    pub(crate) fn loaded(&mut self, key: String, image: Arc<DisplayImage>) {
         self.failed.remove(&key);
         self.held.insert(
             key,
@@ -120,8 +120,8 @@ mod tests {
         0, 0, 0, 31, 21, 196, 137, 0, 0, 0, 13, 73, 68, 65, 84, 120, 156, 99, 248, 207, 192, 240,
         31, 0, 5, 0, 1, 255, 137, 153, 61, 29, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
     ];
-    fn image() -> Arc<NormalizedImage> {
-        Arc::new(rad_media::normalize(PNG).unwrap())
+    fn image() -> Arc<DisplayImage> {
+        Arc::new(DisplayImage::from(rad_media::normalize(PNG).unwrap()))
     }
     fn set(keys: &[&str]) -> BTreeSet<String> {
         keys.iter().map(|k| (*k).to_owned()).collect()
