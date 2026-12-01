@@ -19,7 +19,7 @@ SOURCE = json.loads((ROOT / "packaging/release.json").read_text())
 VERSION = f"{SOURCE['version']}-{SOURCE['pkgrel']}"
 FILENAME = f"{SOURCE['package']}-{VERSION}-x86_64.pkg.tar.zst"
 DEBUG_FILENAME = f"{SOURCE['package']}-debug-{VERSION}-x86_64.pkg.tar.zst"
-BINARIES = ("rad-cli", "rad-editor", "rad-launcher-helper", "rad-runtime", "rad-tray",
+BINARIES = ("rad-editor", "rad-runtime", "rad-launcher-helper", "rad-tray", "rad-cli",
             "rad-update-coordinator", "rad-update-installer")
 
 SPEC = importlib.util.spec_from_file_location("rad_release", ROOT / "packaging/release.py")
@@ -259,7 +259,12 @@ class ReleaseContract(unittest.TestCase):
             elif command == "pacman":
                 output = "glibc 2.42-1\n"
             elif command == "makepkg":
-                config = args[args.index("--config") + 1]
+                generated = Path(args[args.index("--config") + 1]).read_text()
+                system_config = "source /etc/makepkg.conf\n"
+                self.assertEqual(generated.splitlines(keepends=True).count(system_config), 1)
+                config = Path(kwargs["cwd"]) / "makepkg-synthetic-base.conf"
+                config.write_text(generated.replace(
+                    system_config, 'COMPRESSZST=(zstd -c -T0 -)\nSTRIP_SHARED="-S"\n'))
                 check = 'source "$1"; source "$2"; printf "%s\\n" "${COMPRESSZST[@]}" "$STRIP_SHARED" "${options[@]}"'
                 values = run(["bash", "-c", check, "bash", config, Path(kwargs["cwd"]) / "PKGBUILD"],
                              capture_output=True, text=True, check=True)
@@ -286,12 +291,24 @@ class ReleaseContract(unittest.TestCase):
             return TOOL.build(development=development)
 
     def test_build_verifies_package_pair_before_writing_metadata_or_development_marker(self):
-        for defect in ("missing debug", "unstripped", "missing build ID", "repeated build ID",
-                       "swapped symbols", "bad CRC", "wrong version", "personal build path",
-                       ".debug_info", ".zdebug_info", "extra file", "wrong link"):
+        rejections = {
+            "missing debug": "does not name the expected regular package",
+            "unstripped": "mismatched symbols or unstripped executable",
+            "missing build ID": "expected one ELF build ID",
+            "repeated build ID": "duplicate ELF build ID",
+            "swapped symbols": "mismatched symbols or unstripped executable",
+            "bad CRC": "incorrect debuglink name or CRC",
+            "wrong version": "identity does not match the release source",
+            "personal build path": "build directories must be neutral",
+            ".debug_info": "unexpected DWARF sections",
+            ".zdebug_info": "unexpected DWARF sections",
+            "extra file": r"unexpected entry .*/fixture\.c",
+            "wrong link": "invalid build ID link",
+        }
+        for defect, reason in rejections.items():
             with self.subTest(defect=defect), tempfile.TemporaryDirectory() as directory:
                 repo = Path(directory)
-                with self.assertRaises(ValueError):
+                with self.assertRaisesRegex(ValueError, reason):
                     self.build_fixture(repo, development=defect == "missing debug", defect=defect)
                 dist, = (repo / "target/dist").iterdir()
                 for marker in ("DEVELOPMENT-NOT-FOR-RELEASE", "rad-update.json", "SHA256SUMS"):
@@ -487,10 +504,13 @@ class PublishContract(unittest.TestCase):
         self.assertEqual(self.created(), [])
 
     def test_refuses_development_or_altered_artifacts_before_contacting_github(self):
-        (self.dist / "SHA256SUMS").write_text(f"{'0' * 64}  {FILENAME}\n")
+        sums = self.dist / "SHA256SUMS"
+        package, debug = sums.read_text().splitlines(keepends=True)
+        sums.write_text("0" * 64 + package[64:] + debug)
         altered = self.publish()
         self.assertNotEqual(altered.returncode, 0)
-        (self.dist / "SHA256SUMS").unlink()
+        self.assertIn("SHA256SUMS", altered.stderr)
+        sums.unlink()
         (self.dist / "DEVELOPMENT-NOT-FOR-RELEASE").write_text("local only\n")
         development = self.publish()
         self.assertNotEqual(development.returncode, 0)
