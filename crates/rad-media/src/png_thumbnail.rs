@@ -1,5 +1,5 @@
 use crate::{DECODER_BYTES, MAX_SIDE, MediaError, THUMBNAIL_SIDE};
-use image::{ImageBuffer, Pixel, Rgb, Rgba, RgbaImage};
+use image::{DynamicImage, RgbaImage};
 use std::io::Cursor;
 
 pub(crate) fn by_strips(input: &[u8]) -> Result<Option<RgbaImage>, MediaError> {
@@ -36,34 +36,36 @@ pub(crate) fn by_strips(input: &[u8]) -> Result<Option<RgbaImage>, MediaError> {
     if reader.info().size() != (width, height) || reader.info().interlaced {
         return Err(MediaError::DecodeFailed);
     }
-    match reader.output_color_type() {
-        (png::ColorType::Rgb, png::BitDepth::Eight) => read_strips::<Rgb<u8>>(reader, scale),
-        (png::ColorType::Rgba, png::BitDepth::Eight) => read_strips::<Rgba<u8>>(reader, scale),
-        _ => return Err(MediaError::DecodeFailed),
-    }
-    .map(Some)
+    read_strips(reader, scale).map(Some)
 }
 
-fn read_strips<P: Pixel<Subpixel = u8> + 'static>(
+fn read_strips(
     mut reader: png::Reader<Cursor<&[u8]>>,
     scale: u32,
 ) -> Result<RgbaImage, MediaError> {
     let (width, height) = reader.info().size();
+    let mut stripe = match reader.output_color_type() {
+        (png::ColorType::Rgb, png::BitDepth::Eight) => DynamicImage::new_rgb8(width, scale),
+        (png::ColorType::Rgba, png::BitDepth::Eight) => DynamicImage::new_rgba8(width, scale),
+        _ => return Err(MediaError::DecodeFailed),
+    };
     let output_width = width / scale;
+    let stride = width as usize * usize::from(stripe.color().bytes_per_pixel());
     let mut thumbnail = RgbaImage::new(output_width, height / scale);
-    let mut stripe = ImageBuffer::<P, Vec<u8>>::new(width, scale);
-    let stride = width as usize * usize::from(P::CHANNEL_COUNT);
-    for output in thumbnail.rows_mut() {
-        for row in stripe.chunks_exact_mut(stride) {
+    for output in thumbnail.chunks_exact_mut(output_width as usize * 4) {
+        let pixels: &mut [u8] = match &mut stripe {
+            DynamicImage::ImageRgb8(rgb) => rgb,
+            DynamicImage::ImageRgba8(rgba) => rgba,
+            _ => unreachable!(),
+        };
+        for row in pixels.chunks_exact_mut(stride) {
             reader
                 .read_row(row)
                 .map_err(error)?
                 .ok_or(MediaError::DecodeFailed)?;
         }
-        let reduced = image::imageops::thumbnail(&stripe, output_width, 1);
-        for (dest, pixel) in output.zip(reduced.pixels()) {
-            *dest = pixel.to_rgba();
-        }
+        let reduced = stripe.thumbnail_exact(output_width, 1).into_rgba8();
+        output.copy_from_slice(&reduced);
     }
     if reader.next_row().map_err(error)?.is_some() {
         return Err(MediaError::DecodeFailed);
