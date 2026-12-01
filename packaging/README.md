@@ -108,6 +108,8 @@ Los [notices recuperados](notices/README.md) tienen procedencia y hashes fijados
 por revisión. El build los usa solo para la versión y commit correspondientes;
 conserva también los avisos individuales de fuentes. Si falta otro texto, se
 detiene para revisión: no inventa notices ni descarga licencias por su cuenta.
+Al empaquetar, `hardlink` de util-linux comparte el espacio de las licencias
+idénticas mediante enlaces duros. Cada dependencia conserva su ruta de consulta.
 Esta preservación no certifica por sí sola un inventario legal exhaustivo.
 La receta fuerza `--nosign` para no usar claves privadas de la máquina y fija
 extensión/rutas/packager en una configuración local. `makepkg` se ejecuta desde
