@@ -8,7 +8,7 @@ use rad_authority::{
     plugins::{PluginChange, PluginError, PluginPermit, Selection},
 };
 use rad_core::configuration::Origin;
-use rad_plugin_contract::Manifest;
+use rad_plugin_contract::{Manifest, Version};
 use rad_plugin_host::{Host, State};
 use rad_plugin_manager::{ChangeKey, CommitOutcome, InstalledPlugin, PreparedChange};
 use rad_protocol::PluginAdmin;
@@ -40,13 +40,34 @@ enum Job {
     },
     Stop,
 }
+struct InventoryEntry {
+    manifest: Manifest,
+    previous: Option<Version>,
+    source: Option<String>,
+    compatible: bool,
+}
+impl From<InstalledPlugin> for InventoryEntry {
+    fn from(item: InstalledPlugin) -> Self {
+        let compatible = item
+            .manifest
+            .validate(rad_plugin_contract::HOST_API, rad_plugin_host::TARGET)
+            .is_ok();
+        Self {
+            manifest: item.manifest,
+            previous: item.previous.map(|m| m.version),
+            source: item.source,
+            compatible,
+        }
+    }
+}
+
 enum Reply {
-    Boot(Result<Vec<InstalledPlugin>, rad_plugin_manager::Error>),
+    Boot(Result<Vec<InventoryEntry>, rad_plugin_manager::Error>),
     Prepared(Result<Box<PreparedChange>, rad_plugin_manager::Error>, bool),
     Committed(
         ChangeKey,
         CommitOutcome,
-        Result<Vec<InstalledPlugin>, rad_plugin_manager::Error>,
+        Result<Vec<InventoryEntry>, rad_plugin_manager::Error>,
     ),
     Aborted(Result<(), rad_plugin_manager::Error>),
     Spawned(Box<rad_plugin_host::Prepared>),
@@ -128,7 +149,7 @@ pub(crate) struct Admin {
     cancel: rad_plugin_manager::Cancellation,
     next: u64,
     operation: Option<u64>,
-    installed: Vec<InstalledPlugin>,
+    installed: Vec<InventoryEntry>,
     startup: VecDeque<Manifest>,
     active: Option<Activation>,
     change_key: Option<ChangeKey>,
@@ -557,12 +578,10 @@ impl Admin {
     }
     /// Inventory includes preserved packages that cannot enter Authority or Host.
     pub fn plugins_needing_update(&self) -> impl Iterator<Item = &str> {
-        self.installed.iter().filter_map(|item| {
-            item.manifest
-                .validate(rad_plugin_contract::HOST_API, rad_plugin_host::TARGET)
-                .is_err()
-                .then_some(item.manifest.id.as_str())
-        })
+        self.installed
+            .iter()
+            .filter(|entry| !entry.compatible)
+            .map(|entry| entry.manifest.id.as_str())
     }
     pub fn status(&self, host: &Host) -> Value {
         let items: Vec<_> = self
@@ -582,10 +601,10 @@ impl Admin {
                 json!({
                     "id": id,
                     "selected": item.manifest.version,
-                    "previous": item.previous.as_ref().map(|m| m.version),
+                    "previous": item.previous,
                     "source": item.source,
                     "source_trusted": item.source.is_some(),
-                    "diagnostic": if item.manifest.validate(rad_plugin_contract::HOST_API, rad_plugin_host::TARGET).is_err() { Some("incompatible_plugin") } else { host.last_diagnostic(id).map(diagnostic_code) },
+                    "diagnostic": if item.compatible { host.last_diagnostic(id).map(diagnostic_code) } else { Some("incompatible_plugin") },
                     "host": host_state,
                 })
             })
@@ -1152,6 +1171,63 @@ mod lifecycle_tests {
             1,
             std::num::NonZeroU128::new(seed + 100).unwrap(),
         )
+    }
+    #[test]
+    fn updating_a_preserved_incompatible_plugin_clears_its_diagnostic() {
+        use std::os::unix::fs::DirBuilderExt;
+        let root =
+            std::env::temp_dir().join(format!("rad-prerelease-update-{}", std::process::id()));
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&root)
+            .unwrap();
+        let mut manager = rad_plugin_manager::Manager::create(
+            &root,
+            rad_plugin_contract::HOST_API,
+            rad_plugin_host::TARGET,
+        )
+        .unwrap();
+        let mut prepared = Some(
+            manager
+                .prepare(rad_plugin_manager::Operation::Install, Some(&package(1)))
+                .unwrap(),
+        );
+        assert_eq!(
+            manager.commit(&mut prepared).unwrap(),
+            CommitOutcome::Applied
+        );
+        drop(manager);
+        let mut old: Value = serde_json::from_slice(include_bytes!(
+            "../../rad-plugin-manager/tests/fixtures/audio-prerelease.json"
+        ))
+        .unwrap();
+        old["id"] = json!("org.rad.fixture");
+        std::fs::write(
+            root.join("v0000000000000001/manifest.json"),
+            serde_json::to_vec(&old).unwrap(),
+        )
+        .unwrap();
+        let (mut admin, _) = counting_admin(&root);
+        let mut actor = actor_for(209);
+        let mut ports = crate::plugin_dispatch::Plugins::default();
+        settle(&mut admin, &mut actor, &mut ports, 0);
+        assert_eq!(
+            admin.plugins_needing_update().collect::<Vec<_>>(),
+            ["org.rad.fixture"]
+        );
+        assert_eq!(
+            admin.status(&ports.host)["items"][0]["diagnostic"],
+            "incompatible_plugin"
+        );
+        admin
+            .submit(Origin::Editor, request("update", Some(2)), &actor)
+            .unwrap();
+        settle(&mut admin, &mut actor, &mut ports, 0);
+        let status = admin.status(&ports.host);
+        assert_eq!(status["items"][0]["selected"]["major"], 2, "{status}");
+        assert!(status["items"][0]["diagnostic"].is_null());
+        assert_eq!(admin.plugins_needing_update().count(), 0);
+        shut(admin, &mut actor, ports, root);
     }
     fn registered_source(admin: &Admin, ports: &crate::plugin_dispatch::Plugins) -> Value {
         admin.status(&ports.host)["items"][0]["source"].clone()
