@@ -163,3 +163,51 @@ fn largest_rgba16_pixel_buffer_is_bounded_and_normalized() {
         normal
     );
 }
+
+#[test]
+fn integer_scale_pngs_keep_the_canonical_full_image_thumbnail() {
+    for (width, height, alpha, transparent) in [
+        (768, 513, false, true),
+        (512, 1024, true, false),
+        (1792, 7, false, false),
+        (769, 513, true, false),
+    ] {
+        let mut encoded = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut encoded, width, height);
+            encoder.set_color(if alpha {
+                png::ColorType::Rgba
+            } else {
+                png::ColorType::Rgb
+            });
+            encoder.set_depth(png::BitDepth::Eight);
+            if transparent {
+                encoder.set_trns(vec![0, 0, 0, 0, 0, 0]);
+            }
+            let mut data = Vec::new();
+            for y in 0..height {
+                for x in 0..width {
+                    data.extend_from_slice(&[(3 * x) as u8, (5 * y) as u8, (y + x) as u8]);
+                    if alpha {
+                        data.push(((x + y) % 17 * 15) as u8);
+                    }
+                }
+            }
+            encoder
+                .write_header()
+                .unwrap()
+                .write_image_data(&data)
+                .unwrap();
+        }
+        let expected = image::load_from_memory(&encoded)
+            .unwrap()
+            .thumbnail(256, 256);
+        let mut small = Cursor::new(Vec::new());
+        expected.write_to(&mut small, ImageFormat::Png).unwrap();
+        assert_eq!(
+            normalize(&encoded).unwrap(),
+            normalize(small.get_ref()).unwrap(),
+            "{width} x {height}"
+        );
+    }
+}
