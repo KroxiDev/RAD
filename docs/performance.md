@@ -11,7 +11,7 @@ de trabajo están en [AGENTS.md](../AGENTS.md) y la validación funcional en
 
 | Escenario de referencia | Criterio aprobado | Evidencia observada |
 |---|---|---|
-| Runtime conectado + helper, sin editor ni plugins demandados | PSS ≤20 MiB | Pico muestreado 13,782 MiB, incluida la fase tras cerrar el editor |
+| Runtime conectado + helper, sin editor ni plugins demandados | PSS ≤20 MiB | Pico muestreado de 13,782 MiB con teclas de texto, incluida la fase tras cerrar el editor. El árbol medido excluía la bandeja |
 | Runtime + helper + editor, sin plugins demandados | PSS ≤150 MiB | Pico muestreado 109,738 MiB |
 | Navegación IPC caliente del perfil pequeño, con editor enfocado | p95 ≤5 ms por repetición | Mayor p95 observado: 0,867 ms |
 | Plugin Métricas y sus descendientes, con GPU y 32 visuales | RSS ≤30 MiB (31.457.280 B) | Pico muestreado 28,855 MiB |
@@ -42,7 +42,7 @@ drivers, dispositivos o máquinas.
 
 ## Evidencia y límites
 
-Las capturas de referencia son del **2026-10-23**, en Linux 7.2.8-9-omarchy,
+Las capturas de la tabla siguiente son del **2026-10-23**, en Linux 7.2.8-9-omarchy,
 x86_64 y 16 CPU lógicas. Cada perfil conserva método y procedencia propios en las
 [fuentes inmutables](#fuentes-históricas); los resultados no se mezclan entre
 corridas válidas, pilotos, intentos incompletos y fixtures sintéticos.
@@ -59,6 +59,47 @@ corridas válidas, pilotos, intentos incompletos y fixtures sintéticos.
 | Wakeups del kernel | Calibración 10/10 y seis ventanas 0/1/4 ecos, una repetición; cero eventos seleccionados en reposo | `sched_wakeup` del TID despertado, sin multiplexación, con intervalos por CPU; no un corte global simultáneo. No cubre hilos transitorios/no seleccionados, C-states, causas, wakeup→run ni oficiales. |
 | Audio y multimedia reales, solo lectura | Tres ciclos por plugin, 1/32 visuales y retirada; picos de árbol a 32 visuales: audio 8,148 MiB RSS / 2,237 MiB PSS; multimedia 8,168 / 2,464 MiB | Sin acciones ni artwork personal. Audio usa allowlist; MPRIS, proxy filtrado y bus aislado. No hay presupuesto nuevo; hijos breves y cambios de vigencia entre muestras pueden escapar a la observación. |
 | OBS real mediante relay, solo lectura | Tres perfiles/runtimes nuevos, relay reutilizado; 1/32 visuales de grabación/emisión, 144 observaciones current válidas y cierre sin conexiones residuales. Pico del plugin a 32 visuales: 3,480 MiB RSS / 1,748 MiB PSS | OBS 32.2.2 / obs-websocket 5.7.4. Solo GetVersion/GetRecordStatus/GetStreamStatus; no acciones, transiciones reales observadas ni autenticación directa producto→OBS. Relay/supervisor y proceso personal OBS quedan fuera del coste del plugin. |
+
+### Memoria de imágenes con el editor cerrado
+
+El 1 de diciembre de 2026 se compararon el runtime de `8fbc3cd` y la caché
+con PNG compactados sin pérdida de `d2080f9`. Cada perfil tuvo cinco pares de
+procesos nuevos, alternando base y candidato con los mismos datos sintéticos y
+un deck simulado. Tras cinco segundos de memoria privada estable se tomaron
+40 muestras a 4 Hz. La tabla muestra el rango de las cinco medianas del runtime,
+en MiB. El helper se midió por separado.
+
+| Perfil | Privada base | Privada compactada | PSS base | PSS compactada |
+|---|---:|---:|---:|---:|
+| Solo texto | 10,25–10,29 | 9,94–10,25 | 10,26–10,30 | 9,95–10,26 |
+| 32 iconos visibles | 20,27–20,69 | 10,12–10,61 | 20,28–20,70 | 10,13–10,62 |
+| 32 iconos visibles y 32 vecinos | 28,52–29,00 | 10,43–10,89 | 28,53–29,01 | 10,44–10,90 |
+| 32 fotos visibles y 32 vecinas | 28,51–28,90 | 19,71–20,10 | 28,52–28,91 | 19,72–20,11 |
+
+Con 64 iconos el ahorro de memoria privada fue de 17,67 a 18,56 MiB por par.
+Con 64 fotos fue de 8,63 a 9,20 MiB. En el control de texto se solaparon los
+rangos. El runtime conserva las dimensiones y los píxeles de las imágenes,
+precarga las carpetas vecinas y cuenta los bytes compactos para el presupuesto
+de 8 MiB fuera de la carpeta visible. Con más imágenes, la caché todavía puede
+llenarse. [Precarga y cambios de carpeta](ux.md#comportamientos)
+
+En las dos carpetas de fotos precargadas se cronometraron 33 cambios por
+repetición. Con compactación, el trayecto desde el reporte de tecla simulado
+hasta la recepción de la proyección esperada (`Desired`) tuvo p50 de
+0,236–0,243 ms y p95 de 0,269–0,316 ms. El mayor p95 de respuesta IPC fue
+0,568 ms. El dibujo se midió por separado con 15 repeticiones alternadas por
+representación. Generar 32 JPEG sumó entre 11,76 y 12,88 ms de mediana en las
+cuatro combinaciones de fotos o degradados, con o sin texto. La latencia hasta
+los píxeles del XL queda sin verificar.
+
+Con Audio y OBS instalados y cero procesos de plugin, se compararon otros
+cinco pares con y sin compactación de los iconos de estado de sus manifiestos.
+La memoria privada del runtime pasó de 17,25–17,62 a 16,58–17,02 MiB y la PSS,
+de 17,26–17,63 a 16,59–17,03 MiB. El ahorro de memoria privada fue de
+0,23–1,02 MiB por par. Los 22 iconos conservaron sus píxeles RGBA. En
+15 repeticiones por variante, la mediana del primer `poll` pasó de 2,074 a
+2,949 ms. Los ensayos de navegación e importación llevaron a conservar los
+ajustes predeterminados de glibc.
 
 ### Cómo leer las cifras
 
