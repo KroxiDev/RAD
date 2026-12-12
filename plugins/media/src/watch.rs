@@ -55,7 +55,6 @@ struct Job {
 
 impl Job {
     fn of(app: &str, group: &Group, converter: Arc<Converter>) -> Self {
-        group.source.wake.now();
         Self {
             app: app.to_owned(),
             buttons: Arc::clone(&group.buttons),
