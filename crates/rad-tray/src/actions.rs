@@ -49,7 +49,12 @@ impl Actions {
                     }) {
                         launch = None;
                     }
-                    match receiver.recv_timeout(Duration::from_millis(100)) {
+                    let action = if launch.is_some() {
+                        receiver.recv_timeout(Duration::from_millis(100))
+                    } else {
+                        receiver.recv().map_err(mpsc::RecvTimeoutError::from)
+                    };
+                    match action {
                         Ok(Action::Open) => {
                             open_editor(&bus, &editor, &mut launch);
                             o.store(false, Ordering::Release);
