@@ -78,3 +78,23 @@ fn a_mutation_lost_with_its_worker_is_resolved_by_rereading_and_never_repeated()
         "the lost mutation is settled by reading"
     );
 }
+
+#[test]
+fn a_panicking_job_wakes_the_editor_with_the_failure_ready() {
+    use crate::worker::Polled;
+    use std::{sync::mpsc, time::Duration};
+
+    let mut worker: Worker<(), ()> = Worker::spawn(|()| panic!("synthetic worker death"));
+    let (wake, signals) = mpsc::channel();
+    worker.set_waker(move || wake.send(()).unwrap());
+    signals.try_recv().expect("registration wake");
+
+    worker.submit(()).unwrap();
+    worker.enqueue(()).unwrap();
+    signals
+        .recv_timeout(Duration::from_secs(3))
+        .expect("worker death must wake an idle editor");
+    assert_eq!(worker.poll(), Polled::Failed { unsent: true });
+    assert_eq!(worker.poll(), Polled::Pending);
+    assert_eq!(worker.submit(()), Err(SubmitError::Disconnected));
+}
