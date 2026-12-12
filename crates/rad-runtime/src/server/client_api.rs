@@ -139,25 +139,10 @@ impl Server {
             }),
             _=>Err("invalid_request"),
         };
-        let response = match data {
-            Ok(data) => {
-                let response = Response {
-                    v: 1,
-                    id: Some(c.request_id.to_string()),
-                    session_id: Some(format!("{:032x}", self.session)),
-                    status: Status::Ok,
-                    data,
-                    error: None,
-                };
-                if self.protocol.encode_response(&response).is_err() {
-                    self.error(c, "resource_exhausted", false)
-                } else {
-                    response
-                }
-            }
-            Err(code) => self.error(c, code, mutation),
-        };
-        self.respond(key, response)?;
+        match data {
+            Ok(data) => self.respond_page(key, c, data)?,
+            Err(code) => self.respond(key, self.error(c, code, mutation))?,
+        }
         if r.operation() == "subscribe" && self.notices.subscribers.contains(&c.connection) {
             for kind in NoticeKind::ALL {
                 self.send_notice(c.connection, kind)?;
