@@ -130,11 +130,9 @@ impl State {
     fn stop_if_idle(&mut self) {
         if self.groups.is_empty() {
             self.converter = None;
-        }
-        if self.groups.is_empty()
-            && let Some(monitor) = &self.monitor
-        {
-            monitor.stop();
+            if let Some(monitor) = &self.monitor {
+                monitor.stop();
+            }
         }
     }
 
@@ -288,7 +286,6 @@ impl Watch {
             if buttons.subscriptions.is_empty() {
                 buttons.shown = None;
                 buttons.interval = Arc::new(());
-                group.source.wake.now();
             }
             group.source.wake.now();
             buttons.subscriptions.push(subscription);
