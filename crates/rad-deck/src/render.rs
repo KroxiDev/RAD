@@ -120,7 +120,8 @@ pub fn rgb(key: &KeyVisual) -> Result<image::RgbImage, DeckError> {
             }
         }
     }
-    Ok(image::imageops::rotate180(&canvas))
+    image::imageops::rotate180_in_place(&mut canvas);
+    Ok(canvas)
 }
 fn text(canvas: &mut image::RgbImage, key: &KeyVisual, over_picture: bool) {
     use epaint::{
