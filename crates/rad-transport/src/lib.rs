@@ -154,14 +154,18 @@ impl Transport {
             connection_failures: 0,
         })
     }
-    /// Deadline-first, bounded I/O turn. Invalid time leaves state and I/O untouched.
-    pub fn drive(&mut self, now: u64) -> Result<(), TransportError> {
+    pub fn advance_clock(&mut self, now: u64) -> Result<(), TransportError> {
         if now < self.now {
             return Err(TransportError::TimeReversed);
         }
         now.checked_add(rad_api::IDLE_TIMEOUT_MS)
             .ok_or(TransportError::TimeOverflow)?;
         self.now = now;
+        Ok(())
+    }
+    /// Deadline-first, bounded I/O turn. Invalid time leaves state and I/O untouched.
+    pub fn drive(&mut self, now: u64) -> Result<(), TransportError> {
+        self.advance_clock(now)?;
         let expired: Vec<_> = self
             .connections
             .iter()

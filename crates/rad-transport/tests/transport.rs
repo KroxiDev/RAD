@@ -181,3 +181,23 @@ fn framing_bounds_malformed_utf8_and_untrusted_role_never_reach_authority() {
     let r = t.take_next().unwrap();
     assert_eq!(r.origin, Origin::Automation);
 }
+
+#[test]
+fn refreshing_the_clock_preserves_the_deadline_of_an_earlier_reply() {
+    let f = Fixture::new();
+    let mut transport = Transport::bind(&f.0, 1).unwrap();
+    let mut client = connect(&f, "editor.sock");
+    send(&mut client, HELLO);
+    transport.drive(10).unwrap();
+    let hello = transport.take_next().unwrap();
+    transport.finish(hello.key, b"{}").unwrap();
+
+    transport.advance_clock(2009).unwrap();
+    assert_eq!(transport.drive(2008), Err(TransportError::TimeReversed));
+    assert_eq!(
+        transport.advance_clock(u64::MAX),
+        Err(TransportError::TimeOverflow)
+    );
+    transport.drive(2010).unwrap();
+    assert_eq!(transport.connection_count(), 0);
+}

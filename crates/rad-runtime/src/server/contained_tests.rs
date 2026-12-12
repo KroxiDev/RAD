@@ -153,3 +153,60 @@ fn pending_options_reject_a_restarted_process_of_the_same_selection() {
         .unwrap();
     assert_options_rejected(&mut server, &mut socket);
 }
+
+#[test]
+fn a_change_expired_behind_a_commit_keeps_its_reply_after_a_long_wait() {
+    use rad_core::{
+        configuration::{Configuration, Edit, SettingsData},
+        identity::IdentityRegistry,
+    };
+
+    let (root, mut server) = runtime("queued-deadline", 942);
+    let before_wait = monotonic_ms().unwrap() - 5000;
+    let mut socket = UnixStream::connect(root.0.join("rad/editor.sock")).unwrap();
+    socket.set_nonblocking(true).unwrap();
+    write_request(&mut socket, 1, "hello", json!({}));
+    server.transport.drive(before_wait).unwrap();
+    let hello = server.transport.take_next().unwrap().key;
+    server.transport.finish(hello, b"{}").unwrap();
+    read_frame(&mut server, &mut socket, before_wait);
+
+    let initial = Configuration::prepare_new(&IdentityRegistry::new(7).unwrap()).unwrap();
+    server.actor = Authority::new_at(initial, 1, server.session, before_wait);
+    let first = server
+        .actor
+        .reserve(hello.connection(), Origin::Editor)
+        .unwrap();
+    let pending = server.actor.submit(
+        first,
+        vec![Edit::SetSettings(SettingsData {
+            brightness_percent: 37,
+            ..SettingsData::default()
+        })],
+    );
+    assert!(matches!(pending.as_slice(), [Effect::Persist { .. }]));
+
+    write_request(&mut socket, 2, "undo", json!({}));
+    server.transport.drive(before_wait).unwrap();
+    let key = server.transport.take_next().unwrap().key;
+    let context = IncomingContext {
+        request_id: key.id(),
+        connection: key.connection(),
+        origin: Origin::Editor,
+    };
+    server
+        .command(key, context, rad_authority::Command::Undo, None)
+        .unwrap();
+
+    server.turn().unwrap();
+    let reply = read_frame(&mut server, &mut socket, monotonic_ms().unwrap());
+    assert_eq!(reply["id"], "2");
+    assert_eq!(reply["error"]["code"], "deadline_exceeded");
+    assert_eq!(reply["error"]["outcome"], "not_applied");
+
+    write_request(&mut socket, 3, "status", json!({}));
+    server.turn().unwrap();
+    let status = read_frame(&mut server, &mut socket, monotonic_ms().unwrap());
+    assert_eq!(status["id"], "3");
+    assert_eq!(status["status"], "ok");
+}
