@@ -212,18 +212,14 @@ impl Persistence {
             };
             // Authority emits one outstanding storage operation. Preserve its owned candidate
             // while an unrelated transfer/cleanup is in flight, not a queue of new commands.
-            if self.active.is_some() {
-                if self.deferred.is_none() {
-                    self.deferred = Some((commit, job));
-                } else {
-                    queue.extend(Self::failed(
-                        actor,
-                        commit,
-                        matches!(job, Job::ReadRevision(_)),
-                    ));
-                }
+            if self.deferred.is_none() {
+                self.deferred = Some((commit, job));
             } else {
-                queue.extend(self.start_authority(actor, commit, job));
+                queue.extend(Self::failed(
+                    actor,
+                    commit,
+                    matches!(job, Job::ReadRevision(_)),
+                ));
             }
         }
         let next = self.drive(actor);
@@ -266,14 +262,20 @@ impl Persistence {
         if self.active.is_some() {
             return vec![];
         }
-        if let Some((commit, job)) = self.deferred.take() {
-            return self.start_authority(actor, commit, job);
-        }
-        if let Some((&request, binding)) = self
+        let preparing = self
             .bindings
             .iter()
-            .find(|(_, b)| matches!(b.state, BindingState::Release | BindingState::PrepareAgain))
+            .find(|(_, b)| b.state == BindingState::PrepareAgain);
+        if preparing.is_none()
+            && let Some((commit, job)) = self.deferred.take()
         {
+            return self.start_authority(actor, commit, job);
+        }
+        if let Some((&request, binding)) = preparing.or_else(|| {
+            self.bindings
+                .iter()
+                .find(|(_, b)| b.state == BindingState::Release)
+        }) {
             let cleanup = if binding.state == BindingState::PrepareAgain {
                 Job::UnretainImages {
                     transfer_id: binding.token.clone(),
@@ -296,12 +298,17 @@ impl Persistence {
         }
         if self.active.is_none()
             && let Some(token) = self.unbound.iter().next().cloned()
-            && let Ok(job) = self.worker.submit(Job::ReleaseMedia {
-                transfer_id: token.clone(),
-            })
         {
-            self.unbound_active = Some(token);
-            self.active = Some(Active::Cleanup { job, request: None });
+            match self.worker.submit(Job::ReleaseMedia {
+                transfer_id: token.clone(),
+            }) {
+                Ok(job) => {
+                    self.unbound_active = Some(token);
+                    self.active = Some(Active::Cleanup { job, request: None });
+                }
+                Err(WorkerError::Unavailable) => self.unbound.clear(),
+                Err(WorkerError::Busy) => {}
+            }
         }
         vec![]
     }
@@ -389,7 +396,7 @@ fn outcome_from_store(value: CommitOutcome) -> Outcome {
 
 #[cfg(all(test, feature = "fixture-tests"))]
 #[test]
-fn losing_a_commit_does_not_lose_the_view_rejection_waiting_for_image_cleanup() {
+fn the_view_rejection_does_not_wait_for_the_next_commit_or_share_its_uncertainty() {
     use crate::storage::fixture::{Control, Fault};
     use rad_authority::{Command, Rejection};
     use rad_core::configuration::{Edit, Origin, SettingsData};
@@ -452,15 +459,22 @@ fn losing_a_commit_does_not_lose_the_view_rejection_waiting_for_image_cleanup() 
     ));
     assert!(lane.route(&mut actor, effects).is_empty());
     let timeout = Duration::from_secs(3);
+    let mut events = mio::Events::with_capacity(1);
+    poll.poll(&mut events, Some(timeout)).unwrap();
+    let mut results = lane.poll(&mut actor);
+    assert!(
+        matches!(results.as_slice(), [Effect::Rejected { request, reason: Rejection::ViewChanged }] if *request == rejected),
+        "view rejection blocked behind the next commit"
+    );
+    assert!(actor.finish(rejected));
     assert!(matches!(
         control.entered.recv_timeout(timeout).unwrap(),
         CommitOutcome::Applied { .. }
     ));
     control.release();
-    let mut events = mio::Events::with_capacity(1);
     poll.poll(&mut events, Some(timeout)).unwrap();
     control.resources_dropped();
-    let mut results = lane.poll(&mut actor);
+    results.extend(lane.poll(&mut actor));
     results.extend(lane.poll(&mut actor));
     std::fs::remove_dir_all(path).unwrap();
     let mut unknown = vec![];
@@ -477,6 +491,5 @@ fn losing_a_commit_does_not_lose_the_view_rejection_waiting_for_image_cleanup() 
     }
     assert_eq!(unknown, [committing]);
     assert_eq!(view_changed, [rejected]);
-    assert!(actor.finish(rejected));
     assert_eq!(control.count(), 1);
 }
