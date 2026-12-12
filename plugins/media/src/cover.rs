@@ -318,3 +318,43 @@ fn failed_reads_and_sends_release_capacity_while_another_cover_is_held() {
     other.join().unwrap();
     assert_eq!(held.join().unwrap(), Err(CoverError::Unreadable));
 }
+
+#[test]
+fn a_third_cover_reads_its_file_only_after_a_conversion_finishes() {
+    use std::{sync::Arc, time::Duration};
+    let timeout = Duration::from_secs(2);
+    let path = std::env::temp_dir().join(format!("rad-cover-slots-{}", std::process::id()));
+    std::fs::File::create_new(&path).unwrap();
+    let (converter, receiver) = Converter::stalled();
+    let converter = Arc::new(converter);
+    let start = || {
+        let converter = Arc::clone(&converter);
+        let input = path.clone();
+        let (ready, started) = mpsc::sync_channel(0);
+        let reader = std::thread::spawn(move || {
+            ready.send(()).unwrap();
+            converter.jpeg_hex(&input)
+        });
+        started.recv_timeout(timeout).unwrap();
+        reader
+    };
+    let first = start();
+    let (_, release) = receiver.recv_timeout(timeout).unwrap();
+    let second = start();
+    let (_, held) = receiver.recv_timeout(timeout).unwrap();
+    let third = start();
+    assert!(matches!(
+        receiver.recv_timeout(Duration::from_millis(100)),
+        Err(mpsc::RecvTimeoutError::Timeout)
+    ));
+    std::fs::write(&path, b"updated").unwrap();
+    release.send(Ok("aa".into())).unwrap();
+    let (bytes, resumed) = receiver.recv_timeout(timeout).unwrap();
+    std::fs::remove_file(path).unwrap();
+    assert_eq!(bytes, b"updated");
+    resumed.send(Ok("cc".into())).unwrap();
+    held.send(Ok("bb".into())).unwrap();
+    assert_eq!(first.join().unwrap().unwrap(), "aa");
+    assert_eq!(second.join().unwrap().unwrap(), "bb");
+    assert_eq!(third.join().unwrap().unwrap(), "cc");
+}
