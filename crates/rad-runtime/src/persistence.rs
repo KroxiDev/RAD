@@ -386,3 +386,97 @@ fn outcome_from_store(value: CommitOutcome) -> Outcome {
         CommitOutcome::Uncertain { .. } => Outcome::Uncertain,
     }
 }
+
+#[cfg(all(test, feature = "fixture-tests"))]
+#[test]
+fn losing_a_commit_does_not_lose_the_view_rejection_waiting_for_image_cleanup() {
+    use crate::storage::fixture::{Control, Fault};
+    use rad_authority::{Command, Rejection};
+    use rad_core::configuration::{Edit, Origin, SettingsData};
+    use std::time::Duration;
+
+    let path = std::env::temp_dir().join(format!("rad-cleanup-loss-{}", std::process::id()));
+    std::fs::create_dir(&path).unwrap();
+    let boot = crate::bootstrap::open(&path.join("data"), 57.try_into().unwrap(), 0).unwrap();
+    let mut actor = boot.authority;
+    let mut area = Transfers::create(&path.join("transfers"), 57).unwrap();
+    let context = Context {
+        connection: 1,
+        origin: Origin::Editor,
+        now_ms: 0,
+    };
+    let mut run = |op| area.execute_with(None, context, op).unwrap();
+    let png = include_bytes!("../../../plugins/audio/icons/microphone-muted.png");
+    let Output::Begun { transfer_id } = run(Operation::Begin {
+        kind: transfers::Kind::ImageImport,
+        size: Some(png.len() as u64),
+        export_revision: None,
+        export_snapshot: None,
+    }) else {
+        panic!()
+    };
+    run(Operation::Write {
+        transfer_id: transfer_id.clone(),
+        offset: 0,
+        bytes: png.to_vec(),
+    });
+    let Output::ImagePrepared { media_ref } = run(Operation::Finish { transfer_id }) else {
+        panic!()
+    };
+    let Output::Retained { transfer_id } = run(Operation::RetainImage { media_ref }) else {
+        panic!()
+    };
+
+    let mut control = Control::install(Fault::LostAfterCommit);
+    let mut poll = mio::Poll::new().unwrap();
+    let wake = Arc::new(mio::Waker::new(poll.registry(), mio::Token(1)).unwrap());
+    let mut lane = Persistence::with_transfers(boot.store, area, wake.clone()).unwrap();
+    let stale = actor.reserve(1, Origin::Editor).unwrap();
+    let rejected = stale.request();
+    lane.bind_media(rejected, 1, transfer_id).unwrap();
+    let mut effects = actor.submit(
+        stale,
+        Command::CheckedEdits {
+            expected_revision: actor.view_revision(Origin::Editor).unwrap().value() + 1,
+            steps: vec![],
+        },
+    );
+    let edit = actor.reserve(2, Origin::Editor).unwrap();
+    let committing = edit.request();
+    effects.extend(actor.submit(
+        edit,
+        vec![Edit::SetSettings(SettingsData {
+            brightness_percent: 37,
+            ..SettingsData::default()
+        })],
+    ));
+    assert!(lane.route(&mut actor, effects).is_empty());
+    let timeout = Duration::from_secs(3);
+    assert!(matches!(
+        control.entered.recv_timeout(timeout).unwrap(),
+        CommitOutcome::Applied { .. }
+    ));
+    control.release();
+    let mut events = mio::Events::with_capacity(1);
+    poll.poll(&mut events, Some(timeout)).unwrap();
+    control.resources_dropped();
+    let mut results = lane.poll(&mut actor);
+    results.extend(lane.poll(&mut actor));
+    std::fs::remove_dir_all(path).unwrap();
+    let mut unknown = vec![];
+    let mut view_changed = vec![];
+    for effect in results {
+        match effect {
+            Effect::Unknown { request } => unknown.push(request),
+            Effect::Rejected {
+                request,
+                reason: Rejection::ViewChanged,
+            } => view_changed.push(request),
+            _ => {}
+        }
+    }
+    assert_eq!(unknown, [committing]);
+    assert_eq!(view_changed, [rejected]);
+    assert!(actor.finish(rejected));
+    assert_eq!(control.count(), 1);
+}
