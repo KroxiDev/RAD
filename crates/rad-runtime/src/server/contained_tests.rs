@@ -162,7 +162,13 @@ fn a_change_expired_behind_a_commit_keeps_its_reply_after_a_long_wait() {
     };
 
     let (root, mut server) = runtime("queued-deadline", 942);
-    let before_wait = monotonic_ms().unwrap() - 5000;
+    let before_wait = loop {
+        let now = monotonic_ms().unwrap();
+        if let Some(start) = now.checked_sub(5000) {
+            break start;
+        }
+        std::thread::sleep(Duration::from_millis(5000 - now));
+    };
     let mut socket = UnixStream::connect(root.0.join("rad/editor.sock")).unwrap();
     socket.set_nonblocking(true).unwrap();
     write_request(&mut socket, 1, "hello", json!({}));
