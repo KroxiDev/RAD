@@ -167,7 +167,7 @@ impl crate::release::Source for Curl {
             &temporary.path.join("response"),
             limit as u64,
             cancel,
-            &Progress::default(),
+            None,
         )?;
         let mut bytes = Vec::new();
         File::open(temporary.path.join("response"))?
@@ -186,7 +186,7 @@ impl Curl {
         path: &Path,
         limit: u64,
         cancel: &Cancellation,
-        progress: &Progress,
+        progress: Option<&Progress>,
     ) -> Result<(), Error> {
         let mut url = url.to_owned();
         for redirects in 0..=5 {
@@ -304,28 +304,30 @@ fn curl_capture(
     limit: u64,
     timeout: Duration,
     cancel: &Cancellation,
-    progress: &Progress,
+    progress: Option<&Progress>,
 ) -> Result<crate::installation::Output, Error> {
     // capture polls the real process: cancelling DNS/TLS also kills and reaps curl, without detached workers.
-    // A progress observer owns no thread; file size is read by a short-lived observer joined before return.
-    let completed = Cancellation::default();
-    let observer = std::thread::spawn({
-        let completed = completed.clone();
+    let observer = progress.map(|progress| {
+        let completed = Cancellation::default();
+        let stop = completed.clone();
         let path = path.to_owned();
         let progress = progress.clone();
-        move || {
+        let handle = std::thread::spawn(move || {
             while !completed.is_cancelled() {
                 if let Ok(meta) = fs::metadata(&path) {
                     progress.report(meta.len(), limit);
                 }
                 std::thread::sleep(Duration::from_millis(50));
             }
-        }
+        });
+        (stop, handle)
     });
     command.stderr(Stdio::piped());
     let result = crate::installation::capture(command, Some(timeout), cancel, 65537);
-    completed.cancel();
-    let _ = observer.join();
+    if let Some((stop, handle)) = observer {
+        stop.cancel();
+        let _ = handle.join();
+    }
     let output = result?;
     if output.stdout.len() > 65536 || fs::metadata(path)?.len() > limit {
         return Err(Error("HTTPS response limit exceeded".into()));

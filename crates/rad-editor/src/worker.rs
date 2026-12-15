@@ -1,3 +1,4 @@
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::{
     Arc, Mutex,
     mpsc::{self, Receiver, SyncSender},
@@ -48,14 +49,26 @@ impl<J: Send + 'static, R: Send + 'static> Worker<J, R> {
         let wake: Wake = Default::default();
         let notify = wake.clone();
         std::thread::spawn(move || {
-            while let Ok(job) = jobs.recv() {
-                if results.send(run(job)).is_err() {
-                    break;
-                }
+            let wake_editor = || {
                 let wake = notify.lock().unwrap().clone();
                 if let Some(wake) = wake {
                     wake();
                 }
+            };
+            while let Ok(job) = jobs.recv() {
+                let result = match catch_unwind(AssertUnwindSafe(|| run(job))) {
+                    Ok(result) => result,
+                    Err(payload) => {
+                        drop(jobs);
+                        drop(results);
+                        wake_editor();
+                        resume_unwind(payload);
+                    }
+                };
+                if results.send(result).is_err() {
+                    break;
+                }
+                wake_editor();
             }
         });
         Self {

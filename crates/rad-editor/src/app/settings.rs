@@ -167,7 +167,9 @@ impl App {
                         "What rad-cli and scripts may do, unless a key or action says otherwise.",
                     )));
                     ui.add_space(4.);
-                    if permission_ui(ui, &mut self.global_permissions, self.es, false) {
+                    if self.global_permissions["own"].is_object()
+                        && permission_ui(ui, &mut self.global_permissions, self.es, false)
+                    {
                         self.send(crate::Request::SetPermissions {
                             target: "global".into(),
                             value: serde_json::from_value(self.global_permissions.clone())

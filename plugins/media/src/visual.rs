@@ -8,6 +8,7 @@ use crate::{
 use rad_plugin_sdk::{VisualContent, VisualState};
 use std::{
     fs,
+    os::unix::fs::MetadataExt,
     path::PathBuf,
     sync::Arc,
     time::{Instant, SystemTime},
@@ -20,6 +21,8 @@ const STOPPED: [u8; 4] = [108, 117, 125, 255];
 #[derive(PartialEq)]
 struct CoverKey {
     path: PathBuf,
+    device: u64,
+    inode: u64,
     length: u64,
     modified: Option<SystemTime>,
 }
@@ -89,6 +92,8 @@ impl Reader {
         let metadata = fs::metadata(&path).ok()?;
         let key = CoverKey {
             path,
+            device: metadata.dev(),
+            inode: metadata.ino(),
             length: metadata.len(),
             modified: metadata.modified().ok(),
         };

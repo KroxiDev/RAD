@@ -39,26 +39,27 @@ pub(crate) fn page(
     }
     let query = query.to_lowercase();
     let mut items = Vec::new();
+    let mut used_bytes = 0;
     let mut position = start;
     while position < entries.len() {
         let e = &entries[position];
         if e.name.to_lowercase().contains(&query) || e.id.id().to_lowercase().contains(&query) {
+            if items.len() == 32 {
+                break;
+            }
             let item = json!({"desktop_entry":e.id.id(),"name":e.name});
-            let next_size = serde_json::to_vec(&item)
-                .map_err(|_| "resource_exhausted")?
-                .len();
-            let size: usize = items
-                .iter()
-                .map(|v| serde_json::to_vec(v).expect("JSON value").len() + 1)
-                .sum();
-            if items.len() == 32
-                || size + next_size > rad_api::MAX_PAGE_BYTES - PAGE_ENVELOPE_RESERVE
-            {
+            let separator = usize::from(!items.is_empty());
+            let next_size = separator
+                + serde_json::to_vec(&item)
+                    .map_err(|_| "resource_exhausted")?
+                    .len();
+            if used_bytes + next_size > rad_api::MAX_PAGE_BYTES - PAGE_ENVELOPE_RESERVE {
                 if items.is_empty() {
                     return Err("resource_exhausted");
                 }
                 break;
             }
+            used_bytes += next_size;
             items.push(item);
         }
         position += 1;
