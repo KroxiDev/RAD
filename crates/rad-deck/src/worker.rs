@@ -179,6 +179,7 @@ fn wait(control: &UnixDatagram, link: Option<&dyn Link>, timeout: i32) -> Result
 fn run(shared: Arc<Shared>, control: UnixDatagram, mut connect: Connector) {
     let mut link: Option<Box<dyn Link>> = None;
     let mut sent: [Option<KeyVisual>; 32] = std::array::from_fn(|_| None);
+    let mut next_key = 0;
     let mut brightness = None;
     let mut upload: Option<Upload> = None;
     let mut last_error = None;
@@ -202,6 +203,7 @@ fn run(shared: Arc<Shared>, control: UnixDatagram, mut connect: Connector) {
                 Ok(device) => {
                     link = Some(device);
                     sent = std::array::from_fn(|_| None);
+                    next_key = 0;
                     brightness = None;
                     last_error = None;
                     if !emit(&shared, Event::Connected) {
@@ -245,7 +247,10 @@ fn run(shared: Arc<Shared>, control: UnixDatagram, mut connect: Connector) {
                 brightness = Some(wanted);
             }
             if upload.is_none() {
-                if let Some(key) = (0..32).find(|i| sent[*i].as_ref() != Some(&desired.keys[*i])) {
+                if let Some(key) = (next_key..sent.len())
+                    .chain(0..next_key)
+                    .find(|i| sent[*i].as_ref() != Some(&desired.keys[*i]))
+                {
                     let visual = desired.keys[key].clone();
                     let jpeg = render::jpeg(&visual)?;
                     upload = Some(Upload {
@@ -267,6 +272,7 @@ fn run(shared: Arc<Shared>, control: UnixDatagram, mut connect: Connector) {
             if current.next == current.packets.len() {
                 let complete = upload.take().unwrap();
                 sent[complete.key] = Some(complete.visual);
+                next_key = (complete.key + 1) % sent.len();
             }
             Ok(true)
         })();
