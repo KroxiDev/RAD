@@ -258,3 +258,4 @@ Estas piezas parecen simplificables y no lo son:
 | [0026](adr/0026-aislamiento-y-evidencia-de-pruebas.md) | Aislamiento y evidencia de las pruebas |
 | [0027](adr/0027-politica-de-comentarios.md) | Política de comentarios y excepciones del trinquete |
 | [0028](adr/0028-archivos-privados-compartidos.md) | Publicación y lectura compartidas de archivos privados pequeños |
+| [0029](adr/0029-construccion-en-omarchy-4-6-1.md) | Construcción en Omarchy 4.6.1 con la misma identidad de actualización |

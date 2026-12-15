@@ -7,8 +7,8 @@ y [gate canónico](../docs/testing.md) fijan diseño y validación.
 ## Alcance y estado
 
 Nombre de paquete: **`rust-action-deck`**, arquitectura **x86_64**. Entornos de
-construcción admitidos: **Omarchy 4.0.6 y 4.5.0**, según
-[ADR 0023](../docs/adr/0023-identidad-de-actualizacion-y-entorno-de-construccion.md).
+construcción admitidos: **Omarchy 4.0.6, 4.5.0 y 4.6.1**, según
+[ADR 0029](../docs/adr/0029-construccion-en-omarchy-4-6-1.md).
 Omarchy es rolling: su versión no fija un snapshot de todas sus bibliotecas.
 Cada artefacto declara su ABI glibc mínima real y conserva información del entorno
 de construcción. No se presupone compatibilidad con instalaciones antiguas.
@@ -80,8 +80,8 @@ Se requieren caché Cargo y lockfiles completos, toolchain compatible, herramien
 de construcción Arch (`makepkg`, `fakeroot`, `bsdtar`, `tar`, `zstd`, `readelf`,
 `objcopy`, `strip` y `debugedit`), Python 3 y dependencias de compilación del workspace.
 `debugedit` forma parte de `base-devel`. No se descargan o instalan
-herramientas por este procedimiento. El entorno debe ser Omarchy 4.0.6 o 4.5.0
-x86_64; cualquier otra base se rechaza.
+herramientas por este procedimiento. La compilación exige uno de los
+[entornos admitidos](#alcance-y-estado).
 Usar un entorno de construcción limpio para una release; revisar también los
 metadatos `.BUILDINFO` de makepkg antes de distribuirlos.
 

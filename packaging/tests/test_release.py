@@ -233,7 +233,7 @@ class ReleaseContract(unittest.TestCase):
         return output.getvalue()
 
     def test_build_identifies_supported_hosts_without_changing_update_compatibility(self):
-        for version in ("4.0.6", "4.5.0"):
+        for version in ("4.0.6", "4.5.0", "4.6.1"):
             with self.subTest(version=version):
                 output = self.plan_for_host(f'ID="omarchy"\nVERSION_ID="{version}"\n')
                 self.assertIn(f"build_base=omarchy-{version}", output)
