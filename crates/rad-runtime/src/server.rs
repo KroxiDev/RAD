@@ -186,9 +186,13 @@ impl Server {
         })
     }
     fn clock(&mut self) -> Result<(), RuntimeError> {
+        let now = monotonic_ms().map_err(|_| RuntimeError::Clock)?;
+        self.transport
+            .advance_clock(now)
+            .map_err(|_| RuntimeError::Clock)?;
         let effects = self
             .actor
-            .before_event(monotonic_ms().map_err(|_| RuntimeError::Clock)?)
+            .before_event(now)
             .map_err(|_| RuntimeError::Clock)?;
         self.effects(effects)
     }
@@ -683,8 +687,6 @@ impl Server {
             self.effects(effects)?;
         }
         self.settle()?;
-        // Last on purpose: the transport stamps a response with the time of its latest
-        // `drive`, so answering before it after a long sleep would look expired and be dropped.
         self.pump_options()?;
         // Answered questions leave `waiting_options`, so the credentials installed only for
         // them are released here rather than on a later wake.
