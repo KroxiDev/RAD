@@ -69,7 +69,7 @@ pub fn prepare(
         &stage.path.join(&candidate.metadata.file),
         candidate.metadata.size,
         cancel,
-        progress,
+        Some(progress),
     )?;
     download::verify_file(
         &stage.path.join(&candidate.metadata.file),
