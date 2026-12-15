@@ -804,12 +804,21 @@ impl App {
         if self.pump_replies(ctx).is_break() {
             return;
         }
-        if matches!(
-            self.updates.installation(),
-            crate::updates::Installation::Ready
-                | crate::updates::Installation::HandingOff
-                | crate::updates::Installation::Relayed
-        ) {
+        if self.updates.relaying() {
+            return;
+        }
+        if self.updates.installation() == &crate::updates::Installation::Ready {
+            self.pump_service(ctx);
+            if self.machine_pending == Some(machine::Pending::Reading)
+                && self.can_read_machine()
+                && self.machine_due
+                && !self.worker.busy()
+            {
+                self.machine_due = self
+                    .worker
+                    .submit(Job::Request(Request::MachineSettings {}))
+                    .is_err();
+            }
             return;
         }
         if self.reconnect_needed && !self.worker.busy() {

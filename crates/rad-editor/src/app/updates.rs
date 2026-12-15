@@ -29,8 +29,7 @@ impl App {
             || self.transfer_active
             || self.machine_pending.is_some_and(|pending| {
                 pending != super::machine::Pending::Unresolved
-                    && (pending != super::machine::Pending::Reading
-                        || (self.connected && self.recovery.is_normal()))
+                    && (pending != super::machine::Pending::Reading || self.can_read_machine())
             })
             || self.pending_action.is_some()
             || self.restore_token.is_some()
