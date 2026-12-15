@@ -200,6 +200,7 @@ impl Persistence {
                                 && binding.state == BindingState::Bound
                             {
                                 binding.state = BindingState::PrepareAgain;
+                                continue;
                             }
                         } else {
                             self.release_media(*request);
@@ -210,19 +211,14 @@ impl Persistence {
                 }
             };
             // Authority emits one outstanding storage operation. Preserve its owned candidate
-            // while an unrelated transfer/cleanup is in flight, not a queue of new commands.
-            if self.active.is_some() {
-                if self.deferred.is_none() {
-                    self.deferred = Some((commit, job));
-                } else {
-                    queue.extend(Self::failed(
-                        actor,
-                        commit,
-                        matches!(job, Job::ReadRevision(_)),
-                    ));
-                }
+            if self.deferred.is_none() {
+                self.deferred = Some((commit, job));
             } else {
-                queue.extend(self.start_authority(actor, commit, job));
+                queue.extend(Self::failed(
+                    actor,
+                    commit,
+                    matches!(job, Job::ReadRevision(_)),
+                ));
             }
         }
         let next = self.drive(actor);
@@ -265,40 +261,75 @@ impl Persistence {
         if self.active.is_some() {
             return vec![];
         }
-        if let Some((commit, job)) = self.deferred.take() {
-            return self.start_authority(actor, commit, job);
-        }
-        if let Some((&request, binding)) = self
+        let preparing = self
             .bindings
             .iter()
-            .find(|(_, b)| matches!(b.state, BindingState::Release | BindingState::PrepareAgain))
-            && let Ok(job) = self
-                .worker
-                .submit(if binding.state == BindingState::PrepareAgain {
-                    Job::UnretainImages {
-                        transfer_id: binding.token.clone(),
-                    }
-                } else {
-                    Job::ReleaseMedia {
-                        transfer_id: binding.token.clone(),
-                    }
-                })
+            .find(|(_, b)| b.state == BindingState::PrepareAgain);
+        if preparing.is_none()
+            && let Some((commit, job)) = self.deferred.take()
         {
-            self.active = Some(Active::Cleanup {
-                job,
-                request: Some(request),
-            });
+            return self.start_authority(actor, commit, job);
+        }
+        if let Some((&request, binding)) = preparing.or_else(|| {
+            self.bindings
+                .iter()
+                .find(|(_, b)| b.state == BindingState::Release)
+        }) {
+            let cleanup = if binding.state == BindingState::PrepareAgain {
+                Job::UnretainImages {
+                    transfer_id: binding.token.clone(),
+                }
+            } else {
+                Job::ReleaseMedia {
+                    transfer_id: binding.token.clone(),
+                }
+            };
+            match self.worker.submit(cleanup) {
+                Ok(job) => {
+                    self.active = Some(Active::Cleanup {
+                        job,
+                        request: Some(request),
+                    })
+                }
+                Err(WorkerError::Unavailable) => return self.finish_cleanup(Some(request)),
+                Err(WorkerError::Busy) => {}
+            }
         }
         if self.active.is_none()
             && let Some(token) = self.unbound.iter().next().cloned()
-            && let Ok(job) = self.worker.submit(Job::ReleaseMedia {
-                transfer_id: token.clone(),
-            })
         {
-            self.unbound_active = Some(token);
-            self.active = Some(Active::Cleanup { job, request: None });
+            match self.worker.submit(Job::ReleaseMedia {
+                transfer_id: token.clone(),
+            }) {
+                Ok(job) => {
+                    self.unbound_active = Some(token);
+                    self.active = Some(Active::Cleanup { job, request: None });
+                }
+                Err(WorkerError::Unavailable) => self.unbound.clear(),
+                Err(WorkerError::Busy) => {}
+            }
         }
         vec![]
+    }
+    fn finish_cleanup(&mut self, request: Option<RequestId>) -> Vec<Effect> {
+        let Some(request) = request else {
+            if let Some(token) = self.unbound_active.take() {
+                self.unbound.remove(&token);
+            }
+            return vec![];
+        };
+        if self
+            .bindings
+            .remove(&request)
+            .is_some_and(|binding| binding.state == BindingState::PrepareAgain)
+        {
+            vec![Effect::Rejected {
+                request,
+                reason: rad_authority::Rejection::ViewChanged,
+            }]
+        } else {
+            vec![]
+        }
     }
     pub fn poll(&mut self, actor: &mut Authority) -> Vec<Effect> {
         let Some(active) = self.active else {
@@ -310,9 +341,6 @@ impl Persistence {
             other => other,
         };
         self.active = None;
-        let released = self.worker.take_released();
-        self.bindings.retain(|_, b| !released.contains(&b.token));
-        self.released.extend(released);
         let effects = match completion {
             Ok(Some((id, value))) if id == active.job() => match (active, value) {
                 (Active::Authority { commit, .. }, ResultValue::Commit(outcome)) => {
@@ -330,18 +358,15 @@ impl Persistence {
                     vec![]
                 }
                 (Active::Cleanup { request, .. }, ResultValue::Released(_)) => {
-                    if let Some(request) = request {
-                        self.bindings.remove(&request);
-                    }
-                    if let Some(token) = self.unbound_active.take() {
-                        self.unbound.remove(&token);
-                    }
-                    vec![]
+                    self.finish_cleanup(request)
                 }
                 _ => self.lost(actor, active),
             },
             _ => self.lost(actor, active),
         };
+        let released = self.worker.take_released();
+        self.bindings.retain(|_, b| !released.contains(&b.token));
+        self.released.extend(released);
         self.route(actor, effects)
     }
     fn lost(&mut self, actor: &mut Authority, active: Active) -> Vec<Effect> {
@@ -353,7 +378,7 @@ impl Persistence {
                 self.transfer_result = Some((job, Err(transfers::Error::Io)));
                 vec![]
             }
-            Active::Cleanup { .. } => vec![],
+            Active::Cleanup { request, .. } => self.finish_cleanup(request),
         }
     }
 }
