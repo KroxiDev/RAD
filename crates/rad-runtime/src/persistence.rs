@@ -211,7 +211,6 @@ impl Persistence {
                 }
             };
             // Authority emits one outstanding storage operation. Preserve its owned candidate
-            // while an unrelated transfer/cleanup is in flight, not a queue of new commands.
             if self.deferred.is_none() {
                 self.deferred = Some((commit, job));
             } else {

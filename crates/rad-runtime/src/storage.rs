@@ -74,7 +74,10 @@ pub struct StorageWorker {
     released: Vec<String>,
     thread: JoinHandle<()>,
 }
-struct WakeOnExit(Arc<mio::Waker>);
+struct Replies {
+    sender: Option<SyncSender<Completion>>,
+    wake: Arc<mio::Waker>,
+}
 
 /// Explicit per-test ownership; never selected from an inherited environment.
 #[cfg(all(test, feature = "fixture-tests"))]
@@ -157,9 +160,22 @@ pub(crate) mod fixture {
         NEXT.with(|next| next.borrow_mut().take())
     }
 }
-impl Drop for WakeOnExit {
+impl Replies {
+    fn send(&self, completion: Completion) -> bool {
+        let sent = self
+            .sender
+            .as_ref()
+            .is_some_and(|sender| sender.send(completion).is_ok());
+        if sent {
+            let _ = self.wake.wake();
+        }
+        sent
+    }
+}
+impl Drop for Replies {
     fn drop(&mut self) {
-        let _ = self.0.wake();
+        drop(self.sender.take());
+        let _ = self.wake.wake();
     }
 }
 impl StorageWorker {
@@ -193,8 +209,10 @@ impl StorageWorker {
         let handle = thread::Builder::new()
             .name("rad-store".into())
             .spawn(move || {
-                let _on_exit = WakeOnExit(wake.clone());
-                let completed = replies;
+                let replies = Replies {
+                    sender: Some(replies),
+                    wake,
+                };
                 let mut uncertain_media: Option<String> = None;
                 let mut uncertain_collection = false;
                 while let Ok((id, job)) = commands.recv() {
@@ -381,18 +399,14 @@ impl StorageWorker {
                         .as_mut()
                         .map(Transfers::take_released)
                         .unwrap_or_default();
-                    if completed
-                        .send(Completion {
-                            id,
-                            result,
-                            metadata,
-                            released,
-                        })
-                        .is_err()
-                    {
+                    if !replies.send(Completion {
+                        id,
+                        result,
+                        metadata,
+                        released,
+                    }) {
                         break;
                     }
-                    let _ = wake.wake();
                 }
                 #[cfg(all(test, feature = "fixture-tests"))]
                 if let Some(fixture) = fixture {
