@@ -220,6 +220,12 @@ impl Server {
         self.notices
             .subscribers
             .retain(|id| self.connections.contains(id));
+        if self.notices.subscribers.is_empty() {
+            self.notices.revision = None;
+            self.notices.overview = None;
+            self.notices.plugins = None;
+            return Ok(());
+        }
         let overview = self.overview();
         let revision = overview.view_revision.clone();
         let config = self.notices.revision.as_ref() != Some(&revision);

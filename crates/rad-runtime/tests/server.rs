@@ -195,6 +195,26 @@ fn subscribed_editor_receives_coalesced_invalidation_then_reads_atomic_views() {
         );
         cancel.cancel();
         assert!(subscription.recv().is_err());
+        drop(subscription);
+        assert!(editor.call(Request::Undo {}).unwrap().error.is_none());
+        let mut next = Client::connect(&root, Endpoint::Editor)
+            .unwrap()
+            .subscribe()
+            .unwrap();
+        let mut kinds = std::collections::BTreeSet::new();
+        for _ in NoticeKind::ALL {
+            kinds.insert(next.recv().unwrap().kind);
+        }
+        assert_eq!(kinds, NoticeKind::ALL.into_iter().collect());
+        let rad_api::ResponseData::Board(current) = editor
+            .call(Request::Board { folder_id: None })
+            .unwrap()
+            .data
+        else {
+            panic!("board")
+        };
+        assert_ne!(current.view_revision, board.view_revision);
+        assert!(current.keys[0].is_none());
         send.send(()).unwrap();
     });
     let end = Instant::now() + Duration::from_secs(10);
