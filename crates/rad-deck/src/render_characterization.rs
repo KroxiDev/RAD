@@ -122,11 +122,10 @@ fn two_lines_at_size_limits_fit_without_clipping() {
                 .filter(|p| p.0 != [0; 3])
                 .count()
             };
-            assert_eq!(
-                count("M\nM"),
-                2 * count("M"),
-                "size={size}, placement={placement:?}"
-            );
+            let one = count("M");
+            let two = count("M\nM");
+            assert!(one > 0 && two > 0, "size={size}, placement={placement:?}");
+            assert_eq!(two, 2 * one, "size={size}, placement={placement:?}");
         }
     }
 }

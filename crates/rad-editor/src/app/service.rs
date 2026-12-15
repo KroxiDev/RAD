@@ -62,6 +62,9 @@ impl App {
             }
             Polled::Pending => {}
         }
+        if self.updates.installation() == &crate::updates::Installation::Ready {
+            return;
+        }
         let service_idle = self.service_worker.as_ref().is_some_and(|w| !w.busy());
         let silent = self.attempted
             && !self.connected
@@ -118,7 +121,11 @@ impl App {
             }
             None => {
                 self.service.inspect_due = true;
-                self.reconnect(ctx);
+                if self.updates.installation() == &crate::updates::Installation::Ready {
+                    self.reconnect_needed = true;
+                } else {
+                    self.reconnect(ctx);
+                }
             }
         }
     }

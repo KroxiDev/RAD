@@ -4,6 +4,19 @@ use super::{
 };
 
 impl Server {
+    pub(super) fn respond_page(
+        &mut self,
+        key: RequestKey,
+        context: IncomingContext,
+        data: rad_api::ResponseData,
+    ) -> Result<(), RuntimeError> {
+        let response = self.ok_response(context, data);
+        match self.protocol.encode_response(&response) {
+            Ok(bytes) => self.deliver(key, &response, Some(bytes)),
+            Err(_) => self.respond(key, self.error(context, "resource_exhausted", false)),
+        }
+    }
+
     /// Answers a started request. A response the transport refuses (empty or too large)
     /// becomes a generic error for that client; it never ends the runtime.
     pub(super) fn respond(
@@ -11,7 +24,16 @@ impl Server {
         key: RequestKey,
         response: Response,
     ) -> Result<(), RuntimeError> {
-        if let Ok(bytes) = serde_json::to_vec(&response) {
+        self.deliver(key, &response, serde_json::to_vec(&response).ok())
+    }
+
+    fn deliver(
+        &mut self,
+        key: RequestKey,
+        response: &Response,
+        bytes: Option<Vec<u8>>,
+    ) -> Result<(), RuntimeError> {
+        if let Some(bytes) = bytes {
             match self.transport.finish(key, &bytes) {
                 Ok(()) => return Ok(()),
                 Err(TransportError::InvalidResponse) => {}
@@ -23,7 +45,7 @@ impl Server {
             }
         }
         self.events.record(EventCode::ResponseRefused, None);
-        let generic = self.generic_error(&response);
+        let generic = self.generic_error(response);
         let bytes = serde_json::to_vec(&generic).map_err(|_| RuntimeError::Protocol)?;
         if self.transport.finish(key, &bytes).is_err() {
             self.events.record(EventCode::ResponseDropped, None);

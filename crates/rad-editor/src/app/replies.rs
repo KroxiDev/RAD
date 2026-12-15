@@ -239,6 +239,9 @@ impl App {
                                 }
                             }
                         }
+                        if self.global_permissions["own"] == self.status["global_permissions"] {
+                            self.global_permissions["own"] = r.status["global_permissions"].clone();
+                        }
                         if self.status["view_revision"] != r.status["view_revision"] {
                             self.plugins.dependencies.reset();
                             self.plugins.dependency_status_due = true;

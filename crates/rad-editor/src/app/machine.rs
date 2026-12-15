@@ -112,6 +112,9 @@ impl App {
             self.message_code = failure.details;
         }
     }
+    pub(super) fn can_read_machine(&self) -> bool {
+        self.connected && self.recovery.is_normal()
+    }
     pub(super) fn reconcile_machine(&mut self) {
         self.machine_pending = Some(Pending::Reading);
         self.machine_due = true;
@@ -568,6 +571,105 @@ mod tests {
         settle(&mut app);
         assert!(app.machine_pending.is_none());
         assert!(!actual.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn ready_update_reconciles_autostart_after_reconnect_before_handoff() {
+        use crate::updates::{Backend, Controller, Installation};
+        use eframe::App as _;
+        use rad_update::{Cancellation, Candidate, CheckResult, Prepared, Progress};
+        use std::time::{Duration, Instant};
+
+        struct Update {
+            enabled: Arc<AtomicBool>,
+            handed: mpsc::Sender<bool>,
+        }
+        impl Backend for Update {
+            fn check(&self, _: &Cancellation) -> Result<CheckResult, String> {
+                Ok(CheckResult::Available {
+                    candidate: serde_json::from_value(serde_json::json!({
+                        "tag":"v0.2.0-1","installed_version":"0.1.0-1","metadata":{
+                            "schema":1,"product":"RAD","package":"rust-action-deck",
+                            "version":"0.2.0","pkgrel":1,"architecture":"x86_64",
+                            "file":"rust-action-deck-0.2.0-1-x86_64.pkg.tar.zst","size":1,
+                            "sha256":"0".repeat(64),"base":"omarchy-4.0.6","commit":"0".repeat(40)
+                        }
+                    }))
+                    .unwrap(),
+                    managed: true,
+                })
+            }
+            fn prepare(
+                &self,
+                candidate: &Candidate,
+                _: &Cancellation,
+                _: &Progress,
+            ) -> Result<Prepared, String> {
+                Ok(Prepared {
+                    directory: "/synthetic/stage".into(),
+                    candidate: candidate.clone(),
+                })
+            }
+            fn handoff(&self, _: &Prepared) -> Result<(), String> {
+                self.handed
+                    .send(self.enabled.load(Ordering::SeqCst))
+                    .unwrap();
+                Ok(())
+            }
+            fn discard(&self, _: &Prepared) {}
+        }
+
+        let enabled = Arc::new(AtomicBool::new(false));
+        let mut app = app(enabled.clone());
+        app.wake_registered = true;
+        app.connected = false;
+        app.machine_pending = Some(Pending::Unresolved);
+        let (jobs, observed) = mpsc::channel();
+        app.worker = Worker::spawn(move |job| {
+            jobs.send(()).unwrap();
+            super::super::reload_tests::event(Ok(match job {
+                Job::Connect => Reply::Connected,
+                Job::Request(Request::MachineSettings {}) => answer(true),
+                _ => panic!("unexpected background work during handoff: {job:?}"),
+            }))
+        });
+        let (handed, received) = mpsc::channel();
+        app.updates = Controller::new(Arc::new(Update { enabled, handed }));
+        app.open_settings(crate::screens::Section::Updates);
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let settle_update = |updates: &mut Controller| {
+            while updates.busy() {
+                updates.poll();
+                assert!(Instant::now() < deadline);
+                std::thread::yield_now();
+            }
+        };
+        assert!(app.updates.check());
+        settle_update(&mut app.updates);
+        assert!(app.updates.confirm());
+        assert!(!app.update_pending() && !app.update_drafts());
+        assert!(app.updates.prepare());
+        app.worker.submit(Job::Connect).unwrap();
+        settle_update(&mut app.updates);
+        assert_eq!(app.updates.installation(), &Installation::Ready);
+
+        let ctx = egui::Context::default();
+        let mut frame = eframe::Frame::_new_kittest();
+        while app.updates.installation() != &Installation::Relayed {
+            let _ = ctx.run_ui(Default::default(), |ui| app.ui(ui, &mut frame));
+            assert!(
+                Instant::now() < deadline,
+                "handoff stuck in {:?}",
+                app.updates.installation()
+            );
+        }
+        assert_eq!(received.try_iter().collect::<Vec<_>>(), [true]);
+        assert_eq!(
+            observed.try_iter().count(),
+            2,
+            "only connect and machine read"
+        );
+        assert!(app.machine_pending.is_none());
     }
 
     #[test]

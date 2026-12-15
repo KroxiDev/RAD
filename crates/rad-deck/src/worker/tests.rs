@@ -2,7 +2,7 @@ use super::*;
 use crate::{KeyVisual, protocol};
 use std::{
     os::{fd::AsRawFd, unix::net::UnixDatagram},
-    sync::Mutex,
+    sync::{Mutex, mpsc},
     time::{Duration, Instant},
 };
 static SERIAL: Mutex<()> = Mutex::new(());
@@ -15,6 +15,7 @@ struct State {
     online: bool,
     block: bool,
     fail_close: bool,
+    packet_written: Option<mpsc::Sender<mpsc::Sender<()>>>,
 }
 struct Fake {
     state: Arc<Mutex<State>>,
@@ -41,6 +42,13 @@ impl Link for Fake {
             return Ok(false);
         }
         s.writes.push(*p);
+        if let Some(written) = s.packet_written.clone() {
+            drop(s);
+            let (resume, wait) = mpsc::channel();
+            written.send(resume).map_err(|_| DeckError::Io)?;
+            wait.recv_timeout(Duration::from_secs(3))
+                .map_err(|_| DeckError::Io)?;
+        }
         Ok(true)
     }
     fn feature(&mut self, p: [u8; 32]) -> Result<(), DeckError> {
@@ -119,4 +127,38 @@ fn blocked_output_keeps_one_worker_and_shutdown_does_not_wait_for_render_queue()
         deck.set_desired(desired(100, false)),
         Err(DeckError::Unavailable)
     );
+}
+
+#[test]
+fn a_continuously_changing_first_key_does_not_starve_the_last_key() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    until(Deck::can_spawn);
+    let (state, connect, _poll, wake) = fixture();
+    let (written, packets) = mpsc::channel();
+    state.lock().unwrap().packet_written = Some(written);
+    let mut screen = desired(100, false);
+    screen.keys[0] = KeyVisual::default().brightness_icon(true);
+    let deck = Deck::spawn_connector(screen.clone(), wake, connect).unwrap();
+
+    for (change, key) in (0..32).chain([0]).enumerate() {
+        let jpeg = render::jpeg(&screen.keys[key]).unwrap();
+        let expected = protocol::packets(key as u8, &jpeg).unwrap();
+        if change == 0 {
+            assert!(expected.len() > 1);
+        }
+        for (index, packet) in expected.iter().enumerate() {
+            let resume = packets.recv_timeout(Duration::from_secs(3)).unwrap();
+            let actual = *state.lock().unwrap().writes.last().unwrap();
+            assert_eq!(actual[2], key as u8, "image {change}, packet {index}");
+            assert_eq!(&actual, packet);
+            if index == 0 && change < 32 {
+                screen.keys[0] = KeyVisual::new(&change.to_string(), None, false, false);
+                screen.keys[31] = KeyVisual::default().sleep_icon(true);
+                deck.set_desired(screen.clone()).unwrap();
+            }
+            resume.send(()).unwrap();
+        }
+    }
+    deck.shutdown();
+    until(Deck::can_spawn);
 }

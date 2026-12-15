@@ -66,7 +66,7 @@ struct Completion {
     released: Vec<String>,
 }
 pub struct StorageWorker {
-    sender: SyncSender<(JobId, Job)>,
+    sender: Option<SyncSender<(JobId, Job)>>,
     receiver: Receiver<Completion>,
     pending: Option<JobId>,
     next: u64,
@@ -74,7 +74,10 @@ pub struct StorageWorker {
     released: Vec<String>,
     thread: JoinHandle<()>,
 }
-struct WakeOnExit(Arc<mio::Waker>);
+struct Replies {
+    sender: Option<SyncSender<Completion>>,
+    wake: Arc<mio::Waker>,
+}
 
 /// Explicit per-test ownership; never selected from an inherited environment.
 #[cfg(all(test, feature = "fixture-tests"))]
@@ -157,9 +160,22 @@ pub(crate) mod fixture {
         NEXT.with(|next| next.borrow_mut().take())
     }
 }
-impl Drop for WakeOnExit {
+impl Replies {
+    fn send(&self, completion: Completion) -> bool {
+        let sent = self
+            .sender
+            .as_ref()
+            .is_some_and(|sender| sender.send(completion).is_ok());
+        if sent {
+            let _ = self.wake.wake();
+        }
+        sent
+    }
+}
+impl Drop for Replies {
     fn drop(&mut self) {
-        let _ = self.0.wake();
+        drop(self.sender.take());
+        let _ = self.wake.wake();
     }
 }
 impl StorageWorker {
@@ -189,11 +205,14 @@ impl StorageWorker {
         let mut fixture = fixture::take();
         let metadata = transfers.as_ref().map(Transfers::metadata);
         let (sender, commands) = mpsc::sync_channel::<(JobId, Job)>(1);
-        let (completed, receiver) = mpsc::sync_channel(1);
+        let (replies, receiver) = mpsc::sync_channel(1);
         let handle = thread::Builder::new()
             .name("rad-store".into())
             .spawn(move || {
-                let _on_exit = WakeOnExit(wake.clone());
+                let replies = Replies {
+                    sender: Some(replies),
+                    wake,
+                };
                 let mut uncertain_media: Option<String> = None;
                 let mut uncertain_collection = false;
                 while let Ok((id, job)) = commands.recv() {
@@ -380,18 +399,14 @@ impl StorageWorker {
                         .as_mut()
                         .map(Transfers::take_released)
                         .unwrap_or_default();
-                    if completed
-                        .send(Completion {
-                            id,
-                            result,
-                            metadata,
-                            released,
-                        })
-                        .is_err()
-                    {
+                    if !replies.send(Completion {
+                        id,
+                        result,
+                        metadata,
+                        released,
+                    }) {
                         break;
                     }
-                    let _ = wake.wake();
                 }
                 #[cfg(all(test, feature = "fixture-tests"))]
                 if let Some(fixture) = fixture {
@@ -402,7 +417,7 @@ impl StorageWorker {
             })
             .map_err(|_| WorkerError::Unavailable)?;
         Ok(Self {
-            sender,
+            sender: Some(sender),
             receiver,
             pending: None,
             next: 1,
@@ -417,6 +432,9 @@ impl StorageWorker {
     /// Return the original job on failure, so the one already-started Authority
     /// persist can wait behind transfer IO without cloning or losing its candidate.
     pub fn try_submit(&mut self, job: Job) -> Result<JobId, (WorkerError, Box<Job>)> {
+        let Some(sender) = &self.sender else {
+            return Err((WorkerError::Unavailable, Box::new(job)));
+        };
         if self.pending.is_some() || self.released.len() >= 2 {
             return Err((WorkerError::Busy, Box::new(job)));
         }
@@ -424,10 +442,11 @@ impl StorageWorker {
         let Some(next) = self.next.checked_add(1) else {
             return Err((WorkerError::Unavailable, Box::new(job)));
         };
-        match self.sender.try_send((id, job)) {
+        match sender.try_send((id, job)) {
             Ok(()) => {}
             Err(TrySendError::Full((_, job))) => return Err((WorkerError::Busy, Box::new(job))),
             Err(TrySendError::Disconnected((_, job))) => {
+                self.sender = None;
                 return Err((WorkerError::Unavailable, Box::new(job)));
             }
         }
@@ -437,17 +456,18 @@ impl StorageWorker {
     }
     pub fn take(&mut self) -> Result<Option<(JobId, ResultValue)>, WorkerError> {
         match self.receiver.try_recv() {
-            Ok(c) => {
-                if self.pending != Some(c.id) {
-                    return Err(WorkerError::Unavailable);
-                }
+            Ok(c) if self.pending == Some(c.id) => {
                 self.pending = None;
                 self.metadata = c.metadata;
                 self.released.extend(c.released);
                 Ok(Some((c.id, c.result)))
             }
             Err(TryRecvError::Empty) => Ok(None),
-            Err(TryRecvError::Disconnected) => Err(WorkerError::Unavailable),
+            Ok(_) | Err(TryRecvError::Disconnected) => {
+                self.sender = None;
+                self.pending = None;
+                Err(WorkerError::Unavailable)
+            }
         }
     }
     /// Ends the thread and waits for it, so what it owned (the transfer folder) is free.

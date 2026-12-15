@@ -1,5 +1,6 @@
 use crate::*;
 use rad_core::{configuration::Mode, identity::Binding, permissions::Permissions};
+use std::{cell::OnceCell, collections::BTreeSet};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Visible<T> {
     Visible(T),
@@ -47,9 +48,46 @@ pub enum EntityView {
     Button(ButtonView),
     Action(ActionView),
 }
+
+struct Visibility<'a> {
+    origin: Origin,
+    data: &'a ConfigurationData,
+    folders: OnceCell<BTreeSet<EntityIdentity>>,
+}
+
+impl Visibility<'_> {
+    fn allows(&self, permissions: Permissions) -> bool {
+        self.origin == Origin::Editor || permissions.consult()
+    }
+
+    fn button_visible(&self, button: &rad_core::configuration::ButtonData) -> bool {
+        self.allows(button.permissions.resolve(self.data.global_permissions))
+    }
+
+    fn folders(&self) -> &BTreeSet<EntityIdentity> {
+        self.folders.get_or_init(|| self.visible_folders())
+    }
+}
+
 impl Authority {
+    fn visibility(&self, origin: Origin) -> Visibility<'_> {
+        Visibility {
+            origin,
+            data: self.published.configuration().data(),
+            folders: OnceCell::new(),
+        }
+    }
+
     pub fn get(&self, origin: Origin, id: rad_core::identity::ShortId) -> Option<EntityView> {
-        let data = self.published.configuration().data();
+        self.entity_view(&self.visibility(origin), id)
+    }
+
+    fn entity_view(
+        &self,
+        visibility: &Visibility<'_>,
+        id: rad_core::identity::ShortId,
+    ) -> Option<EntityView> {
+        let data = visibility.data;
         for b in &data.buttons {
             let permissions = b.permissions.resolve(data.global_permissions);
             let busy = self.runs.keys().any(|id| {
@@ -57,10 +95,10 @@ impl Authority {
                     .snapshot(*id)
                     .is_some_and(|snapshot| snapshot.button().binding == b.binding)
             });
-            let parent_visible = origin == Origin::Editor || permissions.consult();
+            let parent_visible = visibility.allows(permissions);
             let action_view = |a: &rad_core::configuration::ActionData| {
                 let permissions = a.permissions.resolve(permissions);
-                if origin != Origin::Editor && !permissions.consult() {
+                if !visibility.allows(permissions) {
                     return Visible::Restricted;
                 }
                 let kind = match &a.kind {
@@ -100,7 +138,7 @@ impl Authority {
                             _ => None,
                         };
                         target
-                            .filter(|id| self.visible_folders(origin).contains(id))
+                            .filter(|id| visibility.folders().contains(id))
                             .and_then(|id| {
                                 data.folders
                                     .iter()
@@ -168,11 +206,15 @@ pub struct ResultView {
 }
 impl Authority {
     pub fn result(&self, origin: Origin, id: ExecutionId) -> Option<ResultView> {
+        self.result_view(&self.visibility(origin), id)
+    }
+
+    fn result_view(&self, visibility: &Visibility<'_>, id: ExecutionId) -> Option<ResultView> {
         let result = self.engine.result(id)?;
         let target = match result.target {
             Target::Button(id) | Target::Action(id) => id,
         };
-        let data = self.published.configuration().data();
+        let data = visibility.data;
         let binding = data
             .buttons
             .iter()
@@ -183,12 +225,12 @@ impl Authority {
                     .flat_map(|b| b.actions.iter().map(|a| a.binding)),
             )
             .find(|b| b.identity() == target)?;
-        self.get(origin, binding.short())?;
+        self.entity_view(visibility, binding.short())?;
         let steps = result
             .steps
             .into_iter()
             .map(|step| {
-                if self.get(origin, step.action.short()).is_some() {
+                if self.entity_view(visibility, step.action.short()).is_some() {
                     Visible::Visible(step)
                 } else {
                     Visible::Restricted
@@ -215,10 +257,12 @@ impl Authority {
     pub(super) fn refresh_views(&mut self) {
         self.observed_executions
             .retain(|id| self.engine.result(*id).is_some());
+        let automation = self.visibility(Origin::Automation);
+        let editor_visibility = self.visibility(Origin::Editor);
         let results: Vec<_> = self
             .observed_executions
             .iter()
-            .filter_map(|id| self.result(Origin::Automation, *id))
+            .filter_map(|id| self.result_view(&automation, *id))
             .collect();
         let editor = EditorProjection {
             revision: self.revision,
@@ -226,15 +270,11 @@ impl Authority {
             results: self
                 .observed_executions
                 .iter()
-                .filter_map(|id| self.result(Origin::Editor, *id))
+                .filter_map(|id| self.result_view(&editor_visibility, *id))
                 .collect(),
             installed: self.installed.clone(),
             storage: self.state,
         };
-        if self.editor_projection.as_ref() != Some(&editor) {
-            self.editor_revision = self.editor_revision.and_then(|v| v.checked_add(1));
-            self.editor_projection = Some(editor);
-        }
         let data = self.published.configuration().data();
         let visible: Vec<_> = data
             .buttons
@@ -243,22 +283,26 @@ impl Authority {
                 std::iter::once(b.binding.short())
                     .chain(b.actions.iter().map(|a| a.binding.short()))
             })
-            .filter_map(|id| self.get(Origin::Automation, id))
+            .filter_map(|id| self.entity_view(&automation, id))
             .collect();
         let appearance: Vec<_> = data
             .buttons
             .iter()
-            .filter_map(|b| self.appearance(Origin::Automation, b.binding.short()))
+            .filter_map(|b| automation.appearance(b))
             .collect();
         let folders: Vec<_> = data
             .folders
             .iter()
-            .filter_map(|f| self.folder(Origin::Automation, f.binding.short()))
+            .filter_map(|f| automation.folder(f))
             .collect();
         let active = folders
             .iter()
             .find(|f| f.binding.identity() == self.active)
             .map(|f| f.binding);
+        if self.editor_projection.as_ref() != Some(&editor) {
+            self.editor_revision = self.editor_revision.and_then(|v| v.checked_add(1));
+            self.editor_projection = Some(editor);
+        }
         self.editor_active = data
             .folders
             .iter()
@@ -376,16 +420,21 @@ impl Authority {
         origin: Origin,
         id: rad_core::identity::ShortId,
     ) -> Option<AppearanceView> {
-        if !matches!(self.get(origin, id), Some(EntityView::Button(_))) {
-            return None;
-        }
-        let button = self
-            .published
-            .configuration()
-            .data()
+        let visibility = self.visibility(origin);
+        let button = visibility
+            .data
             .buttons
             .iter()
             .find(|b| b.binding.short() == id)?;
+        visibility.appearance(button)
+    }
+}
+
+impl Visibility<'_> {
+    fn appearance(&self, button: &rad_core::configuration::ButtonData) -> Option<AppearanceView> {
+        if !self.button_visible(button) {
+            return None;
+        }
         let visual = match &button.visual {
             rad_core::configuration::VisualSource::Manual => VisualView::Static,
             rad_core::configuration::VisualSource::External { type_key, .. } => {
@@ -428,12 +477,23 @@ impl Authority {
         }
     }
     pub fn folder(&self, origin: Origin, id: rad_core::identity::ShortId) -> Option<FolderView> {
-        let data = self.published.configuration().data();
-        let visible = self.visible_folders(origin);
-        let f = data
+        let visibility = self.visibility(origin);
+        let folder = visibility
+            .data
             .folders
             .iter()
-            .find(|f| f.binding.short() == id && visible.contains(&f.binding.identity()))?;
+            .find(|f| f.binding.short() == id)?;
+        visibility.folder(folder)
+    }
+}
+
+impl Visibility<'_> {
+    fn folder(&self, f: &rad_core::configuration::FolderData) -> Option<FolderView> {
+        let data = self.data;
+        let visible = self.folders();
+        if !visible.contains(&f.binding.identity()) {
+            return None;
+        }
         let slots = f
             .slots
             .iter()
@@ -444,7 +504,7 @@ impl Authority {
                         .iter()
                         .find(|b| b.binding.identity() == id)
                         .expect("validated folder");
-                    if self.get(origin, b.binding.short()).is_some() {
+                    if self.button_visible(b) {
                         Visible::Visible(b.binding)
                     } else {
                         Visible::Restricted
@@ -454,7 +514,7 @@ impl Authority {
             .collect();
         let entry = data.buttons.iter().find(|b| {
             b.actions.iter().any(|a| matches!(a.kind, rad_core::configuration::ActionKind::EnterFolder(id) if id == f.binding.identity()))
-                && (origin == Origin::Editor || b.permissions.resolve(data.global_permissions).consult())
+                && self.button_visible(b)
         });
         Some(FolderView {
             parent_binding: f.parent.filter(|p| visible.contains(p)).and_then(|p| {
@@ -470,11 +530,11 @@ impl Authority {
             slots,
         })
     }
-    fn visible_folders(&self, origin: Origin) -> std::collections::BTreeSet<EntityIdentity> {
-        let data = self.published.configuration().data();
-        let mut visible = std::collections::BTreeSet::new();
+    fn visible_folders(&self) -> BTreeSet<EntityIdentity> {
+        let data = self.data;
+        let mut visible = BTreeSet::new();
         for folder in &data.folders {
-            let has_content = origin == Origin::Editor
+            let has_content = self.origin == Origin::Editor
                 || folder.slots.iter().flatten().any(|id| {
                     let b = data
                         .buttons

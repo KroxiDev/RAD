@@ -1146,3 +1146,58 @@ fn text_style_save_keeps_hidden_text_and_sends_only_changed_base_fields_or_compl
     assert_eq!(value["states"]["on"]["text_color"], "#FF8040");
     assert_eq!(value["states"]["on"]["text_band"], false);
 }
+
+#[test]
+fn overview_syncs_untouched_global_permissions_and_keeps_real_update_blockers() {
+    use crate::screens::Section;
+
+    let ctx = egui::Context::default();
+    for section in [Section::Updates, Section::Automation] {
+        let mut app = app();
+        app.open_settings(section);
+        if section == Section::Automation {
+            let _ = ctx.run_ui(Default::default(), |ui| {
+                app.settings_screen(ui, &Look::new(&Default::default()))
+            });
+            app.open_settings(Section::Updates);
+        }
+        let overview = |app: &mut App, permissions: Value| {
+            app.worker = worker(move |_| {
+                event(Ok(Reply::Refresh(Refresh {
+                    status: json!({"global_permissions": permissions}),
+                    board: None,
+                    inspection: None,
+                })))
+            });
+            app.worker
+                .submit(Job::Refresh {
+                    board: false,
+                    overview: true,
+                    selected: None,
+                })
+                .unwrap();
+            let deadline = Instant::now() + std::time::Duration::from_secs(3);
+            while app.worker.busy() {
+                let _ = app.pump_replies(&ctx);
+                assert!(Instant::now() < deadline);
+                std::thread::yield_now();
+            }
+        };
+
+        let restricted = json!({"consult":true,"modify":false,"execute":false});
+        let editable = json!({"consult":true,"modify":true,"execute":false});
+        overview(&mut app, restricted.clone());
+        assert!(!app.update_drafts(), "opening {section:?} created a draft");
+        assert_eq!(app.global_permissions["own"], restricted);
+
+        overview(&mut app, editable.clone());
+        assert!(!app.update_drafts());
+        assert_eq!(app.global_permissions["own"], editable);
+
+        app.global_permissions["own"]["execute"] = json!(true);
+        let draft = app.global_permissions.clone();
+        overview(&mut app, restricted);
+        assert_eq!(app.global_permissions, draft);
+        assert!(app.update_drafts());
+    }
+}

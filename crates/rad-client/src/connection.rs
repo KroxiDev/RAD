@@ -7,6 +7,10 @@ use std::{
     net::Shutdown,
     os::unix::net::UnixStream,
     path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,6 +33,9 @@ pub struct Client {
 }
 impl Client {
     pub fn connect(runtime_dir: &Path, endpoint: Endpoint) -> Result<Self, Failure> {
+        Self::open(runtime_dir, endpoint)?.hello()
+    }
+    fn open(runtime_dir: &Path, endpoint: Endpoint) -> Result<Self, Failure> {
         if !private_directory(runtime_dir) || !private_directory(&runtime_dir.join("rad")) {
             return Err(Failure {
                 code: "runtime_unavailable",
@@ -59,27 +66,35 @@ impl Client {
             session_id: None,
             outcome: None,
         })?;
-        let mut client = Self {
+        Ok(Self {
             stream,
             session: None,
             next_id: 1,
             closed: false,
-        };
-        let response = client.call(rad_api::Request::Hello {})?;
+        })
+    }
+    fn hello(mut self) -> Result<Self, Failure> {
+        let response = self.call(rad_api::Request::Hello {})?;
         let valid = matches!(&response.data, rad_api::ResponseData::Hello(hello)
             if hello.protocol == rad_api::VERSION && Some(hello.session_id.as_str()) == response.session_id.as_deref());
         if response.status != Status::Ok || !valid {
-            return Err(client.fail("invalid_request", Some(1), None));
+            return Err(self.fail("invalid_request", Some(1), None));
         }
-        client.session = response.session_id;
-        Ok(client)
+        self.session = response.session_id;
+        Ok(self)
     }
     pub fn call(&mut self, request: rad_api::Request) -> Result<Response, Failure> {
         self.call_until(request, Instant::now() + Duration::from_secs(10))
     }
     /// Consume a dedicated connection; ordinary RPC and subscription frames are
     /// never multiplexed through the synchronous response reader.
-    pub fn subscribe(mut self) -> Result<Subscription, Failure> {
+    pub fn subscribe(self) -> Result<Subscription, Failure> {
+        self.subscribe_with_cancellation(Arc::default())
+    }
+    fn subscribe_with_cancellation(
+        mut self,
+        cancelled: Arc<AtomicBool>,
+    ) -> Result<Subscription, Failure> {
         let response = self.call(rad_api::Request::Subscribe {})?;
         if response.status != Status::Ok {
             let code = response
@@ -95,7 +110,7 @@ impl Client {
         Ok(Subscription {
             stream: self.stream,
             session: self.session.expect("connected session"),
-            cancelled: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            cancelled,
         })
     }
     pub fn request(&mut self, operation: &str, arguments: Value) -> Result<Response, Failure> {
@@ -166,14 +181,10 @@ impl Client {
             }
             let mut payload = vec![0; length];
             read_exact_until(&mut self.stream, &mut payload, deadline)?;
-            let response = rad_wire::parse_json(&payload)
-                .map_err(|_| io::Error::from(io::ErrorKind::InvalidData))
-                .and_then(|value| {
-                    Response::decode_value(value, id, self.session.as_deref(), operation_code)
-                        .map_err(|_| io::Error::from(io::ErrorKind::InvalidData))
-                })
+            let value = rad_wire::parse_json(&payload)
                 .map_err(|_| io::Error::from(io::ErrorKind::InvalidData))?;
-            Ok(response)
+            Response::decode_value(value, id, self.session.as_deref(), operation_code)
+                .map_err(|_| io::Error::from(io::ErrorKind::InvalidData))
         })();
         match result {
             Ok(response) => Ok(response),
@@ -259,16 +270,30 @@ fn private_directory(path: &Path) -> bool {
 pub struct Subscription {
     stream: UnixStream,
     session: String,
-    cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    cancelled: Arc<AtomicBool>,
 }
-pub struct SubscriptionCancel(UnixStream, std::sync::Arc<std::sync::atomic::AtomicBool>);
+pub struct SubscriptionCancel(UnixStream, Arc<AtomicBool>);
 impl SubscriptionCancel {
     pub fn cancel(&self) {
-        self.1.store(true, std::sync::atomic::Ordering::Release);
+        self.1.store(true, Ordering::Release);
         let _ = self.0.shutdown(Shutdown::Both);
     }
 }
 impl Subscription {
+    pub fn connect(
+        runtime_dir: &Path,
+        endpoint: Endpoint,
+        register: impl FnOnce(SubscriptionCancel),
+    ) -> Result<Self, Failure> {
+        let mut client = Client::open(runtime_dir, endpoint)?;
+        let stream = client
+            .stream
+            .try_clone()
+            .map_err(|_| client.fail("runtime_unavailable", None, None))?;
+        let cancelled = Arc::<AtomicBool>::default();
+        register(SubscriptionCancel(stream, cancelled.clone()));
+        client.hello()?.subscribe_with_cancellation(cancelled)
+    }
     pub fn cancellation(&self) -> io::Result<SubscriptionCancel> {
         self.stream
             .try_clone()
@@ -276,7 +301,7 @@ impl Subscription {
     }
     pub fn recv(&mut self) -> Result<rad_api::Notice, Failure> {
         let result = (|| {
-            if self.cancelled.load(std::sync::atomic::Ordering::Acquire) {
+            if self.cancelled.load(Ordering::Acquire) {
                 return Err(io::ErrorKind::Interrupted.into());
             }
             let mut header = [0; 4];
@@ -297,7 +322,7 @@ impl Subscription {
             {
                 return Err(io::ErrorKind::InvalidData.into());
             }
-            if self.cancelled.load(std::sync::atomic::Ordering::Acquire) {
+            if self.cancelled.load(Ordering::Acquire) {
                 return Err(io::ErrorKind::Interrupted.into());
             }
             Ok(notice)

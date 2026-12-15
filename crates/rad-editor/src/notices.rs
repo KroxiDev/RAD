@@ -1,5 +1,5 @@
 use rad_api::NoticeKind;
-use rad_client::connection::{Client, Endpoint, SubscriptionCancel};
+use rad_client::connection::{Endpoint, Subscription, SubscriptionCancel};
 use std::{
     collections::BTreeSet,
     path::PathBuf,
@@ -27,17 +27,20 @@ impl Notices {
                 if source.0.lock().unwrap().stopped {
                     break;
                 }
-                let connection =
-                    Client::connect(&runtime, Endpoint::Editor).and_then(Client::subscribe);
-                if let Ok(mut subscription) = connection
-                    && let Ok(cancel) = subscription.cancellation()
-                {
+                let connection = Subscription::connect(&runtime, Endpoint::Editor, |cancel| {
+                    let mut state = source.0.lock().unwrap();
+                    if state.stopped {
+                        cancel.cancel();
+                    } else {
+                        state.cancel = Some(cancel);
+                    }
+                });
+                if let Ok(mut subscription) = connection {
                     {
                         let mut state = source.0.lock().unwrap();
                         if state.stopped {
                             break;
                         }
-                        state.cancel = Some(cancel);
                         state.connection = Some(true);
                         state.last_connection = Some(true);
                         state.kinds.extend(NoticeKind::ALL);

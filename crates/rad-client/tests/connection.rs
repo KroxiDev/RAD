@@ -161,3 +161,18 @@ fn cli_appearance_keeps_omission_distinct_from_an_explicit_empty_states_map() {
         worker.join().unwrap();
     }
 }
+
+#[test]
+fn a_stop_already_requested_at_registration_prevents_hello() {
+    let runtime = Fixture::new();
+    let listener = runtime.listener("editor.sock");
+    listener.set_nonblocking(true).unwrap();
+    let result =
+        rad_client::connection::Subscription::connect(&runtime.path, Endpoint::Editor, |cancel| {
+            cancel.cancel()
+        });
+    assert!(result.is_err());
+    let (mut peer, _) = listener.accept().unwrap();
+    peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    assert_eq!(peer.read(&mut [0]).unwrap(), 0);
+}
