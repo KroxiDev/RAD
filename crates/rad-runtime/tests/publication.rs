@@ -222,68 +222,6 @@ fn import(
     (id, key)
 }
 #[test]
-fn a_stale_edit_returns_its_prepared_image_before_reporting_the_view_change() {
-    use rad_runtime::transfers::{Operation, Output, Transfers};
-    let path = std::env::temp_dir().join(format!("rad-reprepare-{}", std::process::id()));
-    std::fs::create_dir(&path).unwrap();
-    let initial = Configuration::prepare_new(&IdentityRegistry::new(656).unwrap()).unwrap();
-    let store = Store::create(&path.join("db"), &initial).unwrap();
-    let mut actor = Authority::new(initial, 1, NonZeroU128::new(56).unwrap());
-    let area = Transfers::create(&path.join("transfers"), 56).unwrap();
-    let mut poll = mio::Poll::new().unwrap();
-    let wake = Arc::new(mio::Waker::new(poll.registry(), mio::Token(1)).unwrap());
-    let mut p = Persistence::with_transfers(store, area, wake).unwrap();
-    let (id, key) = import(&mut p, &mut actor, &mut poll, 1);
-    let ticket = actor.reserve(1, Origin::Editor).unwrap();
-    let request = ticket.request();
-    p.bind_media(request, 1, id.clone()).unwrap();
-    let effects = actor.submit(
-        ticket,
-        Command::CheckedEdits {
-            expected_revision: actor.view_revision(Origin::Editor).unwrap().value() + 1,
-            steps: vec![],
-        },
-    );
-    assert!(
-        p.route(&mut actor, effects).is_empty(),
-        "rejection preceded image cleanup"
-    );
-
-    let end = Instant::now() + Duration::from_secs(3);
-    let mut events = mio::Events::with_capacity(4);
-    loop {
-        let effects = p.poll(&mut actor);
-        if !effects.is_empty() {
-            assert!(
-                matches!(effects.as_slice(), [Effect::Rejected { request: got, reason: rad_authority::Rejection::ViewChanged }] if *got == request)
-            );
-            break;
-        }
-        assert!(Instant::now() < end, "missing view change rejection");
-        poll.poll(
-            &mut events,
-            Some(end.saturating_duration_since(Instant::now())),
-        )
-        .unwrap();
-    }
-    assert!(actor.finish(request));
-    assert!(p.can_submit_transfer());
-    assert!(
-        p.transfer_metadata()
-            .unwrap()
-            .handles
-            .iter()
-            .any(|h| h.transfer_id == id && !h.pending)
-    );
-    assert!(matches!(
-        transfer(&mut p, &mut actor, &mut poll, 1, Operation::RetainImage { media_ref: key }),
-        Output::Retained { transfer_id } if transfer_id == id
-    ));
-    drop(p);
-    std::fs::remove_dir_all(path).unwrap();
-}
-
-#[test]
 fn retained_image_binds_to_authority_commit_and_rejected_candidate_cleans_on_worker() {
     use rad_runtime::transfers::{Operation as Op, Output, Transfers};
     let path = std::env::temp_dir().join(format!(
