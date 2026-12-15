@@ -381,8 +381,8 @@ def build(development=False, plan=False, reuse_build=False):
                       if "=" in line)
     build_version = os_release.get("VERSION_ID", "").strip('"')
     if (os_release.get("ID", "").strip('"') != "omarchy"
-            or build_version not in ("4.0.6", "4.5.0")):
-        raise ValueError("the identified build base must be Omarchy 4.0.6 or 4.5.0; this does not certify its rolling snapshot")
+            or build_version not in ("4.0.6", "4.5.0", "4.6.1")):
+        raise ValueError("the identified build base must be Omarchy 4.0.6, 4.5.0 or 4.6.1. This does not certify its rolling snapshot")
     build_base = f"omarchy-{build_version}"
     commit = git("rev-parse", "HEAD")
     epoch = git("show", "-s", "--format=%ct", "HEAD")
