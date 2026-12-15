@@ -30,6 +30,7 @@ fn fixture() -> Candidate {
 fn child_override_visible_under_hidden_parent_and_hidden_get_is_not_found() {
     let c = fixture();
     let mut data = c.configuration().data().clone();
+    let root = data.folders[0].binding;
     let b = data.buttons[0].binding;
     let child = data.buttons[0].actions[0].binding;
     data.buttons[0].permissions =
@@ -41,6 +42,10 @@ fn child_override_visible_under_hidden_parent_and_hidden_get_is_not_found() {
         .unwrap();
     let a = Authority::new(c, 1, std::num::NonZeroU128::new(1).unwrap());
     assert_eq!(a.get(Origin::Automation, b.short()), None);
+    assert!(a.appearance(Origin::Automation, b.short()).is_none());
+    assert!(a.appearance(Origin::Editor, b.short()).is_some());
+    let folder = a.folder(Origin::Automation, root.short()).unwrap();
+    assert_eq!(folder.slots[0], Some(Visible::Restricted));
     assert_eq!(
         a.get(
             Origin::Automation,
