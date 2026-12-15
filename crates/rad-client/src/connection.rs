@@ -181,14 +181,10 @@ impl Client {
             }
             let mut payload = vec![0; length];
             read_exact_until(&mut self.stream, &mut payload, deadline)?;
-            let response = rad_wire::parse_json(&payload)
-                .map_err(|_| io::Error::from(io::ErrorKind::InvalidData))
-                .and_then(|value| {
-                    Response::decode_value(value, id, self.session.as_deref(), operation_code)
-                        .map_err(|_| io::Error::from(io::ErrorKind::InvalidData))
-                })
+            let value = rad_wire::parse_json(&payload)
                 .map_err(|_| io::Error::from(io::ErrorKind::InvalidData))?;
-            Ok(response)
+            Response::decode_value(value, id, self.session.as_deref(), operation_code)
+                .map_err(|_| io::Error::from(io::ErrorKind::InvalidData))
         })();
         match result {
             Ok(response) => Ok(response),
