@@ -71,19 +71,8 @@ pub(super) fn recv(s: &mut UnixStream) -> Value {
 fn collection_barrier_stops_readiness_until_changed() {
     let now = Instant::now();
     let mut s = Session {
-        transport: None,
         phase: 3,
-        attempt: now,
-        retry: now,
-        waits: vec![],
-        queries: vec![],
-        watches: vec![],
-        serial: 0,
-        blocked: false,
-        capabilities: vec![],
-        discarded: None,
-        pending_text: None,
-        backoff: Duration::from_millis(250),
+        ..Session::new(now)
     };
     s.event("CurrentSceneCollectionChanging", &Value::Null, now);
     assert!(!s.ready());
@@ -617,17 +606,7 @@ fn flooded_session_defers_payload_over_64k_until_next_worker_turn() {
     let mut session = Session {
         transport: Some(transport),
         phase: 3,
-        attempt: now,
-        retry: now,
-        waits: vec![],
-        queries: vec![],
-        watches: vec![],
-        serial: 0,
-        blocked: false,
-        capabilities: vec![],
-        discarded: None,
-        pending_text: None,
-        backoff: Duration::from_millis(250),
+        ..Session::new(now)
     };
     session.receive(now).unwrap();
     assert!(!session.blocked, "processed fifth frame past 64KiB budget");
@@ -886,21 +865,7 @@ fn failed_attempt_backoff_grows_to_two_seconds_with_controlled_clock() {
     };
     drop(listener);
     let mut now = Instant::now();
-    let mut s = Session {
-        transport: None,
-        phase: 0,
-        attempt: now,
-        retry: now,
-        waits: vec![],
-        queries: vec![],
-        watches: vec![],
-        serial: 0,
-        blocked: false,
-        capabilities: vec![],
-        discarded: None,
-        pending_text: None,
-        backoff: Duration::from_millis(250),
-    };
+    let mut s = Session::new(now);
     for millis in [250, 500, 1000, 2000, 2000] {
         s.transport = Some(Transport::connect(endpoint).unwrap());
         s.attempt = now;
