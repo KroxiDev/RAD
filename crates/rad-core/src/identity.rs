@@ -131,6 +131,11 @@ impl IdentityRegistry {
     pub fn records(&self) -> impl Iterator<Item = IdentityRecord> + '_ {
         self.records.values().copied()
     }
+    pub(crate) fn is_active(&self, binding: Binding) -> bool {
+        self.records
+            .get(&binding.short)
+            .is_some_and(|record| !record.retired && record.binding == binding)
+    }
     /// Assign a fresh binding (also the primitive for duplication).
     /// High-water marks include retired/imported entries. Checks precede mutation;
     /// local serials ignore foreign serials but short-ID counters include all origins.
