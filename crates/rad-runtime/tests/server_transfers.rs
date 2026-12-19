@@ -51,6 +51,56 @@ fn serve(root: Directory, run: impl FnOnce(PathBuf) + Send + 'static) {
 }
 
 #[test]
+fn cli_get_returns_actions_and_text_styles_for_button_and_states() {
+    serve(directory("appearance"), |path| {
+        let mut editor = Client::connect(&path, Endpoint::Editor).unwrap();
+        ok(
+            &mut editor,
+            "create_button",
+            json!({"folder_id":"f1","position":0,"name":"Styled"}),
+        );
+        ok(
+            &mut editor,
+            "add_action",
+            json!({"button_id":"b1","type":"wait","parameters":{"milliseconds":0}}),
+        );
+        ok(
+            &mut editor,
+            "edit",
+            json!({"changes":[{"kind":"set","id":"b1","field":"appearance","value":{
+                "text":"Base","image":null,"text_position":"top",
+                "text_size":19,"text_color":"#1234AB","text_band":false,
+                "states":{
+                    "off":{"text":"Off","image":null},
+                    "on":{"text":"On","image":null,"text_position":"bottom"}
+                }
+            }}]}),
+        );
+        let mut cli = Client::connect(&path, Endpoint::Automation).unwrap();
+        let get = rad_client::cli::Command {
+            request: rad_api::Request::Get { id: "b1".into() },
+            json: true,
+            wait_ms: None,
+        };
+        let response = rad_client::execute::command(&mut cli, &get).unwrap();
+        assert!(response.error.is_none(), "{response:?}");
+        let data = serde_json::to_value(response.data).unwrap();
+        let sections = &data["section_data"];
+        assert_eq!(sections["actions"][0]["id"], "a1");
+        let items = sections["appearance"].as_array().unwrap();
+        let field = |name: &str| &items.iter().find(|item| item["name"] == name).unwrap()["value"];
+        assert_eq!(field("text_position_automatic"), false);
+        assert_eq!(field("text_size"), 19);
+        assert_eq!(field("text_color"), "#1234AB");
+        assert_eq!(field("text_band"), false);
+        let states = field("states");
+        assert_eq!(states["off"]["text_position_automatic"], true);
+        assert_eq!(states["on"]["text_position_automatic"], false);
+        assert_eq!(states["on"]["text_position"], "bottom");
+    });
+}
+
+#[test]
 fn editor_image_export_and_confirmed_restore_cross_the_real_store_lane() {
     serve(directory("store"), |path| {
         let mut c = Client::connect(&path, Endpoint::Editor).unwrap();
