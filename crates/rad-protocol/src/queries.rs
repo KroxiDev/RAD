@@ -1,28 +1,16 @@
 use super::*;
-use rad_authority::{ActionType, ActionView, Cursor, EntityView, QueryError, Visible};
-use rad_core::{configuration::Mode, permissions::LocalPermissions};
+use rad_authority::{Cursor, QueryError};
 pub(super) fn read(
     a: &Authority,
     c: IncomingContext,
     request: &rad_api::Request,
 ) -> Checked<Value> {
-    let rev = a
-        .view_revision(c.origin)
-        .ok_or("resource_exhausted")?
-        .value()
-        .to_string();
+    let rev = views::revision(a, c)?;
+    let mut overhead = 1024;
+    let mut entry_size = |encoded: Vec<u8>| encoded.len() + 1 + std::mem::take(&mut overhead);
     use rad_api::Request as R;
     match request {
-        R::Get { id } => {
-            let id = parse_id(id)?;
-            if id.kind() == EntityKind::Folder {
-                let f = a.folder(c.origin, id).ok_or("not_found")?;
-                return Ok(
-                    json!({"visibility":"visible","id":short(id),"kind":"folder","fields":{"name":f.name,"entry_button_id":f.entry_button.map(|b|short(b.short())),"parent_id":f.parent_binding.map(|b|short(b.short())),"slots":f.slots.into_iter().map(|slot|match slot {None=>Value::Null,Some(Visible::Restricted)=>json!({"visibility":"restricted"}),Some(Visible::Visible(b))=>json!({"visibility":"visible","id":short(b.short())})}).collect::<Vec<_>>()},"view_revision":rev,"sections":[]}),
-                );
-            }
-            Ok(entity(&a.get(c.origin, id).ok_or("not_found")?, &rev))
-        }
+        R::Get { id } => Ok(json!(views::get(a, c, parse_id(id)?, &rev)?)),
         R::List {
             cursor: cursor_value,
             limit,
@@ -31,22 +19,20 @@ pub(super) fn read(
                 return Err("invalid_request");
             };
             let cursor = cursor(cursor_value.as_deref())?;
-            let mut first = true;
             let page = a
                 .list(c.connection, c.origin, cursor.as_ref(), |e| {
-                    let n = serde_json::to_vec(&entity(e, &rev)).unwrap().len() + 1;
-                    let overhead = if first {
-                        first = false;
-                        1024
-                    } else {
-                        0
-                    };
-                    n + overhead
+                    entry_size(serde_json::to_vec(&views::entity(e, &rev)).unwrap())
                 })
                 .map_err(query_error)?;
-            Ok(
-                json!({"items":page.entries.iter().map(|e|entity(e,&rev)).collect::<Vec<_>>(),"next_cursor":page.next.as_ref().map(encode_cursor),"view_revision":rev}),
-            )
+            Ok(json!(rad_api::EntityPage {
+                items: page
+                    .entries
+                    .iter()
+                    .map(|e| views::entity(e, &rev))
+                    .collect(),
+                next_cursor: page.next.as_ref().map(encode_cursor),
+                view_revision: rev,
+            }))
         }
         R::GetSection {
             id,
@@ -60,7 +46,8 @@ pub(super) fn read(
                     if cursor.is_some() {
                         return Err("cursor_expired");
                     };
-                    let v = super::views::appearance(a, c, id)?;
+                    let (button, source) = views::read_button(a, c, id)?;
+                    let v = views::appearance(a, &button, source);
                     let mut items = vec![
                         json!({"name":"states","value":v.states}),
                         json!({"name":"text","value":v.text}),
@@ -79,22 +66,21 @@ pub(super) fn read(
                     )
                 }
                 rad_api::Section::Actions => {
-                    let mut first = true;
-                    let p = a
+                    let page = a
                         .actions(c.connection, c.origin, id, cursor.as_ref(), |e| {
-                            let n = serde_json::to_vec(&visible_action(e, &rev)).unwrap().len() + 1;
-                            let overhead = if first {
-                                first = false;
-                                1024
-                            } else {
-                                0
-                            };
-                            n + overhead
+                            entry_size(serde_json::to_vec(&views::visible_action(e, &rev)).unwrap())
                         })
                         .map_err(query_error)?;
-                    Ok(
-                        json!({"section":"actions","items":p.entries.iter().map(|e|visible_action(e,&rev)).collect::<Vec<_>>(),"next_cursor":p.next.as_ref().map(encode_cursor),"view_revision":rev}),
-                    )
+                    Ok(json!(rad_api::ActionsSection {
+                        section: rad_api::ActionsSectionName::Actions,
+                        items: page
+                            .entries
+                            .iter()
+                            .map(|e| views::visible_action(e, &rev))
+                            .collect(),
+                        next_cursor: page.next.as_ref().map(encode_cursor),
+                        view_revision: rev,
+                    }))
                 }
             }
         }
@@ -106,48 +92,6 @@ fn query_error(e: QueryError) -> &'static str {
         QueryError::NotFound => "not_found",
         QueryError::CursorExpired => "cursor_expired",
         QueryError::Capacity => "resource_exhausted",
-    }
-}
-fn local(p: LocalPermissions) -> Value {
-    match p.own_value() {
-        None => json!({"inherit":true}),
-        Some(p) => json!({"own":permissions(p)}),
-    }
-}
-fn entity(e: &EntityView, rev: &str) -> Value {
-    match e {
-        EntityView::Button(b) => {
-            json!({"visibility":"visible","id":short(b.binding.short()),"kind":"button","fields":{"name":b.name,"gesture":gesture(b.gesture),"mode":match b.mode {Mode::Sequential=>"sequential",Mode::Parallel=>"parallel"},"permissions":local(b.local_permissions),"effective_permissions":permissions(b.permissions),"folder_id":b.folder.map(|b|short(b.short())),"position":b.position},"view_revision":rev,"sections":["appearance","actions"]})
-        }
-        EntityView::Action(v) => action(v, rev),
-    }
-}
-fn action(v: &ActionView, rev: &str) -> Value {
-    let kind = match &v.kind {
-        ActionType::Launcher => "launcher".to_owned(),
-        ActionType::EnterFolder => "enter_folder".to_owned(),
-        ActionType::Return => "return".to_owned(),
-        ActionType::Sleep => "sleep".to_owned(),
-        ActionType::Brightness(_) => "brightness".to_owned(),
-        ActionType::Wait => "wait".to_owned(),
-        ActionType::External(t) => format!("{}:{}", t.plugin(), t.name()),
-    };
-    json!({"visibility":"visible","id":short(v.binding.short()),"kind":"action","fields":{"type":kind,"permissions":local(v.local_permissions),"effective_permissions":permissions(v.permissions),"parent_id":v.parent_binding.map(|b|short(b.short())),"parameters":parameters(v),"folder_id":v.destination.map(|b|short(b.short()))},"view_revision":rev,"sections":[]})
-}
-fn parameters(v: &ActionView) -> Value {
-    if let ActionType::Brightness(direction) = v.kind {
-        return json!({"direction": match direction {rad_core::configuration::BrightnessDirection::Increase=>"increase",rad_core::configuration::BrightnessDirection::Decrease=>"decrease"}});
-    }
-    match (&v.desktop_entry, v.wait_ms) {
-        (Some(entry), _) => json!({"desktop_entry":entry.id()}),
-        (None, Some(milliseconds)) => json!({"milliseconds":milliseconds}),
-        (None, None) => Value::Null,
-    }
-}
-fn visible_action(v: &Visible<ActionView>, rev: &str) -> Value {
-    match v {
-        Visible::Visible(v) => action(v, rev),
-        Visible::Restricted => json!({"visibility":"restricted"}),
     }
 }
 fn encode_cursor(c: &Cursor) -> String {
@@ -168,13 +112,5 @@ fn cursor(value: Option<&str>) -> Checked<Option<Cursor>> {
             Cursor::from_bytes(&bytes).map(Some).map_err(query_error)
         }
         _ => Err("invalid_request"),
-    }
-}
-
-fn gesture(value: rad_core::configuration::Gesture) -> rad_api::Gesture {
-    match value {
-        rad_core::configuration::Gesture::Press => rad_api::Gesture::Press,
-        rad_core::configuration::Gesture::Hold => rad_api::Gesture::Hold,
-        rad_core::configuration::Gesture::LongPress => rad_api::Gesture::LongPress,
     }
 }

@@ -624,7 +624,9 @@ impl Authority {
         origin: Origin,
         id: rad_core::identity::ShortId,
     ) -> Option<(&ExternalType, &[u8], bool)> {
-        self.get(origin, id)?;
+        if origin != Origin::Editor {
+            self.get(origin, id)?;
+        }
         for b in &self.published.configuration().data().buttons {
             if b.binding.short() == id
                 && let VisualSource::External {

@@ -121,22 +121,12 @@ impl Server {
                 if self.transport.subscribe(c.connection){self.notices.subscribers.insert(c.connection);}
                 Ok(rad_api::ResponseData::Empty(rad_api::Empty {}))
             },
-            Ok(rad_api::Request::Board{folder_id})=>self.protocol.board_view(&self.actor,c,folder_id.as_deref()).and_then(|mut board|{
-                for key in board.keys.iter_mut().flatten() {
-                    if key.appearance.visual_type.is_some() {
-                        let id=parse_short(&key.entity.id).ok_or("invalid_configuration")?;
-                        let value=self.plugin_visuals.as_ref().map(|v|v.ipc_view(&self.actor,id)).unwrap_or(json!({"availability":"unavailable","revision":"0","text":null,"text_position":"bottom","text_size":13,"text_color":"#FFFFFF","text_band":true,"color":null,"image":false}));
-                        let visual: rad_api::VisualView = serde_json::from_value(value).map_err(|_|"invalid_configuration")?;
-                        if visual.state.is_none() {
-                            key.appearance.text_position = visual.text_position;
-                        } else if let Some(face) = visual.state.as_ref().and_then(|state| key.appearance.states.get_mut(state)) {
-                            face.text_position = visual.text_position;
-                        }
-                        key.visual=Some(visual);
-                    }
-                }
-                Ok(rad_api::ResponseData::Board(board))
-            }),
+            Ok(rad_api::Request::Board { folder_id }) => self.protocol.board_view(&self.actor, c, folder_id.as_deref(), |button, appearance| {
+                let value = self.plugin_visuals.as_ref().map(|visuals| {
+                    visuals.view(button.binding.short()).resolve(appearance, Some(&button.name)).into_ipc()
+                }).unwrap_or_else(|| json!({"availability":"unavailable","revision":"0","text":null,"text_position":"bottom","text_size":13,"text_color":"#FFFFFF","text_band":true,"color":null,"image":false}));
+                serde_json::from_value(value).map(Some).map_err(|_| "invalid_configuration")
+            }).map(rad_api::ResponseData::Board),
             _=>Err("invalid_request"),
         };
         match data {
@@ -272,14 +262,4 @@ fn format_short(id: rad_core::identity::ShortId) -> String {
         },
         id.number()
     )
-}
-fn parse_short(value: &str) -> Option<rad_core::identity::ShortId> {
-    use rad_core::identity::{EntityKind, ShortId};
-    let kind = match value.as_bytes().first()? {
-        b'f' => EntityKind::Folder,
-        b'b' => EntityKind::Button,
-        b'a' => EntityKind::Action,
-        _ => return None,
-    };
-    ShortId::new(kind, value.get(1..)?.parse().ok()?).ok()
 }

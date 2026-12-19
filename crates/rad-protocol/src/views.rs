@@ -2,9 +2,10 @@ use super::*;
 use rad_api::{
     AppearanceView, BoardView, EntityFields, EntityView, Grid, InspectorView, KeyView, Slot,
 };
-use rad_authority::Visible;
+use rad_authority::{ActionType, ButtonView, Visible};
+use rad_core::configuration::Appearance;
 
-fn revision(a: &Authority, c: IncomingContext) -> Checked<String> {
+pub(super) fn revision(a: &Authority, c: IncomingContext) -> Checked<String> {
     a.view_revision(c.origin)
         .map(|r| r.value().to_string())
         .ok_or("resource_exhausted")
@@ -22,63 +23,99 @@ fn local(p: rad_core::permissions::LocalPermissions) -> rad_api::LocalPermission
         None => rad_api::LocalPermissions::Inherit(true),
     }
 }
-fn entity(a: &Authority, c: IncomingContext, id: ShortId, rev: &str) -> Checked<EntityView> {
-    let (entity, sections) = if id.kind() == EntityKind::Folder {
-        let f = a.folder(c.origin, id).ok_or("not_found")?;
-        (
-            EntityFields::Folder(rad_api::FolderFields {
-                name: f.name,
-                entry_button_id: f.entry_button.map(|b| short(b.short())),
-                parent_id: f.parent_binding.map(|b| short(b.short())),
-                slots: f
-                    .slots
-                    .into_iter()
-                    .map(|s| {
-                        s.map(|b| match b {
-                            Visible::Restricted => Slot::Restricted {},
-                            Visible::Visible(b) => Slot::Visible {
-                                id: short(b.short()),
-                            },
-                        })
-                    })
-                    .collect(),
-            }),
-            vec![],
-        )
-    } else {
-        match a.get(c.origin, id).ok_or("not_found")? {
-            rad_authority::EntityView::Button(b) => (
-                EntityFields::Button(rad_api::ButtonFields {
-                    gesture: match b.gesture {
-                        rad_core::configuration::Gesture::Press => rad_api::Gesture::Press,
-                        rad_core::configuration::Gesture::Hold => rad_api::Gesture::Hold,
-                        rad_core::configuration::Gesture::LongPress => rad_api::Gesture::LongPress,
+pub(super) fn get(
+    a: &Authority,
+    c: IncomingContext,
+    id: ShortId,
+    rev: &str,
+) -> Checked<EntityView> {
+    if id.kind() != EntityKind::Folder {
+        return Ok(entity(&a.get(c.origin, id).ok_or("not_found")?, rev));
+    }
+    let f = a.folder(c.origin, id).ok_or("not_found")?;
+    let fields = rad_api::FolderFields {
+        name: f.name,
+        entry_button_id: f.entry_button.map(|b| short(b.short())),
+        parent_id: f.parent_binding.map(|b| short(b.short())),
+        slots: f
+            .slots
+            .into_iter()
+            .map(|s| {
+                s.map(|b| match b {
+                    Visible::Restricted => Slot::Restricted {},
+                    Visible::Visible(b) => Slot::Visible {
+                        id: short(b.short()),
                     },
-                    name: b.name,
-                    mode: match b.mode {
-                        rad_core::configuration::Mode::Sequential => rad_api::Mode::Sequential,
-                        rad_core::configuration::Mode::Parallel => rad_api::Mode::Parallel,
-                    },
-                    permissions: local(b.local_permissions),
-                    effective_permissions: permission(b.permissions),
-                    folder_id: b.folder.map(|b| short(b.short())),
-                    position: Some(b.position),
-                }),
-                vec![rad_api::Section::Appearance, rad_api::Section::Actions],
-            ),
-            rad_authority::EntityView::Action(v) => (action_fields(v), vec![]),
-        }
+                })
+            })
+            .collect(),
     };
-    Ok(EntityView {
+    Ok(visible(id, EntityFields::Folder(fields), rev))
+}
+fn visible(id: ShortId, entity: EntityFields, rev: &str) -> EntityView {
+    let sections = if matches!(entity, EntityFields::Button(_)) {
+        vec![rad_api::Section::Appearance, rad_api::Section::Actions]
+    } else {
+        vec![]
+    };
+    EntityView {
         visibility: rad_api::Visibility::Visible,
         id: short(id),
         entity,
         view_revision: rev.into(),
         sections,
-    })
+    }
 }
-fn action_fields(v: rad_authority::ActionView) -> EntityFields {
-    use rad_authority::ActionType;
+pub(super) fn entity(view: &rad_authority::EntityView, rev: &str) -> EntityView {
+    match view {
+        rad_authority::EntityView::Button(b) => button(b, rev),
+        rad_authority::EntityView::Action(v) => visible(v.binding.short(), action_fields(v), rev),
+    }
+}
+pub(super) fn read_button(
+    a: &Authority,
+    c: IncomingContext,
+    id: ShortId,
+) -> Checked<(ButtonView, rad_authority::AppearanceView)> {
+    let Some(rad_authority::EntityView::Button(button)) = a.get(c.origin, id) else {
+        return Err("not_found");
+    };
+    Ok((button, a.appearance(c.origin, id).ok_or("not_found")?))
+}
+fn button(b: &ButtonView, rev: &str) -> EntityView {
+    let fields = rad_api::ButtonFields {
+        gesture: match b.gesture {
+            rad_core::configuration::Gesture::Press => rad_api::Gesture::Press,
+            rad_core::configuration::Gesture::Hold => rad_api::Gesture::Hold,
+            rad_core::configuration::Gesture::LongPress => rad_api::Gesture::LongPress,
+        },
+        name: b.name.clone(),
+        mode: match b.mode {
+            rad_core::configuration::Mode::Sequential => rad_api::Mode::Sequential,
+            rad_core::configuration::Mode::Parallel => rad_api::Mode::Parallel,
+        },
+        permissions: local(b.local_permissions),
+        effective_permissions: permission(b.permissions),
+        folder_id: b.folder.map(|b| short(b.short())),
+        position: Some(b.position),
+    };
+    visible(b.binding.short(), EntityFields::Button(fields), rev)
+}
+pub(super) fn visible_action(
+    action: &Visible<rad_authority::ActionView>,
+    rev: &str,
+) -> rad_api::ActionView {
+    match action {
+        Visible::Restricted => rad_api::ActionView::Restricted {},
+        Visible::Visible(v) => rad_api::ActionView::Visible {
+            id: short(v.binding.short()),
+            entity: action_fields(v),
+            view_revision: rev.into(),
+            sections: vec![],
+        },
+    }
+}
+fn action_fields(v: &rad_authority::ActionView) -> EntityFields {
     let type_key = match &v.kind {
         ActionType::Launcher => "launcher".into(),
         ActionType::Wait => "wait".into(),
@@ -102,7 +139,7 @@ fn action_fields(v: rad_authority::ActionView) -> EntityFields {
             },
         ))
     } else {
-        match (v.desktop_entry, v.wait_ms) {
+        match (&v.desktop_entry, v.wait_ms) {
             (Some(e), _) => Some(rad_api::ActionParameters::Launcher(
                 rad_api::LauncherParameters {
                     desktop_entry: e.id().into(),
@@ -127,24 +164,18 @@ fn action_fields(v: rad_authority::ActionView) -> EntityFields {
 }
 pub(super) fn appearance(
     a: &Authority,
-    c: IncomingContext,
-    id: ShortId,
-) -> Checked<AppearanceView> {
-    let v = a.appearance(c.origin, id).ok_or("not_found")?;
-    let fallback = match a.get(c.origin, id) {
-        Some(rad_authority::EntityView::Button(button)) => {
-            if button.actions.iter().any(|action|matches!(action,Visible::Visible(a) if a.kind==rad_authority::ActionType::Sleep)) {Some(rad_api::NativeIcon::Sleep)}
-            else if button.actions.iter().any(|action|matches!(action,Visible::Visible(a) if matches!(a.kind,rad_authority::ActionType::Brightness(_)))) {Some(rad_api::NativeIcon::Brightness)}
-            else {None}
-        }
-        _ => None,
+    button: &ButtonView,
+    v: rad_authority::AppearanceView,
+) -> AppearanceView {
+    let native_icon = if v.appearance.image.is_some() || !matches!(v.visual, rad_authority::VisualView::Static) {
+        None
+    } else if button.actions.iter().any(|action| matches!(action, Visible::Visible(a) if a.kind == ActionType::Sleep)) {
+        Some(rad_api::NativeIcon::Sleep)
+    } else if button.actions.iter().any(|action| matches!(action, Visible::Visible(a) if matches!(a.kind, ActionType::Brightness(_)))) {
+        Some(rad_api::NativeIcon::Brightness)
+    } else {
+        None
     };
-    let native_icon =
-        if v.appearance.image.is_none() && matches!(v.visual, rad_authority::VisualView::Static) {
-            fallback
-        } else {
-            None
-        };
     let state_icons: std::collections::BTreeSet<String> = match &v.visual {
         rad_authority::VisualView::External(key) => a
             .plugin_manifests()
@@ -178,7 +209,7 @@ pub(super) fn appearance(
             Some(format!("{}#{}", key.plugin(), key.name()))
         }
     };
-    Ok(AppearanceView {
+    AppearanceView {
         states: v
             .appearance
             .states
@@ -208,97 +239,7 @@ pub(super) fn appearance(
         text_band: style.band,
         visual_type,
         native_icon,
-    })
-}
-pub(super) fn board(
-    a: &Authority,
-    c: IncomingContext,
-    folder_id: Option<&str>,
-) -> Checked<BoardView> {
-    if c.origin != Origin::Editor {
-        return Err("permission_denied");
     }
-    let status = a.status(c.origin);
-    let id = match folder_id {
-        Some(id) => parse_id(id)?,
-        None => status.active.ok_or("not_found")?.short(),
-    };
-    let rev = revision(a, c)?;
-    let folder = entity(a, c, id, &rev)?;
-    let EntityFields::Folder(fields) = &folder.entity else {
-        return Err("invalid_request");
-    };
-    let mut keys = Vec::with_capacity(fields.slots.len());
-    for slot in &fields.slots {
-        keys.push(match slot {
-            None => None,
-            Some(Slot::Restricted {}) => return Err("permission_denied"),
-            Some(Slot::Visible { id }) => {
-                let id = parse_id(id)?;
-                Some(KeyView {
-                    entity: entity(a, c, id, &rev)?,
-                    appearance: appearance(a, c, id)?,
-                    visual: None,
-                })
-            }
-        });
-    }
-    Ok(BoardView {
-        view_revision: rev,
-        grid: Grid {
-            columns: status.grid.columns().into(),
-            rows: status.grid.rows().into(),
-        },
-        folder,
-        keys,
-    })
-}
-pub(super) fn inspector(a: &Authority, c: IncomingContext, id: &str) -> Checked<InspectorView> {
-    if c.origin != Origin::Editor {
-        return Err("permission_denied");
-    }
-    let id = parse_id(id)?;
-    let rev = revision(a, c)?;
-    let entity = entity(a, c, id, &rev)?;
-    let mut appearance_view = None;
-    let mut actions = Vec::new();
-    if let Some(rad_authority::EntityView::Button(button)) = a.get(c.origin, id) {
-        appearance_view = Some(appearance(a, c, id)?);
-        actions = button
-            .actions
-            .into_iter()
-            .map(|action| match action {
-                Visible::Restricted => rad_api::ActionView::Restricted {},
-                Visible::Visible(v) => rad_api::ActionView::Visible {
-                    id: short(v.binding.short()),
-                    entity: action_fields(v),
-                    view_revision: rev.clone(),
-                    sections: vec![],
-                },
-            })
-            .collect();
-    }
-    let plugin = a
-        .plugin_configuration(c.origin, id)
-        .map(|(key, bytes, visual)| {
-            Ok(rad_api::PluginConfiguration {
-                type_key: format!(
-                    "{}{}{}",
-                    key.plugin(),
-                    if visual { '#' } else { ':' },
-                    key.name()
-                ),
-                parameters: serde_json::from_slice(bytes).map_err(|_| "invalid_configuration")?,
-            })
-        })
-        .transpose()?;
-    Ok(InspectorView {
-        view_revision: rev,
-        entity,
-        appearance: appearance_view,
-        actions,
-        plugin,
-    })
 }
 impl Protocol {
     pub fn board_view(
@@ -306,8 +247,59 @@ impl Protocol {
         a: &Authority,
         c: IncomingContext,
         folder_id: Option<&str>,
+        resolve: impl Fn(&ButtonView, &Appearance) -> Checked<Option<rad_api::VisualView>>,
     ) -> Checked<BoardView> {
-        board(a, c, folder_id)
+        if c.origin != Origin::Editor {
+            return Err("permission_denied");
+        }
+        let status = a.status(c.origin);
+        let id = match folder_id {
+            Some(id) => parse_id(id)?,
+            None => status.active.ok_or("not_found")?.short(),
+        };
+        let rev = revision(a, c)?;
+        let folder = get(a, c, id, &rev)?;
+        let EntityFields::Folder(fields) = &folder.entity else {
+            return Err("invalid_request");
+        };
+        let mut keys = Vec::with_capacity(fields.slots.len());
+        for slot in &fields.slots {
+            keys.push(match slot {
+                None => None,
+                Some(Slot::Restricted {}) => return Err("permission_denied"),
+                Some(Slot::Visible { id }) => {
+                    let (b, source) = read_button(a, c, parse_id(id)?)?;
+                    let visual = match source.visual {
+                        rad_authority::VisualView::Static => None,
+                        rad_authority::VisualView::External(_) => resolve(&b, &source.appearance)?,
+                    };
+                    let mut appearance = appearance(a, &b, source);
+                    if let Some(v) = &visual {
+                        if let Some(state) = &v.state {
+                            if let Some(face) = appearance.states.get_mut(state) {
+                                face.text_position = v.text_position;
+                            }
+                        } else {
+                            appearance.text_position = v.text_position;
+                        }
+                    }
+                    Some(KeyView {
+                        entity: button(&b, &rev),
+                        appearance,
+                        visual,
+                    })
+                }
+            });
+        }
+        Ok(BoardView {
+            view_revision: rev,
+            grid: Grid {
+                columns: status.grid.columns().into(),
+                rows: status.grid.rows().into(),
+            },
+            folder,
+            keys,
+        })
     }
     pub fn inspector_view(
         &self,
@@ -315,7 +307,46 @@ impl Protocol {
         c: IncomingContext,
         id: &str,
     ) -> Checked<InspectorView> {
-        inspector(a, c, id)
+        if c.origin != Origin::Editor {
+            return Err("permission_denied");
+        }
+        let id = parse_id(id)?;
+        let rev = revision(a, c)?;
+        let (entity, appearance, actions) = if id.kind() == EntityKind::Button {
+            let (b, source) = read_button(a, c, id)?;
+            (
+                button(&b, &rev),
+                Some(appearance(a, &b, source)),
+                b.actions
+                    .iter()
+                    .map(|action| visible_action(action, &rev))
+                    .collect(),
+            )
+        } else {
+            (get(a, c, id, &rev)?, None, vec![])
+        };
+        let plugin = a
+            .plugin_configuration(c.origin, id)
+            .map(|(key, bytes, visual)| {
+                Ok(rad_api::PluginConfiguration {
+                    type_key: format!(
+                        "{}{}{}",
+                        key.plugin(),
+                        if visual { '#' } else { ':' },
+                        key.name()
+                    ),
+                    parameters: serde_json::from_slice(bytes)
+                        .map_err(|_| "invalid_configuration")?,
+                })
+            })
+            .transpose()?;
+        Ok(InspectorView {
+            view_revision: rev,
+            entity,
+            appearance,
+            actions,
+            plugin,
+        })
     }
 }
 
