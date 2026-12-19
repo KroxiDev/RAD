@@ -15,7 +15,7 @@ impl Configuration {
         origin: Origin,
         edits: &[Edit],
     ) -> Result<Candidate, ConfigurationError> {
-        Self::from_data(self.data.clone(), registry)?;
+        validate_data(&self.data, registry)?;
         let mut data = self.data.clone();
         let mut registry = registry.clone();
         for edit in edits {
@@ -637,7 +637,7 @@ fn duplicate_source(
     data: &ConfigurationData,
     button: EntityIdentity,
 ) -> Result<(Vec<FolderData>, Vec<ButtonData>), ConfigurationError> {
-    let source = get_button(data, button)?.clone();
+    let source = get_button(data, button)?;
     if source.actions.iter().any(|a| a.kind == ActionKind::Return) {
         return Err(ConfigurationError::ProtectedNavigation);
     }
