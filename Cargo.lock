@@ -2246,10 +2246,8 @@ dependencies = [
  "gio",
  "gio-unix",
  "glib",
- "image",
  "libc",
  "rad-core",
- "rad-media",
  "rustix 1.1.5",
  "serde_json",
 ]

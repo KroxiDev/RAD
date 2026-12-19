@@ -10,12 +10,6 @@ use std::{
 const MAX_PACKET: usize = 16384;
 static LIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 use std::sync::atomic::Ordering;
-struct IconRequest {
-    id: rad_core::configuration::DesktopEntry,
-    packet: Option<Vec<u8>>,
-    bytes: Vec<u8>,
-    preview: Option<crate::IconPreview>,
-}
 struct Job {
     deadline: u64,
     id: rad_core::execution::DispatchId,
@@ -26,15 +20,11 @@ pub struct Launcher {
     socket: UnixDatagram,
     child: Option<Child>,
     catalog: Vec<CatalogEntry>,
+    loading_catalog: bool,
     ready: bool,
     jobs: std::collections::BTreeMap<u64, Job>,
     next: u64,
     failure: Option<LauncherError>,
-    building: Vec<CatalogEntry>,
-    refresh_requested: bool,
-    refreshing: bool,
-    stale: bool,
-    icon: Option<IconRequest>,
 }
 impl Launcher {
     /// Trusted runtime bootstrap, outside the authority actor; never client-selected.
@@ -87,15 +77,11 @@ impl Launcher {
             socket,
             child: Some(child),
             catalog: Vec::new(),
+            loading_catalog: true,
             ready: false,
             jobs: std::collections::BTreeMap::new(),
             next: 1,
             failure: None,
-            building: Vec::new(),
-            refresh_requested: false,
-            refreshing: true,
-            stale: true,
-            icon: None,
         })
     }
     pub fn pump(&mut self) -> Result<(), LauncherError> {
@@ -135,22 +121,6 @@ impl Launcher {
         if let Some(error) = self.failure {
             return Err(error);
         }
-        if self.refresh_requested && self.jobs.is_empty() && self.icon.is_none() && !self.refreshing
-        {
-            match self.socket.send(br#"{"kind":"refresh"}"#) {
-                Ok(_) => {
-                    self.refresh_requested = false;
-                    self.refreshing = true;
-                    self.building.clear();
-                }
-                Err(e)
-                    if matches!(
-                        e.kind(),
-                        io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
-                    ) => {}
-                Err(_) => return Err(LauncherError::Io),
-            }
-        }
         for job in self.jobs.values_mut() {
             if let Some(packet) = &job.packet {
                 match self.socket.send(packet) {
@@ -165,19 +135,6 @@ impl Launcher {
                     }
                     _ => return Err(LauncherError::Io),
                 }
-            }
-        }
-        if let Some(icon) = &mut self.icon
-            && let Some(packet) = &icon.packet
-        {
-            match self.socket.send(packet) {
-                Ok(n) if n == packet.len() => icon.packet = None,
-                Err(e)
-                    if matches!(
-                        e.kind(),
-                        io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
-                    ) => {}
-                _ => return Err(LauncherError::Io),
             }
         }
         for _ in 0..32 {
@@ -195,69 +152,40 @@ impl Launcher {
                 serde_json::from_slice(&bytes[..n]).map_err(|_| LauncherError::Protocol)?;
             match v["kind"].as_str() {
                 Some("catalog_error") => {
-                    self.building.clear();
-                    self.refreshing = false;
-                    self.stale = true;
+                    self.loading_catalog = false;
                     if !self.ready {
+                        self.catalog.clear();
                         self.failure = Some(LauncherError::Capacity);
                     }
                     return Err(LauncherError::Capacity);
                 }
-                Some("entry") => {
-                    if !self.refreshing || self.building.len() >= 4096 {
+                Some("entry") if self.loading_catalog => {
+                    if self.catalog.len() >= 4096 {
                         return Err(LauncherError::Protocol);
                     }
                     let id = v["id"].as_str().ok_or(LauncherError::Protocol)?;
                     let name = v["name"].as_str().ok_or(LauncherError::Protocol)?;
                     if self
-                        .building
+                        .catalog
                         .iter()
                         .map(|e| e.id.id().len() + e.name.len())
                         .sum::<usize>()
                         + id.len()
                         + name.len()
                         > 4194304
-                        || self.building.iter().any(|e| e.id.id() == id)
+                        || self.catalog.iter().any(|e| e.id.id() == id)
                     {
                         return Err(LauncherError::Protocol);
                     }
-                    self.building.push(CatalogEntry {
-                        id: rad_core::configuration::DesktopEntry::new(
-                            v["id"].as_str().ok_or(LauncherError::Protocol)?.into(),
-                        )
-                        .map_err(|_| LauncherError::Protocol)?,
-                        name: v["name"].as_str().ok_or(LauncherError::Protocol)?.into(),
+                    self.catalog.push(CatalogEntry {
+                        id: rad_core::configuration::DesktopEntry::new(id.into())
+                            .map_err(|_| LauncherError::Protocol)?,
+                        name: name.into(),
                     });
                 }
-                Some("catalog_end") => {
-                    if !self.refreshing {
-                        return Err(LauncherError::Protocol);
-                    }
-                    self.catalog = std::mem::take(&mut self.building);
+                Some("catalog_end") if self.loading_catalog => {
                     self.ready = true;
-                    self.refreshing = false;
-                    self.stale = self.refresh_requested;
-                }
-                Some("icon") => {
-                    let icon = self.icon.as_mut().ok_or(LauncherError::Protocol)?;
-                    if icon.preview.is_some() || v["id"].as_str() != Some(icon.id.id()) {
-                        return Err(LauncherError::Protocol);
-                    }
-                    let bytes = crate::unhex(v["data"].as_str().ok_or(LauncherError::Protocol)?)
-                        .ok_or(LauncherError::Protocol)?;
-                    if icon.bytes.len() + bytes.len() > 512 * 1024 {
-                        return Err(LauncherError::Capacity);
-                    }
-                    icon.bytes.extend(bytes);
-                    if v["last"].as_bool().ok_or(LauncherError::Protocol)? {
-                        icon.preview = Some(crate::IconPreview {
-                            id: icon.id.clone(),
-                            image: rad_media::NormalizedImage::validate(&icon.bytes)
-                                .map_err(|_| LauncherError::Protocol)?,
-                            generic: v["generic"].as_bool().ok_or(LauncherError::Protocol)?,
-                        });
-                        icon.bytes.clear();
-                    }
+                    self.loading_catalog = false;
                 }
                 Some("completion") => {
                     let token = v["token"].as_u64().ok_or(LauncherError::Protocol)?;
@@ -354,66 +282,11 @@ impl Launcher {
     pub fn outstanding(&self) -> usize {
         self.jobs.len()
     }
-}
-impl Launcher {
-    pub fn request_refresh(&mut self) -> Result<(), LauncherError> {
-        if self.child.is_none() {
-            return Err(LauncherError::Unavailable);
-        }
-        self.refresh_requested = true;
-        self.stale = true;
-        self.failure = None;
-        Ok(())
-    }
-    pub fn catalog_stale(&self) -> bool {
-        self.stale
-    }
-}
-impl Launcher {
-    pub fn request_icon(
-        &mut self,
-        entry: &rad_core::configuration::DesktopEntry,
-        theme: &str,
-    ) -> Result<(), LauncherError> {
-        if !self.ready || self.refreshing || !self.jobs.is_empty() {
-            return Err(LauncherError::Unavailable);
-        }
-        if self.icon.is_some() {
-            return Err(LauncherError::Capacity);
-        }
-        if !self.catalog.iter().any(|e| e.id == *entry)
-            || !crate::icons::valid_name(theme)
-            || entry.id().len() > 4096
-        {
-            return Err(LauncherError::InvalidRequest);
-        }
-        let packet = serde_json::to_vec(
-            &serde_json::json!({"kind":"icon","entry":entry.id(),"theme":theme}),
-        )
-        .map_err(|_| LauncherError::Protocol)?;
-        self.icon = Some(IconRequest {
-            id: entry.clone(),
-            packet: Some(packet),
-            bytes: Vec::new(),
-            preview: None,
-        });
-        Ok(())
-    }
-    pub fn take_icon(&mut self) -> Option<crate::IconPreview> {
-        self.icon.as_ref()?.preview.as_ref()?;
-        self.icon.take()?.preview
-    }
-}
-
-impl Launcher {
     pub fn can_spawn() -> bool {
         !LIVE.load(Ordering::Acquire)
     }
-}
-impl Launcher {
     pub fn is_available(&self) -> bool {
         self.ready
-            && !self.refreshing
             && self.failure.is_none()
             && crate::monotonic_ms().is_ok_and(|now| {
                 !self
@@ -422,21 +295,13 @@ impl Launcher {
                     .any(|job| job.completion.is_none() && job.deadline <= now)
             })
     }
+    pub fn needs_write(&self) -> bool {
+        self.jobs.values().any(|j| j.packet.is_some())
+    }
 }
 
 impl std::os::fd::AsFd for Launcher {
     fn as_fd(&self) -> std::os::fd::BorrowedFd<'_> {
         self.socket.as_fd()
-    }
-}
-impl Launcher {
-    /// Register writable interest only while an intent/control packet is pending.
-    pub fn needs_write(&self) -> bool {
-        self.jobs.values().any(|j| j.packet.is_some())
-            || self.icon.as_ref().is_some_and(|i| i.packet.is_some())
-            || (self.refresh_requested
-                && !self.refreshing
-                && self.jobs.is_empty()
-                && self.icon.is_none())
     }
 }

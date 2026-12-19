@@ -130,7 +130,7 @@ El usuario ve el funcionamiento, no el mecanismo: principios S1–S5 en [ux.md](
 | 3 | `rad-plugin-host` | Procesos, handshake, pipes, generaciones y residuales | plugin-contract |
 | 3 | `rad-transport` | Sockets, origen confiable, crédito y readiness | wire, api |
 | 3 | `rad-deck` | Dueño del Stream Deck, descriptor de modelo, entrada y salida | media |
-| 3 | `rad-launcher` | Adapter y helper de aplicaciones de escritorio | core, media |
+| 3 | `rad-launcher` | Adapter y helper de aplicaciones de escritorio | core |
 | 4 · Traducción y composición | `rad-protocol` | API de clientes ↔ interface de aplicación | plugin-contract, authority, core, wire, api |
 | 4 | `rad-runtime` | Composición, event loop, efectos y ajustes de la máquina; único que compone adapters | todas las anteriores |
 | 5 · Clientes | `rad-client` | Conexión, consultas consistentes y CLI | wire, api |

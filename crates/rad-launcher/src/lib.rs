@@ -55,38 +55,3 @@ mod scope;
 pub use adapter::Launcher;
 #[doc(hidden)]
 pub mod helper;
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct IconPreview {
-    pub id: rad_core::configuration::DesktopEntry,
-    pub image: rad_media::NormalizedImage,
-    pub generic: bool,
-}
-mod icons;
-fn hex(bytes: &[u8]) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut s = String::with_capacity(bytes.len() * 2);
-    for b in bytes {
-        s.push(DIGITS[(b >> 4) as usize] as char);
-        s.push(DIGITS[(b & 15) as usize] as char);
-    }
-    s
-}
-fn unhex(value: &str) -> Option<Vec<u8>> {
-    if !value.len().is_multiple_of(2) {
-        return None;
-    }
-    value
-        .as_bytes()
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|p| {
-            let digit = |c: u8| match c {
-                b'0'..=b'9' => Some(c - b'0'),
-                b'a'..=b'f' => Some(c - b'a' + 10),
-                _ => None,
-            };
-            Some(digit(p[0])? * 16 + digit(p[1])?)
-        })
-        .collect()
-}
