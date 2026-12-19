@@ -625,7 +625,6 @@ version = "0.3.0"
 dependencies = [
  "rad-plugin-contract",
  "rustix",
- "serde",
  "serde_json",
  "zeroize",
 ]

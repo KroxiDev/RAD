@@ -164,14 +164,6 @@ impl Manager {
         }
         result
     }
-    /// Worker entry point: retain the original error, reconcile owned failed staging.
-    pub fn prepare_recovering(
-        &mut self,
-        operation: Operation,
-        package: Option<&[u8]>,
-    ) -> Result<PreparedChange, Error> {
-        self.prepare_from_source(operation, package, None, None)
-    }
     pub fn prepare(
         &mut self,
         operation: Operation,
