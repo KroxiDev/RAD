@@ -175,22 +175,12 @@ impl<P: Plugin> Session<P> {
             }
             last_request = correlation.request;
             match envelope.message {
-                Message::Credentials { revision, values }
-                    if rad_plugin_contract::supports(
-                        &self.capabilities,
-                        rad_plugin_contract::CREDENTIALS,
-                    ) =>
-                {
+                Message::Credentials { revision, values } => {
                     self.credentials.install(revision, values)?;
                     self.writer
                         .send(correlation, Message::CredentialsApplied { revision })?;
                 }
-                Message::CredentialsRelease { revision }
-                    if rad_plugin_contract::supports(
-                        &self.capabilities,
-                        rad_plugin_contract::CREDENTIALS,
-                    ) =>
-                {
+                Message::CredentialsRelease { revision } => {
                     self.credentials.release(revision)?;
                     catch_unwind(AssertUnwindSafe(|| {
                         self.plugin.credentials_released(revision)
@@ -268,11 +258,7 @@ impl<P: Plugin> Session<P> {
                     field,
                     context,
                     credential_revision,
-                } if rad_plugin_contract::supports(
-                    &self.capabilities,
-                    rad_plugin_contract::DYNAMIC_OPTIONS,
-                ) =>
-                {
+                } => {
                     let credentials = self.credentials.acquire(credential_revision)?;
                     match self.queries.acquire() {
                         Some(permit) => {
