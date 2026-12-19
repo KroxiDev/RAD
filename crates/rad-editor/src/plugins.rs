@@ -609,9 +609,6 @@ impl<P: Port> Session<P> {
             original,
         })
     }
-    pub fn plugin_visuals(&mut self, ids: &[String]) -> Result<Vec<Visual>, Error> {
-        self.plugin_visuals_since(ids, &std::collections::BTreeMap::new())
-    }
     pub fn plugin_visuals_since(
         &mut self,
         ids: &[String],

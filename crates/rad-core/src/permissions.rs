@@ -33,31 +33,6 @@ impl Permissions {
     pub fn execute(self) -> bool {
         self.execute
     }
-
-    /// Disabling Consulta clears both dependent permissions; enabling restores neither.
-    pub fn set_consult(&mut self, enabled: bool) {
-        self.consult = enabled;
-        if !enabled {
-            self.modify = false;
-            self.execute = false;
-        }
-    }
-
-    /// Enabling Modificar also enables Consulta; Ejecutar is unchanged.
-    pub fn set_modify(&mut self, enabled: bool) {
-        self.modify = enabled;
-        if enabled {
-            self.consult = true;
-        }
-    }
-
-    /// Enabling Ejecutar also enables Consulta; Modificar is unchanged.
-    pub fn set_execute(&mut self, enabled: bool) {
-        self.execute = enabled;
-        if enabled {
-            self.consult = true;
-        }
-    }
 }
 
 impl Default for Permissions {
