@@ -12,15 +12,12 @@ no se crea otra autoridad en el editor.
 
 | Área | Situación actual | Cambio pendiente |
 |---|---|---|
-| Identificadores | Los IDs se muestran y copian en «Avanzado» del inspector de cada tecla | Reunirlos en Ajustes → Avanzado, conforme a S2 |
 | Mover carpetas | Copiar y pegar usa Ctrl+C / Ctrl+V sin IDs; mover una carpeta todavía exige escribir el ID de destino | Elegir carpeta por nombre o mediante arrastre para mover carpetas |
-| Permisos de automatización | Están repartidos entre el inspector de tecla/acción y la sección Automatización de Ajustes | Reunirlos en Avanzado → Automatización, ocultos salvo que se activen |
 | Progreso de copias | La transferencia muestra bytes; la descarga de plugins ya tiene barra | Mostrar barra de progreso para las copias |
 
 Fuentes de la situación actual:
-[`App::advanced`](../crates/rad-editor/src/app/inspector.rs),
-[`App::settings_section`](../crates/rad-editor/src/app/settings.rs) y
-el manejo de `Reply::TransferProgress` en [`App::pump_replies`](../crates/rad-editor/src/app/replies.rs).
+[`App::advanced`](../crates/rad-editor/src/app/inspector/advanced.rs) y el manejo de
+`Reply::TransferProgress` en [`App::pump_replies`](../crates/rad-editor/src/app/replies.rs).
 El diseño se contrasta con el [checklist de UX](ux.md#checklist-para-cambios-en-la-interfaz)
 y se verifica con la [política de pruebas](testing.md).
 

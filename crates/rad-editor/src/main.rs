@@ -33,10 +33,6 @@ fn main() -> Result<(), eframe::Error> {
     let runtime = std::env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
         .unwrap_or_default();
-    let theme = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_default()
-        .join(".local/state/omarchy/current/theme");
     let icon = rad_editor::app_icon::png_rgba(256);
     let mut options = eframe::NativeOptions {
         renderer: eframe::Renderer::Glow,
@@ -57,7 +53,7 @@ fn main() -> Result<(), eframe::Error> {
         options,
         Box::new(move |creation| {
             activation.bind(&creation.egui_ctx);
-            let mut app = rad_editor::app::App::new(runtime, theme);
+            let mut app = rad_editor::app::App::new(runtime);
             if open_updates {
                 app.open_update_result();
             }

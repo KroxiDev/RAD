@@ -1,12 +1,10 @@
 use super::{
     App, Drag, NewAction, SEARCH_DEBOUNCE_MS,
-    look::{Icon, Look, RADIUS, paint_icon},
+    inspector::{padding, title_bar},
+    look::{Icon, Look, RADIUS, icon_button, paint_icon, single_line},
     tr,
 };
 use eframe::egui::{self, CornerRadius};
-
-const ROW_HEIGHT: f32 = 30.;
-const HEADER_HEIGHT: f32 = 24.;
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Category {
@@ -16,7 +14,6 @@ pub(super) enum Category {
 }
 
 enum Badge<'a> {
-    Glyph(&'static str),
     Icon(Icon),
     Application(
         &'a mut super::application_icons::ApplicationIcons,
@@ -29,11 +26,17 @@ fn header(
     ui: &mut egui::Ui,
     look: &Look,
     title: &str,
+    icon: Icon,
     open: bool,
     foldable: bool,
 ) -> egui::Response {
+    let height = if ui.clip_rect().height() < 470. {
+        41.
+    } else {
+        50.
+    };
     let (rect, response) = ui.allocate_exact_size(
-        egui::vec2(ui.available_width(), HEADER_HEIGHT),
+        egui::vec2(ui.available_width(), height),
         if foldable {
             egui::Sense::click()
         } else {
@@ -42,53 +45,91 @@ fn header(
     );
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
-        if foldable && ui.is_enabled() && response.hovered() {
-            painter.rect_filled(rect, CornerRadius::same(RADIUS), look.hover);
+        painter.hline(rect.x_range(), rect.top(), egui::Stroke::new(1., look.line));
+        if foldable && ui.is_enabled() && (response.hovered() || response.has_focus()) {
+            painter.rect_filled(
+                rect.shrink2(egui::vec2(0., 4.)),
+                CornerRadius::same(RADIUS),
+                look.hover,
+            );
         }
-        painter.text(
-            rect.left_center() + egui::vec2(4., 0.),
-            egui::Align2::LEFT_CENTER,
-            title.to_uppercase(),
-            egui::FontId::proportional(11.),
-            look.muted,
+        let color = if open { look.accent } else { look.sub };
+        paint_icon(
+            painter,
+            rect.left_center() + egui::vec2(19., 0.),
+            icon,
+            color,
         );
-        let at = |x: f32, y: f32| rect.right_center() + egui::vec2(x - 14., y);
-        let chevron = if open {
-            vec![at(-4., -2.), at(0., 2.), at(4., -2.)]
-        } else {
-            vec![at(-2., -4.), at(2., 0.), at(-2., 4.)]
-        };
-        painter.line(chevron, egui::Stroke::new(1.5, look.muted));
+        let galley = single_line(painter, title, rect.width() - 74., 14.5, look.text);
+        look.paint_heading(
+            painter,
+            rect.left_center() + egui::vec2(40., -galley.size().y / 2.),
+            galley,
+            look.text,
+        );
+        if foldable {
+            let caret = if open { "caret-down" } else { "caret-right" };
+            paint_icon(
+                painter,
+                rect.right_center() - egui::vec2(17., 0.),
+                Icon::Phosphor(caret),
+                look.muted,
+            );
+        }
     }
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(
+            egui::WidgetType::CollapsingHeader,
+            ui.is_enabled(),
+            open,
+            title,
+        )
+    });
     response
 }
 
-fn row(ui: &mut egui::Ui, look: &Look, badge: Badge<'_>, name: &str, drag: Drag) -> egui::Response {
+fn row(
+    ui: &mut egui::Ui,
+    look: &Look,
+    badge: Badge<'_>,
+    name: &str,
+    drag: &Drag,
+    selected: bool,
+) -> egui::Response {
+    let compact = ui.clip_rect().height() < 470.;
     let (rect, response) = ui.allocate_exact_size(
-        egui::vec2(ui.available_width(), ROW_HEIGHT),
+        egui::vec2(ui.available_width(), if compact { 36. } else { 43. }),
         egui::Sense::click_and_drag(),
     );
-    response.dnd_set_drag_payload(drag);
+    if response.drag_started() {
+        response.dnd_set_drag_payload(drag.clone());
+    }
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::Button, ui.is_enabled(), selected, name)
+    });
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
-        if ui.is_enabled() && response.hovered() {
-            painter.rect_filled(rect, CornerRadius::same(RADIUS), look.hover);
+        let hover = ui.is_enabled() && (response.hovered() || response.has_focus());
+        if selected || hover {
+            painter.rect_filled(
+                rect,
+                CornerRadius::same(RADIUS),
+                if selected { look.tint } else { look.hover },
+            );
         }
         let middle = rect.left_center();
-        let square =
-            egui::Rect::from_center_size(middle + egui::vec2(17., 0.), egui::Vec2::splat(22.));
-        painter.rect_filled(square, CornerRadius::same(5), look.raised);
+        let side = if compact { 26. } else { 29. };
+        let square = egui::Rect::from_center_size(
+            middle + egui::vec2(10. + side / 2., 0.),
+            egui::Vec2::splat(side),
+        );
+        painter.rect_filled(
+            square,
+            CornerRadius::same(7),
+            if hover { look.surface } else { look.hover },
+        );
         match badge {
-            Badge::Glyph(glyph) => {
-                painter.text(
-                    square.center(),
-                    egui::Align2::CENTER_CENTER,
-                    glyph,
-                    egui::FontId::proportional(13.),
-                    look.muted,
-                );
-            }
-            Badge::Icon(icon) => paint_icon(painter, square.center(), icon, look.muted),
+            Badge::Icon(icon) => paint_icon(painter, square.center(), icon, look.text),
             Badge::Application(icons, desktop, now) => {
                 if let Some((texture, alpha)) = icons.show(ui.ctx(), desktop, now) {
                     if let Some(texture) = texture {
@@ -111,28 +152,125 @@ fn row(ui: &mut egui::Ui, look: &Look, badge: Badge<'_>, name: &str, drag: Drag)
                 }
             }
         }
-        let color = if ui.is_enabled() {
+        let color = if selected {
+            look.accent
+        } else if hover {
             look.text
         } else {
-            look.muted
+            look.sub
         };
-        let mut job = egui::text::LayoutJob::simple_singleline(
-            name.to_owned(),
-            egui::FontId::proportional(14.),
-            color,
-        );
-        job.wrap.max_width = rect.width() - 44.;
-        job.wrap.max_rows = 1;
-        job.wrap.break_anywhere = true;
-        job.wrap.overflow_character = Some('…');
-        let galley = painter.layout_job(job);
-        let at = middle + egui::vec2(38., -galley.size().y / 2.);
+        let visual = matches!(drag,Drag::Add{action:NewAction::Plugin(entry),..} if entry.visual);
+        let width = rect.width() - side - 54. - if visual { 24. } else { 0. };
+        let galley = single_line(painter, name, width, 14., color);
+        let at = middle + egui::vec2(21. + side, -galley.size().y / 2.);
+        if visual {
+            paint_icon(
+                painter,
+                middle + egui::vec2(41. + side + galley.size().x, 0.),
+                Icon::Phosphor("eye"),
+                look.muted,
+            );
+        }
         painter.galley(at, galley, color);
+        if hover {
+            paint_icon(
+                painter,
+                rect.right_center() - egui::vec2(17., 0.),
+                Icon::Grip,
+                look.muted,
+            );
+        }
     }
     response
 }
 
+pub(super) fn search_box(
+    ui: &mut egui::Ui,
+    look: &Look,
+    query: &mut String,
+    hint: &str,
+    clear: &str,
+) -> bool {
+    let search = ui.add(
+        look.field(query, hint)
+            .margin(egui::Margin {
+                left: 38,
+                right: 34,
+                top: 10,
+                bottom: 10,
+            })
+            .desired_width(f32::INFINITY),
+    );
+    paint_icon(
+        ui.painter(),
+        search.rect.left_center() + egui::vec2(18., 0.),
+        Icon::Phosphor("magnifying-glass"),
+        look.muted,
+    );
+    if !query.is_empty() {
+        let rect = egui::Rect::from_center_size(
+            search.rect.right_center() - egui::vec2(17., 0.),
+            egui::Vec2::splat(28.),
+        );
+        let button = ui.interact(rect, search.id.with("clear"), egui::Sense::click());
+        paint_icon(
+            ui.painter(),
+            rect.center(),
+            Icon::Close,
+            if button.hovered() {
+                look.text
+            } else {
+                look.muted
+            },
+        );
+        if button.on_hover_text(clear).clicked() {
+            query.clear();
+            search.request_focus();
+            return true;
+        }
+    }
+    search.changed()
+}
+
 impl App {
+    pub(super) fn picked_action_name(&self) -> Option<String> {
+        match self.key_panel.pick.as_ref()? {
+            Drag::Add { action, .. } => Some(self.action_name(action)),
+            Drag::Folder => Some(tr(self.es, "Folder").to_owned()),
+            _ => None,
+        }
+    }
+    pub(super) fn cancel_action_pick(&mut self) {
+        self.key_panel.pick = None;
+    }
+    pub(super) fn place_picked_action(&mut self, position: usize) -> bool {
+        let Some(pick) = self.key_panel.pick.take() else {
+            return false;
+        };
+        let button = self.slot_id(position);
+        if matches!(pick, Drag::Folder) && button.is_some() {
+            self.warn(tr(self.es, "Choose an empty key for the folder"));
+            self.key_panel.pick = Some(pick);
+            return true;
+        }
+        if self.selected_slot != Some(position) {
+            self.select(position, button);
+        } else if self.adding_action() {
+            self.leave_inspector();
+        }
+        match pick {
+            Drag::Add { action, .. } => self.choose_action(position, action),
+            Drag::Folder => self.create(position, true),
+            _ => return false,
+        }
+        true
+    }
+    fn pick_action(&mut self, pick: Drag) {
+        self.key_panel.pick = Some(pick);
+        if let Some(position) = self.selected_slot {
+            self.place_picked_action(position);
+        }
+    }
     fn matches_query(&self, label: &str) -> bool {
         label
             .to_lowercase()
@@ -141,195 +279,235 @@ impl App {
     fn native_matches(&self, label: &str) -> bool {
         self.matches_query(label) || self.matches_query(tr(self.es, "RAD"))
     }
-    fn action_matches(&self, action: &NewAction) -> bool {
-        let label = self.action_name(action);
-        match action {
-            NewAction::Plugin(entry) => {
-                self.matches_query(&label)
-                    || crate::plugins::plugin_id(&entry.type_key)
-                        .is_some_and(|id| self.matches_query(&self.plugin_group_name(id)))
-            }
-            NewAction::Launcher(_) => self.matches_query(&label),
-            _ => self.native_matches(&label),
-        }
-    }
     fn category(&mut self, ui: &mut egui::Ui, look: &Look, category: Category) -> bool {
-        let title = match &category {
-            Category::Native => tr(self.es, "RAD").to_owned(),
-            Category::Plugin(id) => self.plugin_group_name(id),
-            Category::Applications => tr(self.es, "Applications").to_owned(),
+        let (title, icon) = match &category {
+            Category::Native => (tr(self.es, "RAD").to_owned(), Icon::Apps),
+            Category::Plugin(id) => (self.plugin_group_name(id), super::plugins::plugin_icon(id)),
+            Category::Applications => (
+                tr(self.es, "Applications").to_owned(),
+                Icon::Phosphor("desktop"),
+            ),
         };
         let searching = !self.catalog.query.trim().is_empty();
-        let open = !self.folded.contains(&category) || searching;
-        let response = header(ui, look, &title, open, !searching);
-        if !searching
-            && response
-                .on_hover_text(if open {
-                    tr(self.es, "Hide")
-                } else {
-                    tr(self.es, "Show")
-                })
-                .clicked()
-        {
+        let open = self.expanded.contains(&category) || searching;
+        if header(ui, look, &title, icon, open, !searching).clicked() {
             if open {
-                self.folded.insert(category);
+                self.expanded.remove(&category);
             } else {
-                self.folded.remove(&category);
+                self.expanded.insert(category);
             }
         }
         open
     }
     pub(super) fn actions(&mut self, ui: &mut egui::Ui, look: &Look) {
-        ui.label(egui::RichText::new(tr(self.es, "Actions")).heading());
-        let hint = tr(self.es, "Search actions");
-        let search = ui.add(
-            look.field(&mut self.catalog.query, hint)
-                .margin(egui::Margin {
-                    left: 30,
-                    right: 8,
-                    top: 5,
-                    bottom: 5,
-                })
-                .desired_width(f32::INFINITY),
-        );
-        paint_icon(
-            ui.painter(),
-            search.rect.left_center() + egui::vec2(15., 0.),
-            Icon::Search,
-            look.muted,
-        );
-        if search.changed() {
-            self.catalog.entries.clear();
-            self.catalog.next = None;
-            self.catalog_more = false;
-            self.catalog_due = Some(self.now_ms() + SEARCH_DEBOUNCE_MS);
-            if let Some(wake) = &self.search_wake {
-                wake.schedule(std::time::Duration::from_millis(SEARCH_DEBOUNCE_MS));
-            }
-        }
-        ui.add_space(4.);
-        egui::ScrollArea::vertical()
-            .auto_shrink(false)
+        let adding = self.adding_action();
+        let pad = padding(ui);
+        let mut reset_scroll = false;
+        egui::Frame::new()
+            .inner_margin(egui::Margin::symmetric(pad, 0))
             .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 2.;
-                let natives: Vec<_> = [
-                    (Badge::Glyph("🗀"), None),
-                    (Badge::Glyph("⏱"), Some(NewAction::Wait)),
-                    (Badge::Icon(Icon::Moon), Some(NewAction::Sleep)),
-                    (Badge::Icon(Icon::Sun), Some(NewAction::Brightness)),
-                    (Badge::Icon(Icon::Apps), Some(NewAction::OpenApp)),
-                ]
-                .into_iter()
-                .filter(|(_, action)| {
-                    let label = action
-                        .as_ref()
-                        .map(|action| self.action_name(action))
-                        .unwrap_or_else(|| tr(self.es, "Folder").to_owned());
-                    self.native_matches(&label)
-                })
-                .collect();
-                if !natives.is_empty() && self.category(ui, look, Category::Native) {
-                    for (badge, action) in natives {
-                        match action {
-                            Some(action) => self.list_action(ui, look, badge, action),
-                            None => self.navigation_rows(ui, look, badge),
+                ui.spacing_mut().item_spacing.y = 5.;
+                title_bar(ui, |ui| {
+                    let title = if adding {
+                        if icon_button(
+                            ui,
+                            look,
+                            Icon::Phosphor("arrow-left"),
+                            tr(self.es, "Back to key (Esc)"),
+                        )
+                        .clicked()
+                        {
+                            self.leave_inspector();
                         }
+                        tr(self.es, "Add action")
+                    } else {
+                        tr(self.es, "Actions")
+                    };
+                    look.heading(ui, title, 18.);
+                });
+                if search_box(
+                    ui,
+                    look,
+                    &mut self.catalog.query,
+                    tr(self.es, "Search actions"),
+                    tr(self.es, "Clear search"),
+                ) {
+                    self.cancel_action_pick();
+                    self.catalog.entries.clear();
+                    self.catalog.next = None;
+                    self.catalog_more = false;
+                    self.catalog_due = Some(self.now_ms() + SEARCH_DEBOUNCE_MS);
+                    if let Some(wake) = &self.search_wake {
+                        wake.schedule(std::time::Duration::from_millis(SEARCH_DEBOUNCE_MS));
                     }
+                    reset_scroll = true;
                 }
-                self.plugin_rows(ui, look);
-                ui.add_space(6.);
-                if self.category(ui, look, Category::Applications) {
-                    self.application_rows(ui, look);
-                }
+                ui.add_space(5.);
             });
+        let mut list = egui::ScrollArea::vertical()
+            .id_salt(("palette", adding))
+            .auto_shrink(false);
+        if reset_scroll {
+            list = list.vertical_scroll_offset(0.);
+        }
+        list.show(ui, |ui| {
+            egui::Frame::new()
+                .inner_margin(egui::Margin::symmetric(pad - 10, 0))
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 0.;
+                    self.palette_groups(ui, look);
+                });
+        });
     }
+
+    fn palette_groups(&mut self, ui: &mut egui::Ui, look: &Look) {
+        let natives: Vec<_> = [
+            (Icon::Phosphor("folder-plus"), None),
+            (Icon::Phosphor("arrow-square-out"), Some(NewAction::OpenApp)),
+            (
+                Icon::Phosphor("hourglass"),
+                Some(NewAction::Wait(super::DEFAULT_WAIT_MS)),
+            ),
+            (
+                Icon::Phosphor("sun"),
+                Some(NewAction::Brightness(
+                    rad_api::BrightnessDirection::Increase,
+                )),
+            ),
+            (Icon::Phosphor("moon"), Some(NewAction::Sleep)),
+        ]
+        .into_iter()
+        .filter(|(_, action)| match action {
+            Some(action) => self.native_matches(&self.action_name(action)),
+            None => self.control.selected().is_none() && self.native_matches(tr(self.es, "Folder")),
+        })
+        .collect();
+        let mut found = !natives.is_empty();
+        if found && self.category(ui, look, Category::Native) {
+            for (icon, action) in natives {
+                let badge = Badge::Icon(icon);
+                match action {
+                    Some(action) => self.list_action(ui, look, badge, action),
+                    None => self.navigation_rows(ui, look, badge),
+                }
+            }
+            ui.add_space(10.);
+        }
+        found |= self.plugin_rows(ui, look);
+        let applications = self.catalog.query.trim().is_empty()
+            || self.application_catalog_loading(super::launcher::CatalogTarget::Actions)
+            || !self.catalog.entries.is_empty();
+        if applications && self.category(ui, look, Category::Applications) {
+            self.application_rows(ui, look);
+        }
+        if !found && !applications {
+            ui.add_space(22.);
+            ui.vertical_centered(|ui| {
+                ui.label(look.muted_text(tr(self.es, "No matches. Try another search.")));
+            });
+        }
+        ui.add_space(12.);
+    }
+
     fn plugin_group_name(&self, id: &str) -> String {
-        let item = self.plugins.status["items"]
+        if let Some(item) = self.plugins.status["items"]
             .as_array()
-            .and_then(|items| items.iter().find(|item| item["id"] == id))
-            .cloned()
-            .unwrap_or_else(|| serde_json::json!({"id": id}));
-        super::plugins::plugin_name(&item, self.es)
+            .and_then(|items| items.iter().find(|i| i["id"] == id))
+        {
+            super::plugins::plugin_name(item, self.es)
+        } else {
+            super::plugins::plugin_name(&serde_json::json!({"id":id}), self.es)
+        }
     }
-    fn plugin_rows(&mut self, ui: &mut egui::Ui, look: &Look) {
+    fn plugin_rows(&mut self, ui: &mut egui::Ui, look: &Look) -> bool {
         if !self.connected {
-            return;
+            return false;
         }
         let mut groups = std::collections::BTreeMap::<String, Vec<_>>::new();
-        for entry in self.plugins.catalog.iter().filter(|entry| {
-            entry.ready
-                && !entry.linked_visual()
-                && self.action_matches(&NewAction::Plugin((*entry).clone()))
-        }) {
-            if let Some(id) = crate::plugins::plugin_id(&entry.type_key) {
+        for entry in self
+            .plugins
+            .catalog
+            .iter()
+            .filter(|entry| entry.ready && !entry.linked_visual())
+        {
+            if let Some(id) = crate::plugins::plugin_id(&entry.type_key)
+                && (self.matches_query(entry.shown(self.es))
+                    || self.matches_query(&self.plugin_group_name(id)))
+            {
                 groups.entry(id.to_owned()).or_default().push(entry.clone());
             }
         }
+        let found = !groups.is_empty();
         let usable = !self.plugins.form_pending && !self.plugins.form_loading;
         for (id, entries) in groups {
-            ui.add_space(6.);
+            let icon = super::plugins::plugin_icon(&id);
             if self.category(ui, look, Category::Plugin(id)) {
                 ui.add_enabled_ui(usable, |ui| {
                     for entry in entries {
-                        self.list_action(
-                            ui,
-                            look,
-                            Badge::Icon(Icon::Plug),
-                            NewAction::Plugin(entry),
-                        );
+                        self.list_action(ui, look, Badge::Icon(icon), NewAction::Plugin(entry));
                     }
                 });
+                ui.add_space(10.);
             }
         }
+        found
     }
+
     fn list_action(&mut self, ui: &mut egui::Ui, look: &Look, badge: Badge<'_>, action: NewAction) {
-        if !self.action_matches(&action) {
-            return;
-        }
         let label = self.action_name(&action);
+        let selected = match &self.key_panel.pick {
+            Some(Drag::Add { action: picked, .. }) => match (&action, picked) {
+                (NewAction::Plugin(a), NewAction::Plugin(b)) => a.type_key == b.type_key,
+                (NewAction::Launcher(a), NewAction::Launcher(b)) => {
+                    a.desktop_entry == b.desktop_entry
+                }
+                _ => std::mem::discriminant(&action) == std::mem::discriminant(picked),
+            },
+            _ => false,
+        };
+        let hint = if self.adding_action() {
+            label.as_str()
+        } else if matches!(&action,NewAction::Plugin(entry) if entry.visual) {
+            tr(self.es, "Choose a key to change its appearance")
+        } else {
+            tr(self.es, "Drag onto a key or click to choose a key")
+        };
         let drag = Drag::Add {
-            action: action.clone(),
+            action,
             label: label.clone(),
         };
-        let hint = if matches!(&action, NewAction::Plugin(entry) if entry.visual) {
-            tr(
-                self.es,
-                "Visual — drag onto a key or double-click to change its appearance, not its actions",
-            )
-        } else {
-            tr(
-                self.es,
-                "Drag it onto a key, or double-click to add it to the selected key",
-            )
-        };
-        let badge = match &action {
-            NewAction::Launcher(entry) => Badge::Application(
+        let badge = match &drag {
+            Drag::Add {
+                action: NewAction::Launcher(entry),
+                ..
+            } => Badge::Application(
                 &mut self.application_icons,
                 &entry.desktop_entry,
                 self.started.elapsed(),
             ),
             _ => badge,
         };
-        let response = row(ui, look, badge, &label, drag).on_hover_text(hint);
-        if response.double_clicked()
-            && let Some(position) = self.selected_slot
-        {
-            self.place_action(position, &action);
-        } else if response.clicked() {
-            self.say(hint);
+        let response = row(ui, look, badge, &label, &drag, selected).on_hover_text(hint);
+        if response.clicked() {
+            self.pick_action(drag);
+        } else if response.drag_started() {
+            self.cancel_action_pick();
         }
     }
     fn navigation_rows(&mut self, ui: &mut egui::Ui, look: &Look, badge: Badge) {
-        let folder = row(ui, look, badge, tr(self.es, "Folder"), Drag::Folder);
-        if folder.double_clicked()
-            && let (Some(position), None) = (self.selected_slot, self.selected())
-        {
-            self.create(position, true);
-        } else if folder.clicked() {
-            self.say(tr(
-                self.es,
-                "Drag the folder onto an empty key, or double-click with one selected",
-            ));
+        let selected = matches!(self.key_panel.pick, Some(Drag::Folder));
+        let folder = row(
+            ui,
+            look,
+            badge,
+            tr(self.es, "Folder"),
+            &Drag::Folder,
+            selected,
+        );
+        if folder.clicked() {
+            self.pick_action(Drag::Folder);
+        } else if folder.drag_started() {
+            self.cancel_action_pick();
         }
     }
     fn application_rows(&mut self, ui: &mut egui::Ui, look: &Look) {
@@ -363,11 +541,7 @@ mod tests {
     use super::*;
     #[test]
     fn application_icons_are_requested_only_for_visible_open_rows() {
-        let mut app = App::with_preferences_path(
-            "/nonexistent/rad-test".into(),
-            "/nonexistent/theme".into(),
-            None,
-        );
+        let mut app = App::with_preferences_path("/nonexistent/rad-test".into(), None);
         app.catalog.entries.push(crate::catalog::Entry {
             desktop_entry: "x.desktop".into(),
             name: "X".into(),
@@ -384,7 +558,7 @@ mod tests {
         };
         draw(&mut app, true);
         assert!(!app.application_icons.requested(), "folded category");
-        app.folded.remove(&Category::Applications);
+        app.expanded.insert(Category::Applications);
         draw(&mut app, false);
         assert!(!app.application_icons.requested(), "clipped rows");
         draw(&mut app, true);
@@ -393,7 +567,7 @@ mod tests {
             "visible open row requests its icon"
         );
         app.application_icons = Default::default();
-        app.folded.insert(Category::Applications);
+        app.expanded.remove(&Category::Applications);
         app.catalog.query = "X".into();
         draw(&mut app, true);
         assert!(

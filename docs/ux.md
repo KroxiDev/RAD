@@ -16,10 +16,10 @@ detalle.
 
 - **S1 · Funcionamiento, no mecanismo.** En el uso normal no aparecen IDs,
   revisiones, generaciones, códigos, rutas, bytes ni nombres de procesos.
-- **S2 · Lo técnico, en un solo lugar.** «Avanzado», en Ajustes y oculto por
-  defecto, reúne los IDs con botón de copiar (para scripts), los permisos de
-  automatización, el registro reciente y la información para soporte. La versión
-  actual del producto se muestra directamente en Actualizaciones, sin desplegable.
+- **S2 · Detalles técnicos.** En una tecla, «Avanzado» reúne los IDs para
+  copiar y los permisos de la tecla y sus acciones. En Ajustes, «Automatización»
+  controla los permisos globales y «Avanzado» reúne los registros de RAD y
+  de los plugins. La versión actual se muestra directamente en Actualizaciones.
   Cada error tiene «Ver detalles».
 - **S3 · Mensajes llanos con una acción.** Cada error dice qué pasó y ofrece qué
   hacer; siempre hay una salida.
@@ -73,6 +73,34 @@ Referencia en español; el catálogo inglés usa sus equivalentes.
 | Instalar un plugin | Qué se instala y de dónde, con «Instala solo plugins de fuentes en las que confíes» | Instalar · Ver detalles |
 | Actualización desde otro origen | Ambos orígenes, en lenguaje llano | Confirmar |
 
+## Distribución del editor
+
+El editor usa una paleta propia de grafito con acentos ámbar. Cambiar el tema
+del escritorio deja intactos los colores de RAD. La cabecera mantiene visibles
+el estado del dispositivo y el acceso a Ajustes o la vuelta a las teclas.
+
+- **Teclas.** La rejilla se centra en el espacio a la izquierda del panel de
+  Acciones. El nombre de la carpeta y los controles de historial quedan junto
+  al tablero. En una subcarpeta, Esc regresa a la carpeta superior una vez
+  cerrada la edición o cancelada la elección de acción. Si falta espacio,
+  todas las filas siguen al alcance mediante desplazamiento.
+- **Panel derecho.** Siempre ocupa el mismo ancho para una ventana dada, hasta
+  420 px. Al seleccionar una posición, incluso vacía, su editor ocupa el lugar
+  de Acciones. La rejilla conserva el tamaño y la posición para que se pueda
+  pasar de una tecla a otra sin perder la referencia. Cerrar la edición devuelve
+  la paleta. «Añadir» permite elegir una acción para la tecla actual y volver.
+- **Edición.** En una ventana de escritorio, la vista previa, el texto, la
+  imagen, el gesto y una secuencia habitual de hasta tres acciones deben caber
+  sin desplazar el panel. Para planes largos o ventanas pequeñas, se desplaza
+  el contenido y las acciones del pie siguen al alcance.
+- **Ajustes.** El menú lateral separa Stream Deck, Aplicación, Plugins, Copias,
+  Automatización, Actualizaciones y Avanzado. El contenido muestra una sección
+  por vez. En ventanas estrechas, un selector ofrece las mismas secciones.
+- **Transiciones.** Al entrar en la edición se desliza solo el contenido del
+  panel, de derecha a izquierda. Al entrar en Ajustes se desliza la pantalla
+  en el mismo sentido. El regreso invierte el movimiento en ambos casos.
+  La transición se omite al cambiar de tecla o sección y al recibir datos nuevos.
+
 ## Comportamientos
 
 - **Resolver antes de preguntar.** Ante un resultado desconocido, el editor vuelve a
@@ -81,35 +109,39 @@ Referencia en español; el catálogo inglés usa sus equivalentes.
 - **Copias.** En Ajustes → Copias, «Export Backup» («Exportar copia» en español)
   guarda con un clic la configuración publicada en `~/RAD Backups`, fuera de los
   datos de RAD, con un nombre nuevo sin sobrescribir otras copias. No exporta al
-  abrir la sección y pide guardar borradores antes de iniciar. La exportación usa
-  el worker cliente, muestra la ubicación bajo «Ver detalles» al terminar y la deja
-  seleccionada para la restauración manual. No incluye contraseñas ni ejecutables
-  de plugins; no equivale a un respaldo completo de la instalación.
-- **Restaurar** es una sola acción, sin preguntas sobre IDs, y se puede deshacer.
+  abrir la sección. Ambas opciones de exportación piden guardar los borradores
+  antes de iniciar. La exportación usa el worker cliente, muestra la ubicación bajo
+  «Ver detalles» al terminar y la deja seleccionada para la restauración manual.
+  La copia excluye las contraseñas y los ejecutables de plugins.
+- **Restaurar.** Se confirma en Copias y se puede deshacer. Al pasar a otra
+  sección de Ajustes con una restauración pendiente, se ofrece volver a
+  revisarla o cancelarla.
 - **Plugins.** Los oficiales se instalan desde una lista, con un botón; uno de
   terceros, pegando su enlace de GitHub. Actualizar usa el origen registrado. Mientras
   un plugin funcione, no se muestran mensajes.
-- **Rejilla de teclas.** El inspector cede altura para que se vean las filas del
-  deck. Si la ventana es demasiado pequeña, el desplazamiento permite llegar a
-  cualquier tecla.
-- **Paleta de acciones.** Las nativas se reúnen en «RAD»: Carpeta, Esperar,
-  Suspender, Brillo y Abrir aplicación. «Aplicaciones» conserva los accesos directos y
-  empieza colapsado. Cada plugin tiene su propio grupo con sus acciones y visuales;
-  arrastrar un visual configura la apariencia, no agrega un paso al plan. La
-  búsqueda general dice «Buscar acciones» y filtra la paleta. Abrir aplicación
-  ofrece un desplegable con buscador en el inspector de la tecla; solo se guarda
-  la acción al elegir la aplicación, sin elegir ninguna por defecto. En una
-  posición vacía, la tecla se crea recién al elegir, con el nombre de la aplicación y
-  su ícono cuando está disponible; cancelar no deja una tecla vacía. Los cambios de aplicación de un
-  lanzador existente se guardan con «Guardar», también desde «Avanzado».
+- **Paleta de acciones.** «RAD» reúne Carpeta, Esperar, Suspender, Brillo y
+  Abrir aplicación. «Aplicaciones» conserva los accesos directos y empieza
+  colapsado. Cada plugin tiene su propio grupo con sus acciones y visuales.
+  Arrastrar un visual configura la apariencia sin agregar un paso al plan. La
+  búsqueda general dice «Buscar acciones» y filtra la paleta. Además de arrastrar,
+  se puede elegir una acción y luego pulsar la tecla de destino. Esc cancela la
+  elección. Desde «Añadir», el destino es la tecla abierta. Al elegir Esperar
+  o Brillo por clic, se puede ajustar el valor antes de añadir la acción.
+  Cancelar deja libre una posición que estaba vacía.
+- **Abrir aplicación.** El buscador del inspector permite elegir la aplicación.
+  La acción se guarda al elegir, sin selección predeterminada. En una posición
+  vacía, la tecla se crea en ese momento. Conserva el nombre escrito por el
+  usuario o toma el de la aplicación y usa su icono cuando está disponible.
+  Los cambios de aplicación de un lanzador existente se guardan con «Guardar»,
+  también desde «Avanzado».
 - **Iconos de Aplicaciones.** Solo la lista de la paleta muestra el icono propio
-  de cada aplicación, dentro del mismo recuadro gris de 22×22 px y radio 5 que
-  usan las otras filas. El icono cabe centrado en 18×18 px sin deformarse. Solo se
-  busca para filas visibles con la categoría abierta o una búsqueda activa; el
-  recuadro permanece vacío hasta que llega el icono o el glifo genérico definitivo,
-  con un fundido de hasta 0,2 s. La carga tiene su propio worker y los resultados,
-  incluso los ausentes, caducan tras 30 s sin mostrarse. El desplegable del
-  inspector conserva su presentación.
+  de cada aplicación. Las filas comparten un recuadro de 29×29 px y radio de
+  7 px, que baja a 26×26 px en la vista compacta. El icono cabe centrado en
+  18×18 px sin deformarse. Solo se busca para filas visibles con la categoría
+  abierta o una búsqueda activa. El recuadro permanece vacío hasta que llega
+  el icono o el glifo genérico definitivo, con un fundido de hasta 0,2 s. La
+  carga tiene su propio worker y los resultados, incluso los ausentes, caducan
+  tras 30 s sin mostrarse.
 - **Menú Imagen.** Sus opciones (Biblioteca de iconos, Usar icono de la app,
   Importar y Quitar imagen) se ven como botones desde el primer momento, no como
   texto que solo se distingue al pasar el puntero; Quitar imagen usa el estilo
@@ -118,10 +150,9 @@ Referencia en español; el catálogo inglés usa sus equivalentes.
   cuando el usuario pidió el icono y omite el aviso en la búsqueda automática.
 - **Biblioteca de iconos.** En Imagen → Biblioteca de iconos (apariencia manual),
   200 iconos Phosphor regulares se buscan por nombres y etiquetas en español o
-  inglés y se recorren por grupos. El panel sustituye temporalmente la paleta
-  derecha con el mismo ancho, que nunca supera 420 px y vuelve intacto a la
-  paleta al cerrar; no abre otra ventana ni duplica la vista previa del
-  inspector. Elegir un icono habilita colores sólidos de icono y fondo, con
+  inglés y se recorren por grupos. La biblioteca ocupa el mismo panel derecho
+  que la edición de la tecla. Al cerrarla se vuelve a esa edición.
+  Elegir un icono habilita colores sólidos de icono y fondo, con
   muestras y selector personalizado, y una barra de tamaño del 50% al 100%, de 5
   en 5 y al 100% por defecto; abrir la biblioteca por sí solo no cambia la tecla. «Guardar»
   es la única acción primaria y publica también el resto del borrador; «Cancelar»
@@ -164,9 +195,9 @@ Referencia en español; el catálogo inglés usa sus equivalentes.
   subcarpetas, con un tope de 8 MB cada uno fuera de la carpeta visible. Una imagen
   que aún no llegó aparece en el editor con un fundido de 0,15 s, junto con las
   demás; en el Stream Deck, todas a la vez y nunca marcadas como no disponibles
-  mientras cargan. Al seleccionar una tecla, su panel aparece con un fundido corto
-  y dice «Cargando…» solo si tarda más de 0,4 s. Tras un cambio de tablero, el
-  editor espera un segundo antes de marcar como no disponible un visual de plugin
+  mientras cargan. Al seleccionar una tecla, el panel dice «Cargando…» solo si
+  tarda más de 0,4 s. Tras un cambio de tablero, el editor espera un segundo
+  antes de marcar como no disponible un visual de plugin
   cuya primera lectura todavía no llegó.
   Una actualización de otra parte de la configuración conserva el borrador de la
   tecla seleccionada y actualiza sus campos intactos contra la nueva lectura.
@@ -174,7 +205,9 @@ Referencia en español; el catálogo inglés usa sus equivalentes.
   editor; los parámetros de cada acción se comparan por separado. Deshacer o
   rehacer confirmado reemplaza el borrador con el resultado del historial.
 - **Borrar.** La papelera del panel o Supr borran la tecla seleccionada, o la
-  carpeta a la que entra, sin confirmación; Ctrl+Z la recupera. Ctrl+Mayús+Z o
+  carpeta a la que entra, sin confirmación. Supr solo actúa en la vista
+  principal de la tecla, con las mismas restricciones que copiar y pegar.
+  Ctrl+Z la recupera. Ctrl+Mayús+Z o
   Ctrl+Y rehacen el cambio. Con el foco en un campo de texto, deshacer y rehacer
   actúan sobre ese campo.
 - **Copiar y pegar teclas.** Ctrl+C copia la tecla seleccionada y Ctrl+V la pega
@@ -222,9 +255,9 @@ Cambiar el visual a otro plugin o tipo, o pasar a Manual, borra el texto y la
 imagen propios de cada estado; Ctrl+Z los recupera. Cambiar solo el dispositivo,
 la escena u otro parámetro los conserva.
 
-Solo para esos visuales, debajo de la vista previa aparecen dos pestañas con los
-textos traducidos del manifest. Abren en el estado observado disponible; texto,
-imagen importada, biblioteca de iconos y estilo del texto editan la cara elegida.
+Solo para esos visuales, junto a la vista previa aparecen dos pestañas con los
+textos traducidos del manifest. Abren en el estado observado disponible. El texto,
+la imagen importada, la biblioteca de iconos y el estilo editan la cara elegida.
 Cada cara tiene un estilo independiente y una cara nueva empieza con el
 predeterminado. Cambiar de pestaña conserva el borrador de texto, estilo y
 medios de ambas caras; invalida la elección local aún no guardada de la biblioteca,
@@ -242,8 +275,8 @@ observación vencida conserva la marca ámbar. No se cuenta cuántas veces se pu
 
 ## Estilo del texto
 
-«Style» («Estilo») junto al campo de texto abre los controles de la cara elegida,
-en este orden:
+El botón «Text style» («Estilo del texto») junto al campo de texto abre en el
+panel derecho los controles de la cara elegida. Se presentan en el orden de la tabla.
 
 | Control | Opciones | Deshabilitado cuando |
 |---|---|---|
