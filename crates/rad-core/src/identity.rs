@@ -163,19 +163,22 @@ impl IdentityRegistry {
     /// candidate. Original state is unchanged on success as well as on failure.
     /// This does not validate a configuration tree or implement undo history.
     pub fn restore(&self, active: &[Binding]) -> Result<Self, IdentityError> {
-        let mut candidate = self.clone();
-        for record in candidate.records.values_mut() {
+        self.clone().restore_owned(active)
+    }
+
+    pub(crate) fn restore_owned(mut self, active: &[Binding]) -> Result<Self, IdentityError> {
+        for record in self.records.values_mut() {
             record.retired = true;
         }
         for binding in active {
-            candidate.check_binding(*binding)?;
-            if let Some(record) = candidate.records.get_mut(&binding.short) {
+            self.check_binding(*binding)?;
+            if let Some(record) = self.records.get_mut(&binding.short) {
                 record.retired = false;
             } else {
-                candidate.insert(IdentityRecord::new(*binding, false));
+                self.insert(IdentityRecord::new(*binding, false));
             }
         }
-        Ok(candidate)
+        Ok(self)
     }
 
     /// Reconstruct a COMPLETE ledger supplied by Store, not an old active snapshot.

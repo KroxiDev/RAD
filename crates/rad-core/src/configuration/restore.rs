@@ -41,7 +41,7 @@ impl Configuration {
                 data.principal = replacement.identity();
                 data.folders[0].binding = replacement;
             }
-            let registry = reserved.restore(&edits::active_bindings(&data))?;
+            let registry = reserved.restore_owned(&edits::active_bindings(&data))?;
             return Ok(PortableRestore {
                 candidate: Candidate {
                     configuration: Box::new(Self::from_data(data, &registry)?),
@@ -100,7 +100,7 @@ impl Configuration {
             }
             remap(&mut data, &mapping)?;
         }
-        let next = next.restore(&edits::active_bindings(&data))?;
+        let next = next.restore_owned(&edits::active_bindings(&data))?;
         let configuration = Self::from_data(data, &next)?;
         Ok(PortableRestore {
             candidate: Candidate {

@@ -356,7 +356,7 @@ impl Configuration {
             return Err(ConfigurationError::ResourceExhausted);
         }
         let active = active_bindings(&data);
-        let registry = registry.restore(&active)?;
+        let registry = registry.restore_owned(&active)?;
         Ok(Candidate {
             configuration: Box::new(Self::from_data(data, &registry)?),
             registry,
