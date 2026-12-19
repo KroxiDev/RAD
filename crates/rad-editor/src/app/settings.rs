@@ -1,7 +1,6 @@
 use super::{
     App,
-    inspector::permission_ui,
-    look::{Icon, Look, icon_button},
+    look::{Icon, Look, paint_icon},
     tr,
 };
 use crate::{
@@ -13,13 +12,30 @@ use eframe::egui;
 use serde_json::json;
 use std::path::PathBuf;
 
-const WIDTH: f32 = 640.;
-const LABEL: f32 = 170.;
+const WIDTH: f32 = 740.;
+mod device;
+pub(super) mod layout;
+mod navigation;
 
 impl App {
     /// Shows a section of the settings; coming from the keys, the drafts start from what the
     /// runtime last published.
-    pub(super) fn open_settings(&mut self, section: Section) {
+    pub(super) fn open_settings(&mut self, mut section: Section) {
+        if section != Section::Updates && self.key_form_open() {
+            if self.navigation.screen() != Screen::Keys {
+                self.leave_settings();
+                if self.navigation.screen() != Screen::Keys {
+                    return;
+                }
+            }
+            self.leave_key_form();
+            if self.key_form_open() {
+                if self.connected {
+                    return;
+                }
+                section = Section::Updates;
+            }
+        }
         if self.navigation.screen() == Screen::Settings(Section::Updates)
             && section != Section::Updates
             && !self.updates.leave()
@@ -27,6 +43,7 @@ impl App {
             return;
         }
         if self.navigation.screen() == Screen::Keys {
+            self.custom_sleep = false;
             self.settings = self.status["settings"].clone();
             self.global_permissions = json!({"own":self.status["global_permissions"]});
         }
@@ -38,19 +55,39 @@ impl App {
         }
         self.navigation.open(section);
     }
-    fn general_unapplied(&self) -> bool {
+    pub(super) fn general_unapplied(&self) -> bool {
         !self.status["settings"].is_null() && self.settings != self.status["settings"]
     }
-    pub(super) fn settings_unapplied(&self) -> bool {
-        let form = self
-            .plugins
-            .form
-            .as_ref()
-            .filter(|(target, _)| matches!(target, FormTarget::Settings(_)));
-        self.general_unapplied()
-            || form.is_some_and(|(_, loaded)| loaded.form.as_ref().is_some_and(|f| f.dirty))
-            || ((form.is_some() || self.plugins.dependency_credentials.is_some())
+    pub(super) fn permissions_unapplied(&self) -> bool {
+        !self.status["global_permissions"].is_null()
+            && self.global_permissions["own"] != self.status["global_permissions"]
+    }
+    pub(super) fn plugin_settings_unapplied(&self) -> bool {
+        let settings = matches!(self.plugins.form, Some((FormTarget::Settings(_), _)));
+        (settings && self.plugins.form_edited())
+            || ((settings || self.plugins.dependency_credentials.is_some())
                 && self.credentials.editing())
+    }
+    pub(super) fn settings_unapplied(&self) -> bool {
+        self.general_unapplied() || self.permissions_unapplied() || self.plugin_settings_unapplied()
+    }
+    pub(super) fn escape_settings(&mut self) {
+        if let Screen::Settings(section) = self.navigation.screen() {
+            if self.navigation.asking(self.settings_unapplied()) || self.leaving_plugin() {
+                self.navigation.open(section);
+                self.form_leave.reset();
+            } else if section == Section::Backup && self.restore_token.is_some() {
+                self.restore_token = None;
+            } else if section == Section::Plugins && self.plugins.page_id().is_some() {
+                self.close_plugin_page();
+            } else {
+                self.leave_settings();
+            }
+        }
+    }
+    fn leaving_plugin(&self) -> bool {
+        self.navigation.screen() == Screen::Settings(Section::Plugins)
+            && self.form_leave.asking(self.plugin_settings_unapplied())
     }
     pub(super) fn leave_settings(&mut self) {
         if self.navigation.screen() == Screen::Settings(Section::Updates) {
@@ -75,290 +112,341 @@ impl App {
         self.updates.leave();
         self.update_outcome_asked = false;
         self.settings = self.status["settings"].clone();
-        if matches!(self.plugins.form, Some((FormTarget::Settings(_), _))) {
-            self.plugins.clear_form();
-            self.credentials.clear();
-        }
-        if self.plugins.dependency_credentials.take().is_some() {
-            self.credentials.clear();
-        }
-        self.plugins.section_open = false;
-        self.plugins.settings_asked = None;
+        self.global_permissions = json!({"own":self.status["global_permissions"]});
+        self.discard_plugin_page();
     }
     pub(super) fn settings_screen(&mut self, ui: &mut egui::Ui, look: &Look) {
+        self.settings_bar(ui, look);
+        if self.restore_token.is_some()
+            && matches!(self.navigation.screen(),Screen::Settings(section) if section != Section::Backup)
+        {
+            self.pending_restore(ui, look);
+        }
         let Screen::Settings(section) = self.navigation.screen() else {
             return;
         };
-        egui::Panel::top("settings-bar")
-            .frame(look.panel(look.surface, 10))
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    if icon_button(ui, look, Icon::Back, tr(self.es, "Back (Esc)")).clicked() {
-                        self.leave_settings();
-                    }
-                    ui.label(egui::RichText::new(tr(self.es, "Settings")).heading());
-                    ui.add_space(18.);
-                    for (choice, en) in [
-                        (Section::General, "General"),
-                        (Section::Backup, "Backup"),
-                        (Section::Plugins, "Plugins"),
-                        (Section::Automation, "Automation"),
-                        (Section::Updates, "Updates"),
-                    ] {
-                        if ui
-                            .selectable_label(section == choice, tr(self.es, en))
-                            .clicked()
-                        {
-                            self.open_settings(choice);
-                        }
-                    }
-                });
-                if self.navigation.asking(self.settings_unapplied()) {
-                    ui.horizontal(|ui| {
+        let leaving = self.navigation.asking(self.settings_unapplied());
+        if leaving || self.leaving_plugin() {
+            egui::Panel::top("settings-discard")
+                .frame(look.panel(look.surface, 10))
+                .show(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.colored_label(look.warn, tr(self.es, "Some changes are not applied"));
+                        if ui.button(tr(self.es, "Keep editing")).clicked() {
+                            self.navigation.open(section);
+                            self.form_leave.reset();
+                        }
                         if ui.add(look.dangerous(tr(self.es, "Discard"))).clicked() {
-                            self.discard_settings();
+                            if leaving {
+                                self.discard_settings();
+                            } else {
+                                self.discard_plugin_page();
+                            }
                         }
                     });
-                }
-            });
-        egui::Panel::bottom("status")
-            .frame(
-                look.panel(look.surface, 4)
-                    .inner_margin(egui::Margin::symmetric(14, 5)),
-            )
-            .show_separator_line(false)
-            .show(ui, |ui| self.status_line(ui, look));
+                });
+        }
+        if self.has_status() {
+            egui::Panel::bottom("status")
+                .frame(
+                    look.panel(look.surface, 4)
+                        .inner_margin(egui::Margin::symmetric(14, 5)),
+                )
+                .show_separator_line(false)
+                .show(ui, |ui| self.status_line(ui, look));
+        }
+        let width = ui.available_width();
+        self.settings_navigation(ui, look, section);
+        let Screen::Settings(section) = self.navigation.screen() else {
+            return;
+        };
         egui::CentralPanel::default()
-            .frame(look.panel(look.background, 18))
+            .frame(look.panel(look.background, 0))
             .show(ui, |ui| {
-                if section == Section::Plugins {
-                    ui.add_enabled_ui(self.connected, |ui| self.plugin_settings(ui, look));
-                    return;
-                }
+                let top = if width <= 850. || ui.available_height() < 600. {
+                    15.
+                } else if ui.available_height() < 760. {
+                    28.
+                } else {
+                    (ui.available_height() * 0.05).clamp(32., 64.)
+                };
+                let ratio = if width <= 935. {
+                    0.91
+                } else if width <= 1150. {
+                    0.87
+                } else {
+                    0.79
+                };
+                let page = if section == Section::Plugins {
+                    self.plugins.page_id()
+                } else {
+                    None
+                };
                 egui::ScrollArea::vertical()
+                    .id_salt(("preferences", section, page))
                     .auto_shrink(false)
                     .show(ui, |ui| {
-                        ui.set_max_width(WIDTH.min(ui.available_width()));
-                        self.settings_section(ui, look, section);
+                        ui.add_space(top);
+                        let rect = ui.available_rect_before_wrap();
+                        let body_width = (rect.width() * ratio).min(WIDTH);
+                        let body = rect.shrink2(egui::vec2((rect.width() - body_width) * 0.5, 0.));
+                        ui.scope_builder(egui::UiBuilder::new().max_rect(body), |ui| {
+                            ui.set_width(body_width);
+                            self.section_title(ui, look, section);
+                            ui.add_space(if top < 20. { 6. } else { 17. });
+                            self.settings_section(ui, look, section);
+                            ui.add_space(26.);
+                        });
                     });
             });
-        self.plugins.section_open = section == Section::Plugins;
         if !matches!(section, Section::Plugins | Section::Updates)
+            && !self.credentials.editing()
             && self.plugins.dependency_credentials.take().is_some()
         {
             self.credentials.clear();
         }
     }
-    fn settings_section(&mut self, ui: &mut egui::Ui, look: &Look, section: Section) {
-        if section == Section::Updates {
-            return self.updates_view(ui, look);
-        }
-        ui.add_enabled_ui(
-            self.connected || section == Section::General,
-            |ui| match section {
-                Section::General => self.device(ui, look),
-                Section::Backup => self.backup(ui, look),
-                Section::Plugins => {}
-                Section::Updates => self.updates_view(ui, look),
-                Section::Automation => {
-                    ui.label(look.muted_text(tr(
-                        self.es,
-                        "What rad-cli and scripts may do, unless a key or action says otherwise.",
-                    )));
-                    ui.add_space(4.);
-                    if self.global_permissions["own"].is_object()
-                        && permission_ui(ui, &mut self.global_permissions, self.es, false)
-                    {
-                        self.send(crate::Request::SetPermissions {
-                            target: "global".into(),
-                            value: serde_json::from_value(self.global_permissions.clone())
-                                .expect("permissions draft"),
-                        });
-                    }
+    fn section_title(&mut self, ui: &mut egui::Ui, look: &Look, section: Section) {
+        let save_label = match section {
+            Section::General if self.general_unapplied() => Some("Save settings"),
+            Section::Automation if self.permissions_unapplied() => Some("Apply permissions"),
+            _ => None,
+        };
+        let narrow = ui.available_width() < 465.;
+        let rtl = egui::Layout::right_to_left(egui::Align::Center);
+        ui.allocate_ui_with_layout(
+            egui::vec2(ui.available_width(), 42.),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.set_min_height(42.);
+                look.heading(ui, self.section_name(section), 26.);
+                if !narrow && let Some(label) = save_label {
+                    ui.with_layout(rtl, |ui| self.section_actions(ui, look, section, label));
                 }
             },
         );
-        ui.add_space(12.);
-        ui.collapsing(tr(self.es, "Advanced"), |ui| {
-            ui.collapsing(tr(self.es, "Log"), |ui| self.plugin_log(ui));
-            ui.collapsing(tr(self.es, "RAD log"), |ui| self.runtime_log_ui(ui));
-        });
+        if narrow && let Some(label) = save_label {
+            ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 36.), rtl, |ui| {
+                self.section_actions(ui, look, section, label);
+            });
+        }
     }
-    fn plugin_log(&mut self, ui: &mut egui::Ui) {
-        let previous = self.plugins.log_selected.clone();
-        let items = self.plugins.status["items"]
-            .as_array()
-            .cloned()
-            .unwrap_or_default();
-        egui::ComboBox::from_id_salt("log-plugin")
-            .selected_text(if self.plugins.log_selected.is_empty() {
-                tr(self.es, "Choose…")
+
+    fn section_actions(&mut self, ui: &mut egui::Ui, look: &Look, section: Section, label: &str) {
+        ui.spacing_mut().interact_size.y = 36.;
+        let permissions = section == Section::Automation;
+        if self.connected && ui.add(look.primary(tr(self.es, label))).clicked() {
+            self.send(if permissions {
+                crate::Request::SetPermissions {
+                    target: "global".into(),
+                    value: serde_json::from_value(self.global_permissions.clone())
+                        .expect("permissions draft"),
+                }
             } else {
-                &self.plugins.log_selected
-            })
-            .show_ui(ui, |ui| {
-                for item in items {
-                    if let Some(id) = item["id"].as_str() {
-                        ui.selectable_value(&mut self.plugins.log_selected, id.to_owned(), id);
-                    }
+                crate::Request::SetSettings {
+                    changes: serde_json::from_value(self.settings.clone()).expect("settings draft"),
                 }
             });
-        if previous != self.plugins.log_selected {
-            self.plugins.log = None;
         }
-        if self.connected
-            && !self.worker.busy()
-            && !self.plugins.log_selected.is_empty()
-            && ui.button(tr(self.es, "Read recent log")).clicked()
+        if !self.navigation.asking(self.settings_unapplied())
+            && ui
+                .add(egui::Button::new(tr(self.es, "Discard")).frame_when_inactive(false))
+                .clicked()
         {
-            self.send(crate::Request::PluginLog {
-                plugin_id: self.plugins.log_selected.clone(),
-            });
-        }
-        if let Some(log) = &self.plugins.log {
-            if log.lines.is_empty() {
-                ui.label(tr(self.es, "No recent messages"));
+            if permissions {
+                self.global_permissions = json!({"own":self.status["global_permissions"]});
             } else {
-                let mut text = log.lines.join("\n");
-                ui.add(
-                    egui::TextEdit::multiline(&mut text)
-                        .interactive(false)
-                        .desired_rows(8)
-                        .desired_width(f32::INFINITY),
-                );
+                self.settings = self.status["settings"].clone();
+                self.custom_sleep = false;
             }
         }
     }
-    fn runtime_log_ui(&mut self, ui: &mut egui::Ui) {
+
+    fn settings_section(&mut self, ui: &mut egui::Ui, look: &Look, section: Section) {
+        ui.add_enabled_ui(
+            self.connected || matches!(section, Section::Application | Section::Updates),
+            |ui| match section {
+                Section::General => self.device(ui, look),
+                Section::Application => self.application(ui, look),
+                Section::Plugins => self.plugin_settings(ui, look),
+                Section::Backup => self.backup(ui, look),
+                Section::Automation => self.automation(ui, look),
+                Section::Updates => self.updates_view(ui, look),
+                Section::Advanced => self.logs(ui, look),
+            },
+        );
+    }
+
+    fn automation(&mut self, ui: &mut egui::Ui, look: &Look) {
+        use crate::commands::{PermissionField, permission_change};
+        ui.label(look.muted_text(tr(self.es, "Choose what scripts can do. Individual keys and actions can have their own permissions.")));
+        if !self.global_permissions["own"].is_object() {
+            return;
+        }
+        ui.add_space(6.);
+        layout::card(ui, look, |ui| {
+            for (field, key, title, help, icon) in [
+                (
+                    PermissionField::Consult,
+                    "consult",
+                    "Consult",
+                    "Read the deck configuration.",
+                    "eye",
+                ),
+                (
+                    PermissionField::Modify,
+                    "modify",
+                    "Modify",
+                    "Change keys, actions and folders.",
+                    "pencil",
+                ),
+                (
+                    PermissionField::Execute,
+                    "execute",
+                    "Execute",
+                    "Run key actions.",
+                    "play",
+                ),
+            ] {
+                if key != "consult" {
+                    layout::divider(ui, look);
+                }
+                let title = tr(self.es, title);
+                let enabled = self.global_permissions["own"][key] == true;
+                layout::row(
+                    ui,
+                    look,
+                    Some(Icon::Phosphor(icon)),
+                    title,
+                    tr(self.es, help),
+                    39.,
+                    |ui| {
+                        if layout::toggle(ui, look, title, enabled) {
+                            self.global_permissions =
+                                permission_change(&self.global_permissions, field, !enabled);
+                        }
+                    },
+                );
+            }
+        });
+    }
+    fn logs(&mut self, ui: &mut egui::Ui, look: &Look) {
+        let choices: Vec<_> = self.plugins.status["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|item| {
+                Some((
+                    item["id"].as_str()?,
+                    super::plugins::plugin_name(item, self.es),
+                ))
+            })
+            .collect();
+        let previous = self.plugins.log_selected.clone();
+        let selected_name = choices.iter().find(|(id, _)| *id == previous);
+        if selected_name.is_none() {
+            self.plugins.log_selected.clear();
+        }
+        let rad = tr(self.es, "RAD");
+        let display = |(id, name): &(&str, String)| {
+            if name == rad
+                || choices
+                    .iter()
+                    .any(|(other, label)| other != id && label == name)
+            {
+                format!("{name} · {id}")
+            } else {
+                name.clone()
+            }
+        };
+        let selected = selected_name.map_or_else(|| rad.to_owned(), display);
+        layout::card(ui, look, |ui| {
+            layout::row(
+                ui,
+                look,
+                Some(Icon::Phosphor("clipboard-text")),
+                tr(self.es, "Log"),
+                tr(self.es, "Recent messages from RAD or a plugin."),
+                230.,
+                |ui| {
+                    if choices.is_empty() {
+                        ui.label(rad);
+                        return;
+                    }
+                    layout::combo("log-source", 230., look)
+                        .selected_text(&selected)
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut self.plugins.log_selected, String::new(), rad);
+                            for plugin in &choices {
+                                ui.selectable_value(
+                                    &mut self.plugins.log_selected,
+                                    plugin.0.to_owned(),
+                                    display(plugin),
+                                );
+                            }
+                        })
+                        .response
+                        .on_hover_text(&selected);
+                },
+            );
+        });
+        if self.plugins.log_selected != previous {
+            self.plugins.log = None;
+        }
+        let runtime = self.plugins.log_selected.is_empty();
+        ui.add_space(8.);
         if self.connected
             && !self.worker.busy()
             && ui.button(tr(self.es, "Read recent log")).clicked()
         {
-            self.send(crate::Request::RuntimeLog {});
+            self.send(if runtime {
+                crate::Request::RuntimeLog {}
+            } else {
+                crate::Request::PluginLog {
+                    plugin_id: self.plugins.log_selected.clone(),
+                }
+            });
         }
-        let Some(log) = &self.runtime_log else {
-            return;
-        };
-        if log.entries.is_empty() {
-            ui.label(tr(self.es, "No recent messages"));
-        } else {
-            let mut text = log
+        let (mut text, dropped) = if runtime {
+            let Some(log) = self.runtime_log.as_ref() else {
+                return;
+            };
+            let lines = log
                 .entries
                 .iter()
                 .map(crate::diagnostics::log_line)
-                .collect::<Vec<_>>()
-                .join("\n");
+                .collect::<Vec<_>>();
+            (lines.join("\n"), log.dropped.as_str())
+        } else {
+            let Some(log) = self.plugins.log.as_ref() else {
+                return;
+            };
+            (log.lines.join("\n"), "0")
+        };
+        if text.is_empty() {
+            ui.label(look.muted_text(tr(self.es, "No recent messages")));
+        } else {
             ui.add(
                 egui::TextEdit::multiline(&mut text)
+                    .font(egui::TextStyle::Monospace)
                     .interactive(false)
                     .desired_rows(8)
                     .desired_width(f32::INFINITY),
             );
         }
-        if log.dropped != "0" {
+        if dropped != "0" {
             ui.label(format!(
-                "{} {}",
-                log.dropped,
+                "{dropped} {}",
                 tr(self.es, "older messages were discarded")
             ));
         }
     }
-    fn setting_label(ui: &mut egui::Ui, look: &Look, text: &str) {
-        ui.allocate_ui_with_layout(
-            egui::vec2(LABEL, ui.spacing().interact_size.y),
-            egui::Layout::left_to_right(egui::Align::Center),
-            |ui| {
-                ui.set_min_width(LABEL);
-                ui.label(look.muted_text(text));
-            },
-        );
+
+    fn can_export(&self) -> bool {
+        self.connected && self.recovery.is_normal() && !self.transfer_active && !self.updates.busy()
     }
-    fn device(&mut self, ui: &mut egui::Ui, look: &Look) {
-        ui.add_enabled_ui(self.connected, |ui| {
-            ui.label(look.section(tr(self.es, "Stream Deck")));
-            ui.horizontal(|ui| {
-                Self::setting_label(ui, look, tr(self.es, "Brightness"));
-                let mut brightness = self.settings["brightness_percent"]
-                    .as_u64()
-                    .unwrap_or(100)
-                    .clamp(10, 100) as u8;
-                ui.add(egui::Slider::new(&mut brightness, 10..=100).suffix(tr(self.es, " %")));
-                self.settings["brightness_percent"] = json!(brightness);
-            });
-            for (key, en, unit_en) in [
-                ("sleep_ms", "Sleep after", "ms · 0 = never"),
-                ("press_threshold_ms", "Hold to press", "ms"),
-                ("long_press_threshold_ms", "Long press after", "ms"),
-            ] {
-                ui.horizontal(|ui| {
-                    Self::setting_label(ui, look, tr(self.es, en));
-                    let mut value = self.settings[key]
-                        .as_str()
-                        .unwrap_or(if key == "long_press_threshold_ms" {
-                            "500"
-                        } else {
-                            "0"
-                        })
-                        .to_owned();
-                    ui.add(look.field(&mut value, "").desired_width(110.));
-                    ui.label(look.muted_text(tr(self.es, unit_en)));
-                    self.settings[key] = json!(value);
-                });
-            }
-        });
-        self.machine_section(ui, look);
-        ui.add_space(6.);
-        ui.label(look.section(tr(self.es, "Window")));
-        ui.horizontal(|ui| {
-            Self::setting_label(ui, look, tr(self.es, "Language"));
-            use crate::preferences::Language;
-            let mut language = self.preferences.language;
-            let mut changed = ui
-                .selectable_value(&mut language, None, tr(self.es, "System"))
-                .changed();
-            for available in Language::available() {
-                changed |= ui
-                    .selectable_value(&mut language, Some(available), available.name())
-                    .changed();
-            }
-            if changed {
-                let preferences = crate::preferences::Preferences { language };
-                let result = self
-                    .preferences_path
-                    .as_deref()
-                    .ok_or_else(|| std::io::Error::other("preferences path unavailable"))
-                    .and_then(|path| preferences.save(path));
-                match result {
-                    Ok(()) => {
-                        self.preferences = preferences;
-                        self.es = preferences.language(&crate::preferences::system_locale());
-                    }
-                    Err(error) => {
-                        self.warn(tr(self.es, "Language not saved — try again"));
-                        self.message_code = error.to_string();
-                    }
-                }
-            }
-        });
-        if self.general_unapplied() {
-            ui.add_space(8.);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                if ui.add(look.primary(tr(self.es, "Save settings"))).clicked() {
-                    self.send(crate::Request::SetSettings {
-                        changes: serde_json::from_value(self.settings.clone())
-                            .expect("settings draft"),
-                    });
-                }
-            });
-        }
-    }
-    fn export_backup(&mut self) {
-        if !self.connected
-            || !self.recovery.is_normal()
-            || self.transfer_active
-            || self.updates.busy()
-        {
+    fn export_backup(&mut self, path: Option<PathBuf>) {
+        if !self.can_export() {
             return;
         }
         if self.update_drafts() {
@@ -368,63 +456,137 @@ impl App {
             ));
             return;
         }
-        if self.command(Job::ExportBackup) {
+        let job = match path {
+            Some(path) => Job::Transfer {
+                path,
+                kind: TransferKind::Export,
+            },
+            None => Job::ExportBackup,
+        };
+        if self.command(job) {
             self.transfer_active = true;
         }
     }
     fn backup(&mut self, ui: &mut egui::Ui, look: &Look) {
-        ui.label(look.muted_text(tr(self.es, "Saves your keys, folders and images to one file. Credentials and plugin programs are not included.")));
-        ui.add_space(4.);
-        if self.connected
-            && self.recovery.is_normal()
-            && !self.transfer_active
-            && !self.updates.busy()
-        {
-            if self.update_drafts() {
-                ui.label(tr(
+        let available = self.can_export();
+        let drafts = self.update_drafts();
+        let export = available && !drafts;
+        let title = tr(self.es, "Export Backup");
+        layout::card(ui, look, |ui| {
+            layout::row(
+                ui,
+                look,
+                Some(Icon::Phosphor("file-archive")),
+                title,
+                tr(
                     self.es,
-                    "Save pending changes before exporting a backup.",
-                ));
-            } else if ui.add(look.primary(tr(self.es, "Export Backup"))).clicked() {
-                self.export_backup();
-            }
+                    "Saves your keys, folders and images to one file. Credentials and plugin programs are not included.",
+                ),
+                150.,
+                |ui| {
+                    if export && ui.add(look.primary(title)).clicked() {
+                        self.export_backup(None);
+                    }
+                },
+            );
+        });
+        ui.add_space(4.);
+        if available && drafts {
+            ui.colored_label(
+                look.warn,
+                tr(self.es, "Save pending changes before exporting a backup."),
+            );
         }
+        ui.label(
+            look.muted_text(tr(
+                self.es,
+                "One-click backups are saved in RAD Backups in your home folder.",
+            ))
+            .size(13.),
+        );
+        layout::heading(ui, look, tr(self.es, "Choose a file"));
         ui.label(look.muted_text(tr(
             self.es,
-            "One-click backups are saved in RAD Backups in your home folder.",
+            "Enter a destination or choose a backup to restore.",
         )));
-        ui.add_space(8.);
         ui.add(
             look.field(&mut self.backup_path, tr(self.es, "/path/to/backup.rad"))
+                .margin(egui::vec2(10., 9.))
                 .desired_width(f32::INFINITY),
         );
-        ui.horizontal(|ui| {
-            for (kind, en) in [
-                (TransferKind::Export, "Export to this file"),
-                (TransferKind::Restore, "Restore from this file…"),
-            ] {
-                if ui
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().interact_size.y = 36.;
+            let has_path = !self.backup_path.trim().is_empty();
+            if export
+                && ui
                     .add_enabled(
-                        !self.transfer_active && !self.backup_path.trim().is_empty(),
-                        egui::Button::new(tr(self.es, en)),
+                        has_path,
+                        egui::Button::new(tr(self.es, "Export to this file")),
                     )
                     .clicked()
-                    && self.command(Job::Transfer {
-                        path: PathBuf::from(self.backup_path.trim()),
-                        kind,
-                    })
-                {
-                    self.transfer_active = true;
-                }
+            {
+                self.export_backup(Some(PathBuf::from(self.backup_path.trim())));
+            }
+            if ui
+                .add_enabled(
+                    !self.transfer_active && has_path,
+                    egui::Button::new(tr(self.es, "Restore from this file…")),
+                )
+                .clicked()
+                && self.command(Job::Transfer {
+                    path: PathBuf::from(self.backup_path.trim()),
+                    kind: TransferKind::Restore,
+                })
+            {
+                self.transfer_active = true;
             }
         });
         self.restore_confirmation(ui, look);
+    }
+    fn pending_restore(&mut self, ui: &mut egui::Ui, look: &Look) {
+        use crate::recovery::{Action, Mode};
+        let review = self.connected
+            && match &self.recovery {
+                Mode::Normal => true,
+                Mode::Active(screen) => screen.offers(Action::Restore),
+                Mode::Asking => false,
+            };
+        egui::Panel::top("restore-pending")
+            .frame(
+                look.panel(look.surface, 0)
+                    .inner_margin(egui::Margin::symmetric(22, 8)),
+            )
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.colored_label(
+                        look.sub,
+                        tr(self.es, "A restore is waiting for confirmation."),
+                    );
+                    if review && ui.button(tr(self.es, "Review restore")).clicked() {
+                        self.updates.cancel_confirmation();
+                        if self.recovery.is_normal() {
+                            self.open_settings(Section::Backup);
+                        } else {
+                            self.leave_settings();
+                        }
+                    }
+                    if ui
+                        .add(
+                            egui::Button::new(tr(self.es, "Cancel restore"))
+                                .frame_when_inactive(false),
+                        )
+                        .clicked()
+                    {
+                        self.restore_token = None;
+                    }
+                });
+            });
     }
     pub(super) fn restore_confirmation(&mut self, ui: &mut egui::Ui, look: &Look) {
         if let Some(token) = self.restore_token.clone() {
             ui.add_space(4.);
             ui.label(look.muted_text(&self.restore_summary));
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 if ui
                     .add(look.dangerous(tr(self.es, "Confirm replace all")))
                     .clicked()
@@ -444,7 +606,7 @@ impl App {
 }
 
 #[cfg(test)]
-mod backup_tests {
+mod tests {
     use super::*;
 
     struct InMemoryUpdates;
@@ -469,11 +631,20 @@ mod backup_tests {
     }
     fn app() -> App {
         let root = std::env::temp_dir().join(format!("rad-backup-ui-{}", std::process::id()));
-        let mut app = App::with_preferences_path(root.clone(), root.join("theme"), None);
+        let mut app = App::with_preferences_path(root.clone(), None);
         app.connected = true;
         app.es = crate::preferences::Language::En;
         app.updates = crate::updates::Controller::new(std::sync::Arc::new(InMemoryUpdates));
         app
+    }
+    fn finish_job(app: &mut App) {
+        let ctx = egui::Context::default();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while app.worker.busy() {
+            let _ = app.pump_replies(&ctx);
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::yield_now();
+        }
     }
     fn texts(app: &mut App, section: Section) -> Vec<String> {
         app.open_settings(section);
@@ -493,6 +664,133 @@ mod backup_tests {
         .collect()
     }
     #[test]
+    fn a_late_restore_preview_requires_confirmation_in_backups() {
+        use crate::app::reload_tests::{event, worker};
+        let mut app = app();
+        app.worker = worker(|job| {
+            assert!(matches!(
+                job,
+                Job::Transfer {
+                    kind: TransferKind::Restore,
+                    ..
+                }
+            ));
+            event(Ok(crate::native::Reply::TransferFinished {
+                image_token: None,
+                path: None,
+                kind: TransferKind::Restore,
+                data: json!({"transfer_id":"preview","summary":{"plugins_count":1}}),
+            }))
+        });
+        app.open_settings(Section::Backup);
+        assert!(app.command(Job::Transfer {
+            kind: TransferKind::Restore,
+            path: "manual.rad".into()
+        }));
+        app.open_settings(Section::Updates);
+        finish_job(&mut app);
+        let updates = texts(&mut app, Section::Updates);
+        assert!(app.update_pending());
+        assert!(updates.iter().any(|label| label == "Review restore"));
+        assert!(updates.iter().any(|label| label == "Cancel restore"));
+        assert!(!updates.iter().any(|label| label == "Confirm replace all"));
+        let backups = texts(&mut app, Section::Backup);
+        assert!(backups.iter().any(|label| label == "Confirm replace all"));
+        app.escape_settings();
+        assert!(!app.update_pending());
+    }
+    #[test]
+    fn back_protects_unapplied_automation_permissions_across_sections() {
+        let mut app = app();
+        app.status = json!({"global_permissions": {"consult":true,"modify":false,"execute":false}});
+        app.open_settings(Section::Automation);
+        app.global_permissions["own"]["execute"] = json!(true);
+        app.open_settings(Section::Application);
+        app.leave_settings();
+        assert_eq!(
+            app.navigation.screen(),
+            Screen::Settings(Section::Application)
+        );
+        assert!(app.navigation.asking(app.settings_unapplied()));
+        assert_eq!(app.global_permissions["own"]["execute"], true);
+        app.discard_settings();
+        assert_eq!(app.navigation.screen(), Screen::Keys);
+        assert!(
+            !app.update_drafts(),
+            "discard should also release the update blocker"
+        );
+        assert_eq!(app.status["global_permissions"]["execute"], false);
+    }
+    fn new_form() -> crate::plugins::LoadedForm {
+        let definition = serde_json::from_value(json!({
+            "id":"sample","label":"Sample","credential_slots":[],
+            "schema":{"version":1,"fields":[{"id":"style","label":"Style","required":false,
+                "kind":{"type":"choice","options":["text","bar"]}}]}
+        }))
+        .unwrap();
+        crate::plugins::LoadedForm {
+            type_key: "org.rad.sample:sample".into(),
+            id: None,
+            form: Some(crate::plugins::FormDraft::new(definition)),
+            original: Vec::new(),
+        }
+    }
+    #[test]
+    fn back_from_plugin_details_preserves_an_unapplied_form_until_discard() {
+        use crate::app::reload_tests::{event, worker};
+        let mut app = app();
+        app.worker = worker(|job| {
+            let Job::PluginForm { key, target, .. } = job else {
+                panic!("expected settings form")
+            };
+            let mut loaded = new_form();
+            loaded.type_key = key;
+            loaded.form.as_mut().unwrap().settings = true;
+            event(Ok(crate::native::Reply::PluginForm { target, loaded }))
+        });
+        app.open_settings(Section::Plugins);
+        let plugin = "org.rad.sample";
+        app.open_plugin_form(plugin, None, FormTarget::Settings(plugin.into()));
+        finish_job(&mut app);
+        assert!(!app.plugin_settings_unapplied() && !app.update_drafts());
+        let loaded = &mut app.plugins.form.as_mut().unwrap().1;
+        let form = loaded.form.as_mut().unwrap();
+        assert!(form.publish().unwrap().is_some());
+        form.set(0, Some("bar".into()));
+        app.close_plugin_page();
+        assert!(app.plugin_settings_unapplied());
+        assert!(app.form_leave.asking(app.plugin_settings_unapplied()));
+        assert!(!app.navigation.asking(app.settings_unapplied()));
+        app.discard_settings();
+        assert!(app.plugins.form.is_none());
+        assert!(!app.update_drafts());
+    }
+    #[test]
+    fn entering_settings_protects_the_key_form_without_blocking_offline_updates() {
+        let mut app = app();
+        app.draft.text = "Editing".into();
+        app.plugins.form = Some((FormTarget::Action("action".into()), new_form()));
+        app.open_settings(Section::General);
+        assert_eq!(app.navigation.screen(), Screen::Keys);
+        assert!(app.key_form_open() && app.form_leave.asking(true));
+        app.connected = false;
+        app.open_settings(Section::General);
+        assert_eq!(app.navigation.screen(), Screen::Settings(Section::Updates));
+        app.leave_settings();
+        app.open_settings(Section::Updates);
+        assert_eq!(app.navigation.screen(), Screen::Settings(Section::Updates));
+        assert!(app.key_form_open() && app.update_drafts());
+        app.connected = true;
+        app.open_settings(Section::Plugins);
+        assert_eq!(app.navigation.screen(), Screen::Keys);
+        assert!(app.key_form_open() && app.form_leave.asking(true));
+        app.plugins.clear_form();
+        app.open_settings(Section::General);
+        assert_eq!(app.navigation.screen(), Screen::Settings(Section::General));
+        app.leave_settings();
+        assert_eq!(app.draft.text, "Editing");
+    }
+    #[test]
     fn one_click_export_is_explicit_and_blocks_duplicates_and_unsaved_drafts() {
         let mut app = app();
         let (sent, received) = std::sync::mpsc::channel();
@@ -510,7 +808,6 @@ mod backup_tests {
                 connected: true,
                 transfer_job: true,
                 result: Ok(crate::native::Reply::TransferProgress(0)),
-                palette: Default::default(),
             }
         });
         let _ = texts(&mut app, Section::Backup);
@@ -518,7 +815,7 @@ mod backup_tests {
             received.try_recv().is_err(),
             "entry must not start a backup"
         );
-        app.export_backup();
+        app.export_backup(None);
         assert!(
             app.transfer_active,
             "the explicit click must reserve its transfer"
@@ -529,7 +826,7 @@ mod backup_tests {
                 .unwrap(),
             "ExportBackup"
         );
-        app.export_backup();
+        app.export_backup(None);
         assert!(
             received.try_recv().is_err(),
             "a second click must not export twice"
@@ -537,7 +834,8 @@ mod backup_tests {
         app.transfer_active = false;
         app.status = serde_json::json!({"settings":{"brightness_percent":10}});
         app.settings = serde_json::json!({"brightness_percent":20});
-        app.export_backup();
+        app.export_backup(None);
+        app.export_backup(Some("manual.rad".into()));
         assert!(
             !app.transfer_active,
             "unpublished drafts must be resolved first"

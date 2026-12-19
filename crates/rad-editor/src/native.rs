@@ -1,10 +1,8 @@
-//! The sole owner of blocking socket, transfer and theme IO; off the GUI thread.
 use crate::{
     Request,
     backups::ExportFile,
     icons::Icons,
     session::{Board, Error, Inspection, Refresh, Selected, Session},
-    theme::Palette,
     transfer::{self, Download, Progress, Upload},
     worker::Worker,
 };
@@ -184,7 +182,6 @@ pub struct Event {
     pub connected: bool,
     pub transfer_job: bool,
     pub result: Result<Reply, Error>,
-    pub palette: Palette,
 }
 enum Transfer {
     Upload(TransferKind, Upload<File>),
@@ -368,17 +365,15 @@ pub(crate) fn request_reply<P: crate::session::Port>(
     })
 }
 
-pub fn start(runtime: PathBuf, theme: PathBuf) -> Worker<Job, Event> {
-    start_with_clock(runtime, theme, Instant::now)
+pub fn start(runtime: PathBuf) -> Worker<Job, Event> {
+    start_with_clock(runtime, Instant::now)
 }
 pub fn start_with_clock(
     runtime: PathBuf,
-    theme: PathBuf,
     mut now: impl FnMut() -> Instant + Send + 'static,
 ) -> Worker<Job, Event> {
     let mut session: Option<Session<Client>> = None;
     let mut last_rpc = now();
-    let mut palette = Palette::default();
     let mut active: Option<Transfer> = None;
     let icons = Icons::from_environment();
     let mut visual_epoch = String::new();
@@ -423,7 +418,6 @@ pub fn start_with_clock(
             | Job::TransferStep => true,
             _ => false,
         };
-        palette.read(&theme);
         let uses_rpc = !matches!(job, Job::Theme);
         let ready = if uses_rpc
             && !matches!(job, Job::Connect)
@@ -673,7 +667,6 @@ pub fn start_with_clock(
             connected: session.as_ref().is_some_and(Session::is_open),
             transfer_job,
             result,
-            palette: palette.clone(),
         }
     })
 }
@@ -781,7 +774,7 @@ mod tests {
                 }
             }
         });
-        let mut worker = start(root.clone(), root.join("theme"));
+        let mut worker = start(root.clone());
         worker.submit(Job::Connect).unwrap();
         assert!(matches!(
             worker.receive().ready().unwrap().result,

@@ -31,6 +31,7 @@ mod recovery;
 mod replies;
 mod service;
 mod settings;
+mod slide;
 mod text_style;
 mod updates;
 
@@ -47,9 +48,9 @@ const LOADING_DELAY: std::time::Duration = std::time::Duration::from_millis(400)
 enum NewAction {
     OpenApp,
     Launcher(Entry),
-    Wait,
+    Wait(u64),
     Sleep,
-    Brightness,
+    Brightness(rad_api::BrightnessDirection),
     Plugin(crate::plugins::CatalogEntry),
 }
 #[derive(Clone)]
@@ -285,7 +286,6 @@ pub struct App {
     options_respawn: crate::worker::Respawner<OptionsJob, OptionsEvent>,
     credential_respawn: crate::worker::Respawner<credentials::Job, credentials::Event>,
     credentials: credentials::Panel,
-    credential_selection: Option<String>,
     control: Controller,
     schedule: crate::schedule::Schedule,
     frame_pacer: pacing::FramePacer,
@@ -311,7 +311,10 @@ pub struct App {
     saved_draft: Option<(u64, Draft)>,
     unknown_saves: Vec<(u64, Draft)>,
     icon_library: icon_library::Library,
+    key_panel: inspector::KeyPanel,
+    palette_search_focused: bool,
     selected_slot: Option<usize>,
+    last_key_click: Option<(usize, u64)>,
     message: String,
     message_is_error: bool,
     message_code: String,
@@ -319,11 +322,14 @@ pub struct App {
     palette: Palette,
     styled: Option<Palette>,
     navigation: crate::screens::Navigation,
+    screen_slide: slide::Slide,
+    panel_slide: slide::Slide,
     updates: crate::updates::Controller,
     update_outcome_asked: bool,
     update_reopen_ack: bool,
     form_leave: crate::screens::Leave,
     settings: Value,
+    custom_sleep: bool,
     new_name: String,
     move_folder: String,
     move_position: usize,
@@ -354,7 +360,7 @@ pub struct App {
     icon_candidate: Option<(String, String)>,
     icon_asked: bool,
     application_icons: application_icons::ApplicationIcons,
-    folded: std::collections::BTreeSet<actions::Category>,
+    expanded: std::collections::BTreeSet<actions::Category>,
     pictures: pictures::Pictures,
     ahead: ahead::Ahead,
     selected_at: Instant,
@@ -374,18 +380,13 @@ pub struct App {
     runtime_log: Option<rad_api::RuntimeLogView>,
 }
 impl App {
-    pub fn new(runtime: PathBuf, theme: PathBuf) -> Self {
-        let mut app =
-            Self::with_preferences_path(runtime, theme, crate::preferences::default_path());
+    pub fn new(runtime: PathBuf) -> Self {
+        let mut app = Self::with_preferences_path(runtime, crate::preferences::default_path());
         app.service_worker = Some(crate::service::worker(crate::service::user_service()));
         app.bootstrap_service();
         app
     }
-    fn with_preferences_path(
-        runtime: PathBuf,
-        theme: PathBuf,
-        preferences_path: Option<PathBuf>,
-    ) -> Self {
+    fn with_preferences_path(runtime: PathBuf, preferences_path: Option<PathBuf>) -> Self {
         let loaded = preferences_path
             .as_deref()
             .map(crate::preferences::Preferences::load)
@@ -403,12 +404,11 @@ impl App {
         };
         let worker_respawn = {
             let runtime = runtime.clone();
-            let theme = theme.clone();
-            crate::worker::Respawner::new(move || native::start(runtime.clone(), theme.clone()))
+            crate::worker::Respawner::new(move || native::start(runtime.clone()))
         };
         let options_worker = native::start_options(runtime.clone());
         let credential_worker = credentials::start(runtime.clone());
-        let mut worker = native::start(runtime.clone(), theme.clone());
+        let mut worker = native::start(runtime.clone());
         let _ = worker.submit(Job::Connect);
         let mut app = Self {
             preferences,
@@ -420,7 +420,6 @@ impl App {
             options_respawn,
             credential_respawn,
             credentials: Default::default(),
-            credential_selection: None,
             control: Controller::default(),
             schedule: Default::default(),
             frame_pacer: Default::default(),
@@ -446,7 +445,10 @@ impl App {
             saved_draft: None,
             unknown_saves: Vec::new(),
             icon_library: Default::default(),
+            key_panel: Default::default(),
+            palette_search_focused: false,
             selected_slot: None,
+            last_key_click: None,
             message: String::new(),
             message_is_error: false,
             message_code: String::new(),
@@ -454,11 +456,14 @@ impl App {
             palette: Palette::default(),
             styled: None,
             navigation: Default::default(),
+            screen_slide: Default::default(),
+            panel_slide: Default::default(),
             updates: Default::default(),
             update_outcome_asked: false,
             update_reopen_ack: false,
             form_leave: Default::default(),
             settings: Value::Null,
+            custom_sleep: false,
             new_name: String::new(),
             move_folder: String::new(),
             move_position: 0,
@@ -486,7 +491,7 @@ impl App {
             icon_candidate: None,
             icon_asked: false,
             application_icons: Default::default(),
-            folded: [actions::Category::Applications].into(),
+            expanded: [actions::Category::Native].into(),
             pictures: Default::default(),
             ahead: Default::default(),
             selected_at: Instant::now(),
@@ -615,6 +620,11 @@ impl App {
     }
     /// Runs the selected key now, through the same admission as a physical press.
     fn try_selected(&mut self) {
+        if self.unsaved() || self.editing_action() || self.key_form_open() || self.icon_library.open
+        {
+            self.warn(tr(self.es, "Finish editing before trying this key."));
+            return;
+        }
         if self.inspection.as_ref().is_some_and(|inspection| {
             inspection.button["id"].as_str() == self.control.selected()
                 && inspection.actions.iter().any(|action| {
@@ -635,18 +645,41 @@ impl App {
             .as_ref()
             .and_then(|b| b.folder["id"].as_str().map(str::to_owned))
     }
+    fn parent_folder(&self) -> Option<String> {
+        self.board.as_ref()?.folder["fields"]["parent_id"]
+            .as_str()
+            .map(str::to_owned)
+    }
     fn slot_id(&self, position: usize) -> Option<String> {
         self.board.as_ref()?.folder["fields"]["slots"].get(position)?["id"]
             .as_str()
             .map(str::to_owned)
     }
     fn select(&mut self, position: usize, id: Option<String>) {
+        self.change_selection(Some(position), id);
+    }
+    fn deselect(&mut self) {
+        self.change_selection(None, None);
+    }
+    fn clear_key_editor(&mut self) {
+        self.key_panel = Default::default();
+        self.new_name.clear();
         self.abandon_appearance();
         self.app_picker.cancel();
+        if matches!(
+            self.plugins.form,
+            Some((crate::plugins::FormTarget::Settings(_), _))
+        ) || self.plugins.dependency_credentials.is_some()
+            || self.plugins.form_loading && self.plugins.settings_asked.is_some()
+        {
+            return;
+        }
         self.credentials.clear();
-        self.plugins.dependency_credentials = None;
         self.plugins.clear_form();
-        self.selected_slot = Some(position);
+    }
+    fn change_selection(&mut self, position: Option<usize>, id: Option<String>) {
+        self.clear_key_editor();
+        self.selected_slot = position;
         self.control.select(id);
         self.selected_at = Instant::now();
         self.selection += 1;
@@ -682,9 +715,7 @@ impl App {
                 if position.is_some() {
                     self.selected_slot = position;
                 } else {
-                    self.app_picker.cancel();
-                    self.plugins.clear_form();
-                    self.abandon_appearance();
+                    self.clear_key_editor();
                     self.control.select(None);
                 }
             }
@@ -697,22 +728,24 @@ impl App {
             }
         }
     }
-    fn creation_name(&self, folder: bool) -> String {
+    fn typed_name(&self, position: usize) -> Option<&str> {
         let typed = self.new_name.trim();
-        if !typed.is_empty() {
-            return typed.to_owned();
-        }
-        if folder {
-            tr(self.es, "New folder").into()
-        } else {
-            tr(self.es, "New button").into()
-        }
+        (self.selected_slot == Some(position) && !typed.is_empty()).then_some(typed)
     }
     fn create(&mut self, position: usize, folder: bool) {
         let Some(parent) = self.folder() else {
             return;
         };
-        let name = self.creation_name(folder);
+        let name = self
+            .typed_name(position)
+            .unwrap_or_else(|| {
+                if folder {
+                    tr(self.es, "New folder")
+                } else {
+                    tr(self.es, "New key")
+                }
+            })
+            .to_owned();
         self.send(if folder {
             Request::CreateFolder {
                 parent_id: parent,
@@ -749,18 +782,18 @@ impl App {
                     crate::plugins::FormTarget::AddAction(button.into())
                 },
             ),
-            NewAction::Wait => self.send(crate::commands::add_action(
+            NewAction::Wait(milliseconds) => self.send(crate::commands::add_action(
                 button,
                 "wait",
-                json!({"milliseconds":DEFAULT_WAIT_MS}),
+                json!({"milliseconds":milliseconds}),
             )),
             NewAction::Sleep => {
                 self.send(crate::commands::add_action(button, "sleep", Value::Null))
             }
-            NewAction::Brightness => self.send(crate::commands::add_action(
+            NewAction::Brightness(direction) => self.send(crate::commands::add_action(
                 button,
                 "brightness",
-                json!({"direction":"increase"}),
+                json!({"direction":direction}),
             )),
         }
     }
@@ -768,9 +801,9 @@ impl App {
         match action {
             NewAction::OpenApp => tr(self.es, "Open App").into(),
             NewAction::Launcher(entry) => entry.name.clone(),
-            NewAction::Wait => tr(self.es, "Wait").into(),
+            NewAction::Wait(_) => tr(self.es, "Wait").into(),
             NewAction::Sleep => tr(self.es, "Sleep").into(),
-            NewAction::Brightness => tr(self.es, "Brightness").into(),
+            NewAction::Brightness(_) => tr(self.es, "Brightness").into(),
             NewAction::Plugin(entry) => entry.shown(self.es).to_owned(),
         }
     }
@@ -792,7 +825,9 @@ impl App {
         let sent = self.command(Job::Request(Request::CreateButton {
             folder_id: folder,
             position,
-            name: self.action_name(action),
+            name: self
+                .typed_name(position)
+                .map_or_else(|| self.action_name(action), str::to_owned),
         }));
         if sent {
             self.pending_action = Some((position, action.clone()));
@@ -937,7 +972,7 @@ impl App {
         } else if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Z)) {
             self.send(Request::Undo {});
         } else if self.navigation.screen() == crate::screens::Screen::Keys
-            && !self.key_form_open()
+            && self.key_shortcuts_available()
             && !egui::Popup::is_any_open(ctx)
         {
             if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Delete)) {
@@ -948,57 +983,52 @@ impl App {
         }
     }
     fn keys_screen(&mut self, ui: &mut egui::Ui, look: &Look, editable: bool) {
-        egui::Panel::top("bar")
-            .frame(look.panel(look.surface, 10))
-            .show(ui, |ui| self.bar(ui, look));
-        egui::Panel::bottom("status")
-            .frame(
-                look.panel(look.surface, 4)
-                    .inner_margin(egui::Margin::symmetric(14, 5)),
-            )
-            .show_separator_line(false)
-            .show(ui, |ui| self.status_line(ui, look));
+        self.bar(ui, look);
+        if self.navigation.screen() != crate::screens::Screen::Keys {
+            return;
+        }
+        let width = (ui.available_width() * 0.30)
+            .round()
+            .clamp(372., MAX_ACTIONS_PANEL_WIDTH);
         egui::Panel::right("actions")
-            .default_size(260.)
-            .max_size(MAX_ACTIONS_PANEL_WIDTH)
-            .frame(look.panel(look.surface, 12))
-            .show(ui, |ui| {
-                ui.add_enabled_ui(editable, |ui| {
-                    if self.icon_library.open && !self.key_form_open() {
-                        self.icon_library_panel(ui, look, editable);
-                    } else {
-                        self.actions(ui, look);
-                    }
-                });
-            });
-        let room = ui.available_height();
-        let comfortable = self
-            .board
-            .as_ref()
-            .map_or(0., |b| deck::comfortable_height(b.grid));
-        let minimum = self.board.as_ref().map_or(0., |b| deck::min_height(b.grid));
-        let inspector = (room - comfortable).clamp(176., 420.).min(room - minimum);
-        egui::Panel::bottom("inspector")
-            .exact_size(inspector.max(120.))
+            .exact_size(width)
             .resizable(false)
-            .frame(look.panel(look.surface, 14))
+            .frame(look.panel(look.surface, 0))
             .show(ui, |ui| {
-                egui::ScrollArea::vertical()
-                    .auto_shrink(false)
-                    .show(ui, |ui| {
-                        ui.add_enabled_ui(editable && !self.icon_library.pending(), |ui| {
-                            self.inspector(ui, look)
+                let rect = ui.available_rect_before_wrap();
+                let mut panel = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+                panel.set_clip_rect(rect.intersect(ui.clip_rect()));
+                let mut slide = std::mem::take(&mut self.panel_slide);
+                slide.show(
+                    &mut panel,
+                    slide::Region::Panel,
+                    self.selected_slot.is_some(),
+                    |ui| {
+                        ui.add_enabled_ui(editable, |ui| {
+                            if self.selected_slot.is_some()
+                                || self.icon_library.open
+                                || self.key_form_open()
+                            {
+                                self.inspector(ui, look);
+                            } else {
+                                self.actions(ui, look);
+                            }
                         });
-                    });
+                        self.selected_slot.is_some()
+                    },
+                );
+                self.panel_slide = slide;
             });
         egui::CentralPanel::default()
             .frame(look.panel(look.background, 0))
             .show(ui, |ui| {
-                ui.add_enabled_ui(!self.transfer_active, |ui| self.deck(ui, look));
+                self.deck(ui, look);
             });
         self.drag_ghost(ui.ctx(), look);
+        self.palette_search_focused = self.selected_slot.is_none() && ui.ctx().text_edit_focused();
     }
     fn escape(&mut self, ctx: &egui::Context) {
+        let search_had_focus = std::mem::take(&mut self.palette_search_focused);
         if self.icon_library.open
             && !egui::Popup::is_any_open(ctx)
             && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
@@ -1007,17 +1037,29 @@ impl App {
             return;
         }
         let keys = self.navigation.screen() == crate::screens::Screen::Keys;
-        if (keys && !self.key_form_open())
-            || ctx.egui_wants_keyboard_input()
+        if ctx.egui_wants_keyboard_input()
+            || (keys && search_had_focus)
             || egui::Popup::is_any_open(ctx)
             || !ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
         {
             return;
         }
-        if keys {
+        if !keys {
+            self.escape_settings();
+        } else if self.key_form_open() {
             self.leave_key_form();
-        } else {
-            self.leave_settings();
+        } else if self.key_panel.pick.is_some() {
+            self.cancel_action_pick();
+        } else if self.selected_slot.is_some() {
+            self.leave_inspector();
+        } else if self.connected
+            && self.recovery.is_normal()
+            && !self.transfer_active
+            && self.key_shortcuts_available()
+            && let Some(folder_id) = self.parent_folder()
+            && self.can_leave_key()
+        {
+            self.send(Request::Navigate { folder_id });
         }
     }
 }
@@ -1066,13 +1108,13 @@ impl eframe::App for App {
         if self.updates.installation() == &crate::updates::Installation::Relayed {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
+        let editing = self.selected_slot.is_some();
         if !self.updates.relaying() {
             self.pump(&ctx);
             self.pump_auxiliary(&ctx);
         }
-        if self.credential_selection != self.selected() {
-            self.credentials.clear();
-            self.credential_selection = self.selected();
+        if editing != self.selected_slot.is_some() {
+            self.panel_slide = Default::default();
         }
         if !matches!(
             self.updates.installation(),
@@ -1089,15 +1131,24 @@ impl eframe::App for App {
             && self.navigation.screen()
                 != crate::screens::Screen::Settings(crate::screens::Section::Updates)
         {
+            self.screen_slide = Default::default();
+            self.panel_slide = Default::default();
             self.recovery_view(ui, &look);
             return;
         }
         self.escape(&ctx);
-        if self.navigation.screen() == crate::screens::Screen::Keys {
-            self.keys_screen(ui, &look, editable);
-        } else {
-            self.settings_screen(ui, &look);
-        }
+        let mut slide = std::mem::take(&mut self.screen_slide);
+        let settings = self.navigation.screen() != crate::screens::Screen::Keys;
+        slide.show(ui, slide::Region::Screen, settings, |ui| {
+            if settings {
+                self.panel_slide = Default::default();
+                self.settings_screen(ui, &look);
+            } else {
+                self.keys_screen(ui, &look, editable);
+            }
+            self.navigation.screen() != crate::screens::Screen::Keys
+        });
+        self.screen_slide = slide;
         if self.updates.installation() == &crate::updates::Installation::Ready {
             ctx.request_repaint();
         }
@@ -1121,6 +1172,7 @@ impl eframe::App for App {
 
 #[cfg(test)]
 mod capture;
+
 #[cfg(test)]
 mod clipboard_tests;
 #[cfg(test)]

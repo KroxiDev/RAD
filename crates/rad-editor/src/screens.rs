@@ -3,14 +3,16 @@
 //! user discards them.
 
 /// The parts of the settings screen, one at a time.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Section {
     #[default]
     General,
-    Backup,
+    Application,
     Plugins,
+    Backup,
     Automation,
     Updates,
+    Advanced,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

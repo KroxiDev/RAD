@@ -17,7 +17,6 @@ pub(super) fn event(result: Result<Reply, crate::session::Error>) -> Event {
         background: false,
         connected: true,
         transfer_job: false,
-        palette: Palette::default(),
         result,
     }
 }
@@ -59,7 +58,7 @@ fn inspection(revision: u64, actions: Vec<Value>) -> Inspection {
 }
 fn app() -> App {
     let root = std::env::temp_dir().join(format!("rad-editor-reload-{}", std::process::id()));
-    let mut app = App::with_preferences_path(root.clone(), root.join("no-theme"), None);
+    let mut app = App::with_preferences_path(root.clone(), None);
     app.es = crate::preferences::Language::En;
     app.connected = true;
     app
@@ -107,6 +106,69 @@ fn pump_until(app: &mut App, ctx: &egui::Context, mut check: impl FnMut(&App) ->
 }
 fn revision_of(value: &Value) -> &str {
     value["view_revision"].as_str().unwrap_or_default()
+}
+
+#[test]
+fn board_selection_changes_preserve_unapplied_plugin_settings() {
+    use crate::plugins::{FormDraft, FormTarget, LoadedForm};
+    let mut app = app();
+    app.board = Some(board(1));
+    app.select(1, Some("b2".into()));
+    app.open_settings(crate::screens::Section::Plugins);
+    let definition = serde_json::from_value(json!({
+        "id":"sample","label":"Sample","credential_slots":[],
+        "schema":{"version":1,"fields":[{"id":"style","label":"Style","required":false,
+        "kind":{"type":"choice","options":["text","bar"]}}]}
+    }))
+    .unwrap();
+    let mut form = FormDraft::new(definition);
+    form.set(0, Some("bar".into()));
+    app.plugins.form = Some((
+        FormTarget::Settings("org.rad.sample".into()),
+        LoadedForm {
+            type_key: "org.rad.sample:sample".into(),
+            id: None,
+            form: Some(form),
+            original: vec![],
+        },
+    ));
+    app.credentials.bind(
+        "synthetic",
+        "org.rad.sample:sample",
+        &["Synthetic slot".into()],
+    );
+    let mut empty = board(2);
+    empty.buttons.clear();
+    empty.folder["fields"]["slots"][1] = Value::Null;
+    let mut another_folder = board(4);
+    another_folder.folder["id"] = json!("f2");
+    let mut boards = [empty, board(3), another_folder].into_iter();
+    app.worker = worker(move |_| {
+        event(Ok(Reply::Refresh(Refresh {
+            status: Value::Null,
+            board: boards.next(),
+            inspection: None,
+        })))
+    });
+    let ctx = egui::Context::default();
+    for selection in [None, Some("b2"), None] {
+        app.worker.submit(Job::Theme).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while app.worker.busy() {
+            let _ = app.pump_replies(&ctx);
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        assert_eq!(app.control.selected(), selection);
+        assert!(app.plugin_settings_unapplied());
+        let out = ctx.run_ui(Default::default(), |ui| {
+            app.credentials
+                .show(ui, &mut app.credential_worker, false, app.es)
+        });
+        assert!(out.shapes.iter().any(|shape| matches!(
+            &shape.shape, egui::Shape::Text(text) if text.galley.text()=="Synthetic slot"
+        )));
+    }
 }
 
 #[test]

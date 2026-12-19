@@ -1,7 +1,7 @@
 use crate::theme::Palette;
 use eframe::egui::{self, Color32, CornerRadius, Stroke};
 
-pub(super) const RADIUS: u8 = 6;
+pub(super) const RADIUS: u8 = 8;
 pub(super) const KEY_RADIUS: u8 = 10;
 
 #[derive(Clone)]
@@ -16,50 +16,61 @@ pub(super) struct Look {
     pub bezel: Color32,
     pub empty_key: Color32,
     pub line: Color32,
+    pub border: Color32,
     pub text: Color32,
+    pub sub: Color32,
     pub muted: Color32,
     pub accent: Color32,
+    pub tint: Color32,
     pub on_accent: Color32,
     pub danger: Color32,
     pub ok: Color32,
     pub warn: Color32,
 }
 
-fn mix(base: [u8; 3], towards: [u8; 3], amount: f32) -> Color32 {
-    let channel = |i: usize| {
-        (f32::from(base[i]) + (f32::from(towards[i]) - f32::from(base[i])) * amount).round() as u8
-    };
-    Color32::from_rgb(channel(0), channel(1), channel(2))
+pub(super) fn single_line(
+    painter: &egui::Painter,
+    text: &str,
+    width: f32,
+    size: f32,
+    color: egui::Color32,
+) -> std::sync::Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::simple_singleline(
+        text.to_owned(),
+        egui::FontId::proportional(size),
+        color,
+    );
+    job.wrap.max_width = width.max(0.);
+    job.wrap.max_rows = 1;
+    job.wrap.break_anywhere = true;
+    job.wrap.overflow_character = Some('…');
+    painter.layout_job(job)
 }
 
 impl Look {
     pub fn new(palette: &Palette) -> Self {
-        let (bg, fg) = (palette.background, palette.foreground);
-        let [r, g, b] = palette.accent;
-        let accent_is_light =
-            0.299 * f32::from(r) + 0.587 * f32::from(g) + 0.114 * f32::from(b) > 150.;
+        let rgb = |[r, g, b]: [u8; 3]| Color32::from_rgb(r, g, b);
         Self {
-            background: Color32::from_rgb(bg[0], bg[1], bg[2]),
-            surface: mix(bg, fg, 0.045),
-            field: mix(bg, [0, 0, 0], 0.3),
-            raised: mix(bg, fg, 0.11),
-            hover: mix(bg, fg, 0.17),
-            pressed: mix(bg, fg, 0.24),
-            key: mix(bg, fg, 0.13),
-            bezel: mix(bg, [0, 0, 0], 0.38),
-            empty_key: mix(bg, fg, 0.05),
-            line: mix(bg, fg, 0.14),
-            text: Color32::from_rgb(fg[0], fg[1], fg[2]),
-            muted: mix(fg, bg, 0.45),
-            accent: Color32::from_rgb(r, g, b),
-            on_accent: if accent_is_light {
-                Color32::from_rgb(16, 16, 20)
-            } else {
-                Color32::WHITE
-            },
-            danger: Color32::from_rgb(229, 83, 75),
-            ok: Color32::from_rgb(63, 185, 80),
-            warn: Color32::from_rgb(210, 153, 34),
+            background: rgb(palette.background),
+            surface: rgb([29, 30, 33]),
+            field: rgb([22, 23, 26]),
+            raised: rgb([37, 38, 43]),
+            hover: rgb([45, 47, 52]),
+            pressed: rgb([55, 56, 61]),
+            key: rgb([42, 43, 48]),
+            bezel: rgb([12, 13, 16]),
+            empty_key: rgb([25, 26, 30]),
+            line: rgb([48, 49, 53]),
+            border: rgb([57, 58, 62]),
+            text: rgb(palette.foreground),
+            sub: rgb([185, 187, 195]),
+            muted: rgb([146, 149, 159]),
+            accent: rgb(palette.accent),
+            tint: rgb([49, 43, 37]),
+            on_accent: rgb([45, 27, 7]),
+            danger: rgb([255, 139, 131]),
+            ok: rgb([120, 214, 172]),
+            warn: rgb([255, 198, 103]),
         }
     }
 
@@ -76,17 +87,20 @@ impl Look {
             visuals.extreme_bg_color = look.field;
             visuals.faint_bg_color = look.surface;
             visuals.override_text_color = Some(look.text);
+            visuals.weak_text_color = Some(look.muted);
+            visuals.warn_fg_color = look.warn;
+            visuals.error_fg_color = look.danger;
             visuals.hyperlink_color = look.accent;
-            visuals.selection.bg_fill = look.accent;
-            visuals.selection.stroke = Stroke::new(1., look.on_accent);
+            visuals.selection.bg_fill = Color32::from_rgb(88, 62, 37);
+            visuals.selection.stroke = Stroke::new(1., look.accent);
             visuals.menu_corner_radius = CornerRadius::same(RADIUS + 2);
             let widgets = &mut visuals.widgets;
             for (state, fill, border) in [
                 (&mut widgets.noninteractive, look.surface, look.line),
-                (&mut widgets.inactive, look.raised, Color32::TRANSPARENT),
-                (&mut widgets.hovered, look.hover, Color32::TRANSPARENT),
-                (&mut widgets.active, look.pressed, Color32::TRANSPARENT),
-                (&mut widgets.open, look.hover, Color32::TRANSPARENT),
+                (&mut widgets.inactive, look.raised, look.border),
+                (&mut widgets.hovered, look.hover, look.muted),
+                (&mut widgets.active, look.pressed, look.accent),
+                (&mut widgets.open, look.hover, look.border),
             ] {
                 state.bg_fill = fill;
                 state.weak_bg_fill = fill;
@@ -104,7 +118,7 @@ impl Look {
                 (egui::TextStyle::Body, 14.),
                 (egui::TextStyle::Button, 14.),
                 (egui::TextStyle::Monospace, 13.),
-                (egui::TextStyle::Heading, 17.),
+                (egui::TextStyle::Heading, 18.),
             ] {
                 if let Some(font) = style.text_styles.get_mut(&text_style) {
                     font.size = size;
@@ -116,6 +130,34 @@ impl Look {
     pub fn panel(&self, fill: Color32, margin: i8) -> egui::Frame {
         egui::Frame::new().fill(fill).inner_margin(margin)
     }
+    pub fn heading(&self, ui: &mut egui::Ui, text: &str, size: f32) -> egui::Response {
+        let galley = single_line(ui.painter(), text, ui.available_width(), size, self.text);
+        self.heading_label(ui, galley)
+    }
+    pub fn heading_label(
+        &self,
+        ui: &mut egui::Ui,
+        galley: std::sync::Arc<egui::Galley>,
+    ) -> egui::Response {
+        let (rect, response) = ui.allocate_exact_size(galley.size(), egui::Sense::hover());
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::WidgetType::Label, ui.is_enabled(), galley.text())
+        });
+        self.paint_heading(ui.painter(), rect.min, galley, self.text);
+        response
+    }
+    pub fn paint_heading(
+        &self,
+        painter: &egui::Painter,
+        pos: egui::Pos2,
+        galley: std::sync::Arc<egui::Galley>,
+        color: Color32,
+    ) {
+        let weight = if galley.size().y < 19. { 0.45 } else { 0.87 };
+        let offset = egui::vec2(1. / painter.pixels_per_point(), 0.);
+        painter.galley_with_override_text_color(pos, galley.clone(), color);
+        painter.galley_with_override_text_color(pos + offset, galley, color.gamma_multiply(weight));
+    }
     pub fn field<'a>(&self, text: &'a mut String, hint: &str) -> egui::TextEdit<'a> {
         egui::TextEdit::singleline(text)
             .hint_text(hint.to_owned())
@@ -124,52 +166,81 @@ impl Look {
     pub fn muted_text(&self, text: impl Into<String>) -> egui::RichText {
         egui::RichText::new(text).color(self.muted)
     }
-    pub fn section(&self, text: &str) -> egui::RichText {
-        egui::RichText::new(text.to_uppercase())
-            .color(self.muted)
-            .size(11.)
-    }
     pub fn primary<'a>(&self, text: &str) -> egui::Button<'a> {
-        egui::Button::new(egui::RichText::new(text).color(self.on_accent)).fill(self.accent)
+        egui::Button::new(egui::RichText::new(text).color(self.on_accent).strong())
+            .fill(self.accent)
+            .stroke(Stroke::NONE)
     }
     pub fn dangerous<'a>(&self, text: &str) -> egui::Button<'a> {
-        egui::Button::new(egui::RichText::new(text).color(Color32::WHITE)).fill(self.danger)
-    }
-    pub fn card(&self) -> egui::Frame {
-        egui::Frame::new()
-            .fill(self.raised)
-            .corner_radius(CornerRadius::same(RADIUS))
-            .inner_margin(egui::Margin::symmetric(8, 3))
+        egui::Button::new(egui::RichText::new(text).color(self.danger))
+            .fill(Color32::from_rgb(59, 38, 40))
+            .stroke(Stroke::new(1., Color32::from_rgb(102, 58, 58)))
     }
 }
 
 #[derive(Clone, Copy)]
 pub(super) enum Icon {
+    Deck,
+    Brand,
+    Phosphor(&'static str),
     Back,
     Undo,
     Redo,
-    Up,
     Refresh,
-    Search,
     Apps,
     Plug,
     Grip,
     Close,
-    Moon,
-    Sun,
+}
+
+fn symbol(painter: &egui::Painter, center: egui::Pos2, name: &'static str, tint: Color32) {
+    let ctx = painter.ctx();
+    let id = egui::Id::new(("rad-symbol", name));
+    let texture = ctx
+        .data(|d| d.get_temp::<egui::TextureHandle>(id))
+        .unwrap_or_else(|| {
+            let pixels = if name == "rad" {
+                egui::ColorImage::from_rgba_unmultiplied([52, 52], &crate::app_icon::png_rgba(52))
+            } else {
+                let index = crate::icon_library::ENTRIES
+                    .iter()
+                    .position(|icon| icon.id == name)
+                    .unwrap_or_else(|| panic!("unknown bundled icon {name}"));
+                let mask = crate::icon_library::Renderer::default()
+                    .thumbnail(index)
+                    .expect("valid bundled icon");
+                egui::ColorImage::from_rgba_unmultiplied(mask.size, &mask.rgba)
+            };
+            let texture = ctx.load_texture(name, pixels, egui::TextureOptions::LINEAR);
+            ctx.data_mut(|d| d.insert_temp(id, texture.clone()));
+            texture
+        });
+    let side = if name == "rad" { 26. } else { 22. };
+    painter.image(
+        texture.id(),
+        egui::Rect::from_center_size(center, egui::Vec2::splat(side)),
+        egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
+        tint,
+    );
 }
 
 pub(super) fn paint_icon(painter: &egui::Painter, center: egui::Pos2, icon: Icon, color: Color32) {
     let stroke = Stroke::new(1.7, color);
     let at = |x: f32, y: f32| center + egui::vec2(x, y);
     match icon {
-        Icon::Moon => paint_moon(painter, center, 7., color),
-        Icon::Sun => paint_sun(painter, center, 7., color),
+        Icon::Brand => symbol(painter, center, "rad", Color32::WHITE),
+        Icon::Phosphor(name) => symbol(painter, center, name, color),
+        Icon::Deck => {
+            let frame = egui::Rect::from_center_size(center, egui::vec2(18., 13.));
+            painter.rect_stroke(frame, 3., Stroke::new(1.4, color), egui::StrokeKind::Middle);
+            for y in [-2., 2.] {
+                for x in [-5.4, -1.8, 1.8, 5.4] {
+                    painter.circle_filled(at(x, y), 0.95, color);
+                }
+            }
+        }
         Icon::Back => {
             painter.line(vec![at(2.5, -5.5), at(-3., 0.), at(2.5, 5.5)], stroke);
-        }
-        Icon::Up => {
-            painter.line(vec![at(-5., 2.5), at(0., -2.5), at(5., 2.5)], stroke);
         }
         Icon::Refresh => {
             let on_circle = |degrees: f32| {
@@ -207,11 +278,6 @@ pub(super) fn paint_icon(painter: &egui::Painter, center: egui::Pos2, icon: Icon
             hook.push(at(-3.5, 5.));
             painter.line(hook, stroke);
             painter.line(vec![at(-2.5, -6.5), at(-6.5, -2.5), at(-2.5, 1.5)], stroke);
-        }
-        Icon::Search => {
-            let stroke = Stroke::new(1.5, color);
-            painter.circle_stroke(at(-1.5, -1.5), 4.5, stroke);
-            painter.line_segment([at(1.8, 1.8), at(5.5, 5.5)], stroke);
         }
         Icon::Apps => {
             let stroke = Stroke::new(1.3, color);
@@ -329,7 +395,7 @@ pub(super) fn icon_button_with_id(
     };
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
-        if ui.is_enabled() && response.hovered() {
+        if ui.is_enabled() && (response.hovered() || response.has_focus()) {
             painter.rect_filled(rect, CornerRadius::same(RADIUS), look.hover);
         }
         let color = if ui.is_enabled() {
@@ -339,36 +405,28 @@ pub(super) fn icon_button_with_id(
         };
         paint_icon(painter, rect.center(), icon, color);
     }
-    response.on_hover_text(hint)
+    response
+        .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), hint));
+    response
+        .on_hover_text(hint)
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-pub(super) fn menu_button(ui: &mut egui::Ui, text: &str) -> egui::Response {
-    ui.button(format!("{text}  ⏷"))
-}
-
-pub(super) fn glyph_button(
+pub(super) fn state_pill(
     ui: &mut egui::Ui,
     look: &Look,
-    glyph: &str,
-    hint: &str,
+    dot: Color32,
+    label: &str,
 ) -> egui::Response {
-    ui.add(
-        egui::Button::new(egui::RichText::new(glyph).size(16.).color(look.muted))
-            .frame(false)
-            .min_size(egui::vec2(24., 24.)),
-    )
-    .on_hover_text(hint)
-}
-
-pub(super) fn state_pill(ui: &mut egui::Ui, look: &Look, dot: Color32, label: &str) {
-    let font = egui::TextStyle::Body.resolve(ui.style());
+    let font = egui::FontId::proportional(12.5);
     let galley = ui
         .painter()
         .layout_no_wrap(label.to_owned(), font, look.muted);
     let size = egui::vec2(14. + galley.size().x, galley.size().y.max(16.));
-    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::hover());
     let painter = ui.painter();
-    painter.circle_filled(egui::pos2(rect.left() + 4., rect.center().y), 4., dot);
+    painter.circle_filled(egui::pos2(rect.left() + 3., rect.center().y), 3., dot);
     let text_at = egui::pos2(rect.left() + 14., rect.center().y - galley.size().y / 2.);
     painter.galley(text_at, galley, look.muted);
+    response
 }

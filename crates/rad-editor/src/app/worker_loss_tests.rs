@@ -14,14 +14,13 @@ fn event(connected: bool, result: Result<Reply, crate::session::Error>) -> Event
         background: false,
         connected,
         transfer_job: false,
-        palette: Palette::default(),
         result,
     }
 }
 
 fn app() -> App {
     let root = std::env::temp_dir().join(format!("rad-editor-worker-loss-{}", std::process::id()));
-    let mut app = App::with_preferences_path(root.clone(), root.join("no-theme"), None);
+    let mut app = App::with_preferences_path(root.clone(), None);
     app.es = crate::preferences::Language::En;
     app
 }
