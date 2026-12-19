@@ -11,7 +11,7 @@ pub(crate) fn apply(
     document: &[u8],
     document_digest: &[u8],
 ) -> CommitOutcome {
-    if ledger::active(candidate.configuration().data()).len() > 10_000 {
+    if candidate.configuration().data().entity_count() > 10_000 {
         return CommitOutcome::NotApplied(StoreError::Capacity);
     }
     let tx = match connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate) {

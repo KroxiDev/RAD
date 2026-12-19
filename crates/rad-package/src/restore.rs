@@ -128,13 +128,7 @@ pub fn prepare(input: &mut impl Read, area: &StagingArea) -> Result<PreparedRest
     if refs.len() != count {
         return Err(Error::InvalidPackage);
     }
-    let entities = config.data().folders.len()
-        + config
-            .data()
-            .buttons
-            .iter()
-            .map(|b| 1 + b.actions.len())
-            .sum::<usize>();
+    let entities = config.data().entity_count();
     format::emit(stage.file(), &mut hash, &document)?;
     if version == 2 {
         let mut metadata = [0; 48];

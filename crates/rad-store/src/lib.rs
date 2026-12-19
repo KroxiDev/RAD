@@ -103,7 +103,7 @@ impl Store {
         let document =
             rad_codec::encode(initial.configuration()).map_err(|_| StoreError::Invalid)?;
         let bindings = ledger::bindings(initial.registry());
-        if ledger::active(initial.configuration().data()).len() > 10_000 {
+        if initial.configuration().data().entity_count() > 10_000 {
             return Err(StoreError::Capacity);
         }
         let file = std::fs::OpenOptions::new()
