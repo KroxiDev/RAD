@@ -116,6 +116,40 @@ fn protocol_violations_stop_the_loop_with_an_error() {
 }
 
 #[test]
+fn unnegotiated_options_and_credentials_fail_before_dispatch() {
+    struct Probe(std::sync::mpsc::Sender<()>);
+    impl Plugin for Probe {
+        fn invoke(&self, _: Invoke, _: Reply<Outcome>) {}
+        fn options(&self, _: OptionsQuery, _: Reply<ChoiceList>) {
+            self.0.send(()).unwrap();
+        }
+        fn credentials_released(&self, _: u64) {
+            self.0.send(()).unwrap();
+        }
+        fn subscribe(&self, _: Subscription) {}
+        fn unsubscribe(&self, _: SubscriptionId) {}
+    }
+
+    for message in [
+        json!({"kind":"options","scope":"action","definition":"run","field":"scene","context":parameters(json!({}))}),
+        json!({"kind":"credentials","revision":1,"values":[]}),
+        json!({"kind":"credentials_release","revision":1}),
+    ] {
+        let (calls, received) = std::sync::mpsc::channel();
+        let mut host = Host::start(config(1..=1).capabilities(vec![]), Probe(calls));
+        host.handshake(1);
+        host.send(2, message.clone());
+        host.expect_closed();
+        let result = host.outcome();
+        assert!(
+            matches!(result, Err(Error::Protocol("unnegotiated feature"))),
+            "{message}: {result:?}"
+        );
+        assert!(received.try_recv().is_err(), "dispatched {message}");
+    }
+}
+
+#[test]
 fn messages_only_a_plugin_may_send_are_violations_after_the_handshake() {
     let offenders = [
         json!({"kind":"ready","capabilities":[],"plugin_id":"x","plugin_version":{"major":1,"minor":0,"patch":0}}),

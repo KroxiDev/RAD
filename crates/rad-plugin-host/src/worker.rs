@@ -13,10 +13,6 @@ use std::{
     process::{Child, Command, Stdio},
 };
 use zeroize::Zeroize;
-fn carries_jpeg(state: &VisualState) -> bool {
-    matches!(state, VisualState::Current { content } | VisualState::Stale { content }
-        if content.jpeg_hex.is_some())
-}
 pub(super) struct Pending<T = Outcome> {
     pub reserved_end: bool,
     pub credential_revision: Option<u64>,
@@ -517,13 +513,7 @@ impl Worker {
                     self.fail(Diagnostic::Protocol);
                 }
             }
-            Message::Choices { list }
-                if self.state == State::Ready
-                    && rad_plugin_contract::supports(
-                        &self.capabilities,
-                        rad_plugin_contract::DYNAMIC_OPTIONS,
-                    ) =>
-            {
+            Message::Choices { list } if self.state == State::Ready => {
                 let outcome = OptionsOutcome::Choices(list);
                 if !answer(
                     &mut self.queries,
@@ -537,13 +527,7 @@ impl Worker {
             Message::Visual {
                 state,
                 valid_for_ms,
-            } if self.state == State::Ready
-                && supports(&self.capabilities, VISUAL_FRESHNESS)
-                && (rad_plugin_contract::supports(
-                    &self.capabilities,
-                    rad_plugin_contract::JPEG,
-                ) || !carries_jpeg(&state)) =>
-            {
+            } if self.state == State::Ready => {
                 if let Some(v) = self.visuals.get_mut(&envelope.correlation.request) {
                     if !self
                         .manifest
@@ -562,9 +546,7 @@ impl Worker {
                     v.ttl = valid_for_ms;
                 }
             }
-            Message::VisualRenew { valid_for_ms }
-                if self.state == State::Ready && supports(&self.capabilities, VISUAL_FRESHNESS) =>
-            {
+            Message::VisualRenew { valid_for_ms } if self.state == State::Ready => {
                 if let Some(v) = self.visuals.get_mut(&envelope.correlation.request) {
                     if !v.received_state {
                         self.fail(Diagnostic::Protocol);
@@ -913,18 +895,24 @@ mod options_protocol_tests {
             }],
         }
     }
-    fn jpeg() -> Message {
+    fn visual(state: VisualState) -> Message {
         Message::Visual {
             valid_for_ms: 1000,
-            state: VisualState::Current {
-                content: VisualContent {
-                    state: None,
-                    text: None,
-                    png_hex: None,
-                    jpeg_hex: Some("ffd8ffd9".into()),
-                    color: None,
-                },
-            },
+            state,
+        }
+    }
+
+    #[test]
+    fn visuals_and_renewals_require_negotiated_freshness() {
+        for message in [
+            visual(VisualState::Unavailable),
+            Message::VisualRenew { valid_for_ms: 1000 },
+        ] {
+            let mut worker = waiting(false);
+            worker.capabilities.retain(|c| c != VISUAL_FRESHNESS);
+            receive(&mut worker, 7, message, 0);
+            assert_eq!(worker.state, State::Failed);
+            assert_eq!(worker.diagnostics.back(), Some(&Diagnostic::Protocol));
         }
     }
 
@@ -987,9 +975,19 @@ mod options_protocol_tests {
         let mut old = waiting(false);
         receive(&mut old, 5, Message::Choices { list: list() }, 0);
         assert_eq!(old.state, State::Failed, "choices without capability");
-        let mut old = waiting(false);
-        receive(&mut old, 7, jpeg(), 0);
-        assert_eq!(old.state, State::Failed, "jpeg without capability");
+        let content = VisualContent {
+            jpeg_hex: Some("ffd8ffd9".into()),
+            ..Default::default()
+        };
+        let current = visual(VisualState::Current {
+            content: content.clone(),
+        });
+        for message in [current.clone(), visual(VisualState::Stale { content })] {
+            let mut old = waiting(false);
+            receive(&mut old, 7, message, 0);
+            assert_eq!(old.state, State::Failed, "jpeg without capability");
+            assert_eq!(old.diagnostics.back(), Some(&Diagnostic::Protocol));
+        }
 
         let mut new = waiting(true);
         new.visuals.insert(
@@ -1005,7 +1003,7 @@ mod options_protocol_tests {
                 ttl: 1000,
             },
         );
-        receive(&mut new, 7, jpeg(), 0);
+        receive(&mut new, 7, current, 0);
         assert_eq!(new.state, State::Ready, "jpeg with capability");
         assert!(matches!(new.visuals[&7].state, VisualState::Current { .. }));
     }
