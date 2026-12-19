@@ -55,6 +55,7 @@ fn writer(socket: &gio::Socket, context: &glib::MainContext, state: &Rc<RefCell<
                             s.jobs.remove(&id);
                         } else if s.cursor == s.entries.len() {
                             s.catalog_done = true;
+                            s.entries = Vec::new();
                         } else {
                             s.cursor += 1;
                         }
