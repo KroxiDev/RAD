@@ -1,6 +1,6 @@
 #[cfg(test)]
 use crate::fault_tests;
-use crate::{CommitOutcome, Store, StoreError, digest, ledger, media};
+use crate::{CommitOutcome, Store, StoreError, ledger, media};
 use rad_core::configuration::Candidate;
 use rusqlite::{Connection, params};
 
@@ -8,11 +8,9 @@ pub(crate) fn apply(
     connection: &mut Connection,
     candidate: &Candidate,
     source: &mut dyn crate::MediaSource,
+    document: &[u8],
+    document_digest: &[u8],
 ) -> CommitOutcome {
-    let document = match rad_codec::encode(candidate.configuration()) {
-        Ok(v) => v,
-        Err(_) => return CommitOutcome::NotApplied(StoreError::Invalid),
-    };
     if ledger::active(candidate.configuration().data()).len() > 10_000 {
         return CommitOutcome::NotApplied(StoreError::Capacity);
     }
@@ -70,7 +68,7 @@ pub(crate) fn apply(
         )?;
         tx.execute(
             "INSERT INTO revisions VALUES(?1,?2,?3)",
-            params![revision, document, digest(&document)],
+            params![revision, document, document_digest],
         )?;
         #[cfg(test)]
         fault_tests::checkpoint("revision");

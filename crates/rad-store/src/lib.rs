@@ -69,7 +69,6 @@ pub enum CommitOutcome {
 }
 pub struct Store {
     connection: Connection,
-    uncertain: bool,
     pending: Option<Pending>,
     #[cfg(any(test, feature = "fixture-tests"))]
     fail_return: bool,
@@ -151,7 +150,6 @@ impl Store {
         fault_tests::checkpoint("create-committed");
         Ok(Self {
             connection,
-            uncertain: false,
             pending: None,
             #[cfg(any(test, feature = "fixture-tests"))]
             fail_return: false,
@@ -175,7 +173,6 @@ impl Store {
         database::configure(&connection)?;
         let mut store = Self {
             connection,
-            uncertain: false,
             pending: None,
             #[cfg(any(test, feature = "fixture-tests"))]
             fail_return: false,
@@ -218,7 +215,7 @@ impl Store {
         candidate: &Candidate,
         source: &mut dyn MediaSource,
     ) -> CommitOutcome {
-        if self.uncertain {
+        if self.pending.is_some() {
             return CommitOutcome::NotApplied(StoreError::Uncertain);
         }
         let before = match Stamp::read(&self.connection) {
@@ -229,35 +226,39 @@ impl Store {
             Ok(v) => v,
             Err(e) => return CommitOutcome::NotApplied(e),
         };
-        let valid_previous = loaded.revision;
         let document = match rad_codec::encode(candidate.configuration()) {
-            Ok(v) => digest(&v),
+            Ok(bytes) => bytes,
             Err(_) => return CommitOutcome::NotApplied(StoreError::Invalid),
         };
         let committed_bindings = match ledger::committed_bindings(&loaded.registry, candidate) {
             Ok(bindings) => bindings,
             Err(error) => return CommitOutcome::NotApplied(error),
         };
-        let result = commit::apply(&mut self.connection, candidate, source);
+        let document_digest = digest(&document);
+        let result = commit::apply(
+            &mut self.connection,
+            candidate,
+            source,
+            &document,
+            &document_digest,
+        );
         #[cfg(any(test, feature = "fixture-tests"))]
-        let result =
-            if self.fail_return && matches!(result, CommitOutcome::Applied { changed: true, .. }) {
-                self.fail_return = false;
-                if let CommitOutcome::Applied { revision, .. } = result {
-                    CommitOutcome::Uncertain {
-                        revision,
-                        error: StoreError::Io,
-                    }
-                } else {
-                    unreachable!()
-                }
-            } else {
-                result
-            };
+        let result = if self.fail_return
+            && let CommitOutcome::Applied {
+                revision,
+                changed: true,
+            } = result
+        {
+            self.fail_return = false;
+            CommitOutcome::Uncertain {
+                revision,
+                error: StoreError::Io,
+            }
+        } else {
+            result
+        };
         if let CommitOutcome::Uncertain { revision, error } = result {
-            self.uncertain = true;
             self.pending = Some(Pending {
-                before: before.clone(),
                 after: Stamp {
                     hold: if loaded.recovered_previous {
                         before.current
@@ -265,8 +266,8 @@ impl Store {
                         before.hold
                     },
                     current: revision,
-                    previous: Some(valid_previous),
-                    document,
+                    previous: Some(loaded.revision),
+                    document: document_digest,
                     counters: counters::checksum(
                         candidate.registry().installation(),
                         candidate.registry().counters(),
@@ -276,6 +277,7 @@ impl Store {
                         &committed_bindings,
                     ),
                 },
+                before,
                 error,
             });
         }
@@ -283,7 +285,7 @@ impl Store {
     }
     /// Caller supplies all history, execution and export revision roots under the same worker.
     pub fn collect(&mut self, roots: &[i64]) -> Result<(), StoreError> {
-        if self.uncertain {
+        if self.pending.is_some() {
             return Err(StoreError::Uncertain);
         }
         if roots.len() > 64 {
@@ -296,9 +298,8 @@ impl Store {
         let mut after = before.clone();
         let result = gc::collect(&mut self.connection, roots, &mut after);
         if result == Err(StoreError::Uncertain) {
-            self.uncertain = true;
             self.pending = Some(Pending {
-                before: before.clone(),
+                before,
                 after,
                 error: StoreError::Sql,
             });
@@ -308,7 +309,7 @@ impl Store {
 
     /// Read a retained revision against the complete current ledger, not a backup ledger.
     pub fn revision(&self, revision: i64) -> Result<Loaded, StoreError> {
-        if self.uncertain {
+        if self.pending.is_some() {
             return Err(StoreError::Uncertain);
         }
         let registry = ledger::read(&self.connection)?;
@@ -336,13 +337,12 @@ impl Store {
         };
         let outcome = reconciliation::reconcile(&mut self.connection, pending);
         if !matches!(outcome, CommitOutcome::Uncertain { .. }) {
-            self.uncertain = false;
             self.pending = None;
         }
         outcome
     }
     pub fn load(&self) -> Result<Loaded, StoreError> {
-        if self.uncertain {
+        if self.pending.is_some() {
             return Err(StoreError::Uncertain);
         }
         let registry = ledger::read(&self.connection)?;

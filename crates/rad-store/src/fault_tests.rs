@@ -43,7 +43,6 @@ fn vfs_observes_real_sync_and_extra_directory_sync_but_not_identical_update() {
     database::configure(&connection).unwrap();
     let mut store = Store {
         connection,
-        uncertain: false,
         pending: None,
         fail_return: false,
     };
@@ -86,7 +85,6 @@ fn failed_return_after_real_commit_reconciles_by_new_synced_write_without_rotati
     database::configure(&connection).unwrap();
     let mut store = Store {
         connection,
-        uncertain: false,
         pending: None,
         fail_return: true,
     };
@@ -163,7 +161,6 @@ fn vfs_write_and_sync_failures_reconcile_old_or_new_without_partial_ledger() {
                     database::configure(&connection).unwrap();
                     let mut store = Store {
                         connection,
-                        uncertain: false,
                         pending: None,
                         fail_return: false,
                     };
@@ -218,7 +215,6 @@ fn persistent_reaffirmation_failure_stays_uncertain_then_recovers_without_replay
     database::configure(&connection).unwrap();
     let mut store = Store {
         connection,
-        uncertain: false,
         pending: None,
         fail_return: true,
     };
@@ -265,7 +261,6 @@ fn readonly_full_and_busy_errors_preserve_published_tuple() {
     database::configure(&connection).unwrap();
     let mut readonly = Store {
         connection,
-        uncertain: false,
         pending: None,
         fail_return: false,
     };
@@ -416,7 +411,6 @@ fn gc_rollback_failure_is_uncertain_and_cannot_erase_published_roots() {
     database::configure(&connection).unwrap();
     let mut store = Store {
         connection,
-        uncertain: false,
         pending: None,
         fail_return: false,
     };
@@ -474,7 +468,6 @@ fn real_truncate_failure_during_spilled_transaction_rollback_remains_uncertain()
     database::configure(&connection).unwrap();
     let mut store = Store {
         connection,
-        uncertain: false,
         pending: None,
         fail_return: false,
     };
@@ -510,7 +503,6 @@ fn sweep_counts() -> Vec<(vfs::Event, usize)> {
     database::configure(&connection).unwrap();
     let mut store = Store {
         connection,
-        uncertain: false,
         pending: None,
         fail_return: false,
     };
@@ -560,7 +552,6 @@ fn transient_read_io_error_does_not_masquerade_as_corruption_recovery() {
         connection.execute_batch("PRAGMA shrink_memory").unwrap();
         let store = Store {
             connection,
-            uncertain: false,
             pending: None,
             fail_return: false,
         };
@@ -589,7 +580,6 @@ fn failed_directory_sync_after_unlink_requires_reaffirmation() {
     database::configure(&connection).unwrap();
     let mut store = Store {
         connection,
-        uncertain: false,
         pending: None,
         fail_return: false,
     };
@@ -671,7 +661,6 @@ fn oversized_real_normalized_batch_is_rejected_before_any_sql_write() {
     database::configure(&connection).unwrap();
     let mut store = Store {
         connection,
-        uncertain: false,
         pending: None,
         fail_return: false,
     };
@@ -726,7 +715,6 @@ fn recovery_discard_sync_failure_blocks_gc_and_reconciles_without_replay() {
         database::configure(&connection).unwrap();
         let mut store = Store {
             connection,
-            uncertain: false,
             pending: None,
             fail_return: false,
         };
