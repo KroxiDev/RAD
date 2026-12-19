@@ -23,6 +23,9 @@ pub struct Entry {
 }
 impl Entry {
     pub fn matches(&self, query: &str) -> bool {
+        if query.is_empty() {
+            return true;
+        }
         let haystack = searchable(&format!("{} {}", self.id, self.tags));
         searchable(query)
             .split_whitespace()
