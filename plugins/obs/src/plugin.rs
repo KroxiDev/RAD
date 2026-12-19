@@ -202,21 +202,10 @@ impl Plugin for ObsPlugin {
             return;
         }
         let now = Instant::now();
-        let session = inner.sessions.entry(revision).or_insert_with(|| Session {
-            transport: None,
-            phase: 0,
-            attempt: now,
-            retry: now,
-            waits: vec![],
-            queries: vec![],
-            watches: vec![],
-            serial: 0,
-            blocked: false,
-            capabilities: vec![],
-            discarded: None,
-            pending_text: None,
-            backoff: Duration::from_millis(250),
-        });
+        let session = inner
+            .sessions
+            .entry(revision)
+            .or_insert_with(|| Session::new(now));
         if session.blocked {
             drop(inner);
             drop(credentials);
@@ -270,21 +259,10 @@ impl Plugin for ObsPlugin {
             return;
         }
         let now = Instant::now();
-        let session = inner.sessions.entry(revision).or_insert_with(|| Session {
-            transport: None,
-            phase: 0,
-            attempt: now,
-            retry: now,
-            waits: vec![],
-            queries: vec![],
-            watches: vec![],
-            serial: 0,
-            blocked: false,
-            capabilities: vec![],
-            discarded: None,
-            pending_text: None,
-            backoff: Duration::from_millis(250),
-        });
+        let session = inner
+            .sessions
+            .entry(revision)
+            .or_insert_with(|| Session::new(now));
         session.queries.push(Query {
             credentials: Some(credentials),
             reply,
@@ -320,21 +298,10 @@ impl Plugin for ObsPlugin {
             return;
         }
         let now = Instant::now();
-        let session = inner.sessions.entry(revision).or_insert_with(|| Session {
-            transport: None,
-            phase: 0,
-            attempt: now,
-            retry: now,
-            waits: vec![],
-            queries: vec![],
-            watches: vec![],
-            serial: 0,
-            blocked: false,
-            capabilities: vec![],
-            discarded: None,
-            pending_text: None,
-            backoff: Duration::from_millis(250),
-        });
+        let session = inner
+            .sessions
+            .entry(revision)
+            .or_insert_with(|| Session::new(now));
         session.watches.push(Watch {
             sub,
             flow: None,
@@ -459,6 +426,24 @@ fn worker_turn(shared: &Shared, now: Instant) -> bool {
 }
 
 impl Session {
+    fn new(now: Instant) -> Self {
+        Self {
+            transport: None,
+            phase: 0,
+            attempt: now,
+            retry: now,
+            waits: vec![],
+            queries: vec![],
+            watches: vec![],
+            serial: 0,
+            blocked: false,
+            capabilities: vec![],
+            discarded: None,
+            pending_text: None,
+            backoff: Duration::from_millis(250),
+        }
+    }
+
     fn has_demand(&self) -> bool {
         !self.waits.is_empty() || !self.queries.is_empty() || !self.watches.is_empty()
     }
@@ -744,21 +729,18 @@ impl Session {
                 }
             }
         }
-        if self.ready()
-            && self.discarded.is_none()
-            && !self.waits.iter().any(|w| w.sent.is_some())
-            && !self.queries.iter().any(|q| q.sent.is_some())
-            && !self.watches.iter().any(|w| w.sent.is_some())
-            && let Some(job) = {
-                let running = self.waits.iter().any(|w| w.started && w.outcome.is_none());
-                self.waits.iter_mut().find(|w| {
-                    w.outcome.is_none()
-                        && now < w.deadline
-                        && now >= w.next
-                        && (w.started || !running)
-                })
-            }
-            && let Some((request, data)) = job.flow.request()
+        if !self.ready()
+            || self.discarded.is_some()
+            || self.waits.iter().any(|w| w.sent.is_some())
+            || self.queries.iter().any(|q| q.sent.is_some())
+            || self.watches.iter().any(|w| w.sent.is_some())
+        {
+            return Ok(());
+        }
+        let running = self.waits.iter().any(|w| w.started && w.outcome.is_none());
+        if let Some(job) = self.waits.iter_mut().find(|w| {
+            w.outcome.is_none() && now < w.deadline && now >= w.next && (w.started || !running)
+        }) && let Some((request, data)) = job.flow.request()
         {
             if !self.capabilities.iter().any(|v| v == request) {
                 job.outcome = Some(Outcome::Failure {
@@ -774,16 +756,12 @@ impl Session {
             )?;
             job.sent = Some(id);
             job.started = true;
+            return Ok(());
         }
-        if self.ready()
-            && self.discarded.is_none()
-            && !self.waits.iter().any(|w| w.sent.is_some())
-            && !self.queries.iter().any(|q| q.sent.is_some())
-            && !self.watches.iter().any(|w| w.sent.is_some())
-            && let Some(q) = self
-                .queries
-                .iter_mut()
-                .find(|q| q.result.is_none() && now < q.deadline)
+        if let Some(q) = self
+            .queries
+            .iter_mut()
+            .find(|q| q.result.is_none() && now < q.deadline)
             && let Some((request, data)) = q.flow.request()
         {
             if !self.capabilities.iter().any(|v| v == request) {
@@ -797,16 +775,12 @@ impl Session {
                     .to_string(),
             )?;
             q.sent = Some(id);
+            return Ok(());
         }
-        if self.ready()
-            && self.discarded.is_none()
-            && !self.waits.iter().any(|w| w.sent.is_some())
-            && !self.queries.iter().any(|q| q.sent.is_some())
-            && !self.watches.iter().any(|w| w.sent.is_some())
-            && let Some(w) = self
-                .watches
-                .iter_mut()
-                .find(|w| w.flow.is_some() || now >= w.next)
+        if let Some(w) = self
+            .watches
+            .iter_mut()
+            .find(|w| w.flow.is_some() || now >= w.next)
         {
             if w.flow.is_none() {
                 w.flow = Some(crate::workflow::Workflow::visual(
