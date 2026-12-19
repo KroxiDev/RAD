@@ -1,17 +1,17 @@
 use super::*;
-use rad_api::AppearanceField;
+use rad_api::{AppearanceField, ResponseData};
 use rad_authority::{Cursor, QueryError};
 pub(super) fn read(
     a: &Authority,
     c: IncomingContext,
     request: &rad_api::Request,
-) -> Checked<Value> {
+) -> Checked<ResponseData> {
     let rev = views::revision(a, c)?;
     let mut overhead = 1024;
     let mut entry_size = |encoded: Vec<u8>| encoded.len() + 1 + std::mem::take(&mut overhead);
     use rad_api::Request as R;
     match request {
-        R::Get { id } => Ok(json!(views::get(a, c, parse_id(id)?, &rev)?)),
+        R::Get { id } => views::get(a, c, parse_id(id)?, &rev).map(ResponseData::Entity),
         R::List {
             cursor: cursor_value,
             limit,
@@ -25,7 +25,7 @@ pub(super) fn read(
                     entry_size(serde_json::to_vec(&views::entity(e, &rev)).unwrap())
                 })
                 .map_err(query_error)?;
-            Ok(json!(rad_api::EntityPage {
+            Ok(ResponseData::EntityPage(rad_api::EntityPage {
                 items: page
                     .entries
                     .iter()
@@ -62,7 +62,7 @@ pub(super) fn read(
                     if let Some(icon) = view.native_icon {
                         items.push(AppearanceField::NativeIcon(icon));
                     }
-                    Ok(json!(rad_api::AppearanceSection {
+                    Ok(ResponseData::Appearance(rad_api::AppearanceSection {
                         section: rad_api::AppearanceSectionName::Appearance,
                         items,
                         next_cursor: None,
@@ -76,7 +76,7 @@ pub(super) fn read(
                             entry_size(serde_json::to_vec(&views::visible_action(e, &rev)).unwrap())
                         })
                         .map_err(query_error)?;
-                    Ok(json!(rad_api::ActionsSection {
+                    Ok(ResponseData::Actions(rad_api::ActionsSection {
                         section: rad_api::ActionsSectionName::Actions,
                         items: page
                             .entries
