@@ -120,10 +120,21 @@ pub(super) fn dynamic_choice(
         None => value.clone(),
     };
     let before = value.clone();
-    ui.add_enabled_ui(!options.is_empty(), |ui| {
+    let refresh = matches!(state, Some(ListState::Answered(_) | ListState::Failed(_)));
+    let reserve = if refresh {
+        28. + ui.spacing().item_spacing.x
+    } else {
+        0.
+    };
+    let width = (ui.available_width() - reserve).clamp(60., 320.);
+    ui.allocate_ui(egui::vec2(width, 28.), |ui| {
+        if options.is_empty() {
+            ui.disable();
+        }
         egui::ComboBox::from_id_salt(("dynamic", index))
-            .width(220.)
-            .selected_text(shown)
+            .width(width)
+            .truncate()
+            .selected_text(&shown)
             .show_ui(ui, |ui| {
                 if unlisted && !before.is_empty() {
                     ui.selectable_value(value, before.clone(), mark(&before));
@@ -135,9 +146,11 @@ pub(super) fn dynamic_choice(
                         texts.get(language, &option.label),
                     );
                 }
-            });
+            })
+            .response
+            .on_hover_text(shown);
     });
-    if matches!(state, Some(ListState::Answered(_) | ListState::Failed(_)))
+    if refresh
         && icon_button_with_id(
             ui,
             look,
@@ -162,8 +175,10 @@ pub(super) fn list_status(
 ) {
     let line = |ui: &mut egui::Ui, text: egui::RichText| {
         ui.horizontal(|ui| {
-            ui.add_space(indent);
-            ui.label(text);
+            if indent > 0. {
+                ui.add_space(indent);
+            }
+            ui.add(egui::Label::new(text).wrap());
         });
     };
     let Some(value) = form.fields[index].as_deref() else {

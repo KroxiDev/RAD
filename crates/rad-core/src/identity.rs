@@ -131,6 +131,11 @@ impl IdentityRegistry {
     pub fn records(&self) -> impl Iterator<Item = IdentityRecord> + '_ {
         self.records.values().copied()
     }
+    pub(crate) fn is_active(&self, binding: Binding) -> bool {
+        self.records
+            .get(&binding.short)
+            .is_some_and(|record| !record.retired && record.binding == binding)
+    }
     /// Assign a fresh binding (also the primitive for duplication).
     /// High-water marks include retired/imported entries. Checks precede mutation;
     /// local serials ignore foreign serials but short-ID counters include all origins.
@@ -158,19 +163,22 @@ impl IdentityRegistry {
     /// candidate. Original state is unchanged on success as well as on failure.
     /// This does not validate a configuration tree or implement undo history.
     pub fn restore(&self, active: &[Binding]) -> Result<Self, IdentityError> {
-        let mut candidate = self.clone();
-        for record in candidate.records.values_mut() {
+        self.clone().restore_owned(active)
+    }
+
+    pub(crate) fn restore_owned(mut self, active: &[Binding]) -> Result<Self, IdentityError> {
+        for record in self.records.values_mut() {
             record.retired = true;
         }
         for binding in active {
-            candidate.check_binding(*binding)?;
-            if let Some(record) = candidate.records.get_mut(&binding.short) {
+            self.check_binding(*binding)?;
+            if let Some(record) = self.records.get_mut(&binding.short) {
                 record.retired = false;
             } else {
-                candidate.insert(IdentityRecord::new(*binding, false));
+                self.insert(IdentityRecord::new(*binding, false));
             }
         }
-        Ok(candidate)
+        Ok(self)
     }
 
     /// Reconstruct a COMPLETE ledger supplied by Store, not an old active snapshot.
@@ -279,12 +287,17 @@ impl IdentityRegistry {
         records: impl IntoIterator<Item = IdentityRecord>,
         counters: IdentityCounters,
     ) -> Result<Self, IdentityError> {
-        let mut registry = Self::from_records(installation, records)?;
-        if !counters.contains(registry.counters) {
+        Self::from_records(installation, records)?.with_durable_counters(counters)
+    }
+    pub fn with_durable_counters(
+        mut self,
+        counters: IdentityCounters,
+    ) -> Result<Self, IdentityError> {
+        if !counters.contains(self.counters) {
             return Err(IdentityError::InvalidValue);
         }
-        registry.counters = counters;
-        Ok(registry)
+        self.counters = counters;
+        Ok(self)
     }
     pub fn reserve_counters(&mut self, counters: IdentityCounters) {
         self.counters.folders = self.counters.folders.max(counters.folders);

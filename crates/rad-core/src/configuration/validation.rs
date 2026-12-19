@@ -165,12 +165,8 @@ pub(super) fn validate_data(
     {
         return Err(ConfigurationError::InvalidTree);
     }
-    let active: Vec<_> = registry
-        .records()
-        .filter(|r| !r.retired())
-        .map(|r| r.binding())
-        .collect();
-    if active.len() != bindings.len() || bindings.iter().any(|b| !active.contains(b)) {
+    let active_count = registry.records().filter(|r| !r.retired()).count();
+    if active_count != bindings.len() || bindings.iter().any(|&b| !registry.is_active(b)) {
         return Err(ConfigurationError::RegistryMismatch);
     }
     Ok(())

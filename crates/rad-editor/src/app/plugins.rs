@@ -1,6 +1,7 @@
 use super::{
     App, Job,
-    look::{Icon, Look, icon_button},
+    look::{Icon, Look, icon_button, paint_icon, single_line},
+    settings::layout,
     string, tr,
 };
 use crate::plugins::{CatalogEntry, FormDraft, FormTarget, LoadedForm, SourceChange, Visual};
@@ -9,7 +10,6 @@ use serde_json::Value;
 #[cfg(test)]
 use serde_json::json;
 use std::collections::BTreeMap;
-const LIST_WIDTH: f32 = 280.;
 const PENDING_FACE: std::time::Duration = std::time::Duration::from_secs(1);
 #[derive(Default)]
 pub(super) struct PluginUi {
@@ -20,10 +20,11 @@ pub(super) struct PluginUi {
     dependency_page: usize,
     pub dependency_credentials: Option<String>,
     pub dependency_status_due: bool,
-    pub section_open: bool,
+    adding: bool,
     pub catalog_loaded: bool,
     pub visual_due: bool,
     pub form: Option<(FormTarget, LoadedForm)>,
+    initial_settings: Option<Vec<Option<String>>>,
     pub visuals: BTreeMap<String, Face>,
     pub admin_pending: bool,
     pub form_pending: bool,
@@ -69,12 +70,24 @@ struct Confirmation {
 impl PluginUi {
     pub fn clear_form(&mut self) {
         self.form = None;
+        self.initial_settings = None;
         self.form_load_current = false;
+    }
+    pub(super) fn form_edited(&self) -> bool {
+        self.form.as_ref().is_some_and(|(_, loaded)| {
+            loaded.form.as_ref().is_some_and(|form| {
+                form.dirty && self.initial_settings.as_ref() != Some(&form.fields)
+            })
+        })
     }
     pub fn accept_form(&mut self, target: FormTarget, mut loaded: LoadedForm) {
         self.form_loading = false;
         if std::mem::take(&mut self.form_load_current) {
+            self.initial_settings = None;
             if let Some(form) = loaded.form.as_mut() {
+                if matches!(target, FormTarget::Settings(_)) && loaded.original.is_empty() {
+                    self.initial_settings = Some(form.fields.clone());
+                }
                 form.set_texts(&loaded.type_key, self.texts(&loaded.type_key));
             }
             self.form = Some((target, loaded));
@@ -115,7 +128,11 @@ impl PluginUi {
         self.trusted = false;
         self.confirmation = None;
         self.source.clear();
-        self.selected.clear();
+        self.selected = match &self.form {
+            Some((FormTarget::Settings(id), _)) => id.clone(),
+            _ => String::new(),
+        };
+        self.adding = false;
         self.source_edited = true;
         self.dependency_credentials = None;
         self.log = None;
@@ -178,7 +195,11 @@ impl PluginUi {
             && self.status["locked"] != true
             && matches!(self.status["state"].as_str(), Some("idle" | "failed"))
     }
+    pub(super) fn page_id(&self) -> Option<egui::Id> {
+        (self.adding || !self.selected.is_empty()).then(|| egui::Id::new(&self.selected))
+    }
     fn add(&mut self) {
+        self.adding = true;
         self.confirmation = None;
         self.selected.clear();
         self.source.clear();
@@ -186,6 +207,7 @@ impl PluginUi {
         self.trusted = false;
     }
     fn select(&mut self, id: &str) {
+        self.adding = false;
         self.confirmation = None;
         self.selected = id.into();
         self.source_edited = false;
@@ -377,52 +399,99 @@ fn operation_progress(
     ui.add(bar);
     ui.add_space(6.);
 }
+pub(super) fn plugin_icon(id: &str) -> Icon {
+    Icon::Phosphor(match id {
+        "org.rad.audio" => "speaker-high",
+        "org.rad.media" => "music-notes",
+        "org.rad.obs" => "broadcast",
+        "org.rad.metrics" => "cpu",
+        _ => "plug",
+    })
+}
 fn plugin_list(
     ui: &mut egui::Ui,
+    look: &Look,
     plugins: &mut PluginUi,
     es: impl Into<crate::preferences::Language> + Copy,
-) -> bool {
-    const MAX_PLUGINS: usize = 32;
-    let items = plugins.status["items"]
-        .as_array()
-        .cloned()
-        .unwrap_or_default();
-    if items.len() > MAX_PLUGINS {
-        ui.label(tr(es, "Invalid plugin status: more than 32 entries"));
-        return false;
+) {
+    let mut selection = None;
+    layout::card(ui, look, |ui| {
+        let items = plugins.status["items"].as_array();
+        if items.is_none_or(Vec::is_empty) {
+            let message = if items.is_some() {
+                "No plugins installed yet"
+            } else {
+                "Checking installed plugins…"
+            };
+            ui.add_space(24.);
+            ui.vertical_centered(|ui| {
+                ui.label(look.muted_text(tr(es, message)));
+            });
+            ui.add_space(24.);
+        }
+        for (i, item) in items.into_iter().flatten().enumerate() {
+            if i > 0 {
+                layout::divider(ui, look);
+            }
+            let id = string(&item["id"]);
+            let name = plugin_name(item, es);
+            let state = crate::status::PluginState::of(item);
+            let detail = format!("{} · {}", state.label(es), version(&item["selected"]));
+            let (rect, response) =
+                ui.allocate_exact_size(egui::vec2(ui.available_width(), 78.), egui::Sense::click());
+            response.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), &name)
+            });
+            let painter = ui.painter();
+            let active = response.hovered() || response.has_focus();
+            if active {
+                painter.rect_filled(rect.shrink2(egui::vec2(-9., 5.)), 9, look.hover);
+            }
+            let color = if active { look.accent } else { look.sub };
+            paint_icon(
+                painter,
+                rect.left_center() + egui::vec2(9., 0.),
+                plugin_icon(&id),
+                color,
+            );
+            paint_icon(
+                painter,
+                rect.right_center() - egui::vec2(9., 0.),
+                Icon::Phosphor("caret-right"),
+                color,
+            );
+            let left = rect.left_center() + egui::vec2(34., 0.);
+            let width = rect.width() - 62.;
+            for (text, y, size, ink) in [
+                (&name, -11., 15., look.text),
+                (&detail, 11., 13.5, look.muted),
+            ] {
+                let galley = single_line(painter, text, width, size, ink);
+                painter.galley(left + egui::vec2(0., y - galley.size().y / 2.), galley, ink);
+            }
+            if response.clicked() {
+                selection = Some(id);
+            }
+        }
+    });
+    if let Some(id) = selection {
+        plugins.select(&id);
     }
-    let row = egui::vec2(ui.available_width(), 30.);
-    let adding = plugins.selected_item().is_none();
-    if ui
-        .add(egui::Button::selectable(adding, tr(es, "+ Add plugin")).min_size(row))
-        .clicked()
-    {
-        plugins.add();
-    }
-    ui.add_space(4.);
-    egui::ScrollArea::vertical()
-        .id_salt("plugin-list")
-        .auto_shrink([false, true])
-        .show(ui, |ui| {
-            for item in &items {
-                let id = string(&item["id"]);
-                let state = crate::status::PluginState::of(item);
-                let detail = format!("{} · {}", state.label(es), version(&item["selected"]));
-                let button = egui::Button::selectable(
-                    !adding && plugins.selected == id,
-                    plugin_name(item, es),
-                )
-                .right_text(egui::RichText::new(detail).weak())
-                .min_size(row);
-                if ui.add(button).clicked() {
-                    plugins.select(&id);
-                }
+    ui.add_space(8.);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().interact_size.y = 36.;
+        ui.set_min_height(36.);
+        ui.label(look.muted_text(tr(es, "Plugins on this computer")));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.button(tr(es, "+ Add plugin")).clicked() {
+                plugins.add();
             }
         });
-    true
+    });
 }
 fn plugin_summary(
     ui: &mut egui::Ui,
+    look: &Look,
     plugins: &mut PluginUi,
     idle: bool,
     es: impl Into<crate::preferences::Language> + Copy,
@@ -432,15 +501,21 @@ fn plugin_summary(
     };
     let id = string(&item["id"]);
     let state = crate::status::PluginState::of(&item);
-    ui.heading(plugin_name(&item, es));
-    ui.label(
-        egui::RichText::new(format!(
-            "{} · {}",
+    layout::card(ui, look, |ui| {
+        layout::row(
+            ui,
+            look,
+            Some(plugin_icon(&id)),
             state.label(es),
-            version(&item["selected"])
-        ))
-        .weak(),
-    );
+            &version(&item["selected"]),
+            260.,
+            |ui| {
+                if idle && plugins.pending_confirmation().is_none() {
+                    plugin_actions(ui, plugins, &item, es);
+                }
+            },
+        );
+    });
     if let Some(asked) = plugins.pending_confirmation().cloned() {
         ui.label(
             tr(
@@ -458,49 +533,45 @@ fn plugin_summary(
                 plugins.confirmation = None;
             }
         });
-        return;
     }
-    if !idle {
-        return;
+}
+fn plugin_actions(
+    ui: &mut egui::Ui,
+    plugins: &mut PluginUi,
+    item: &Value,
+    es: impl Into<crate::preferences::Language> + Copy,
+) {
+    let id = string(&item["id"]);
+    match crate::status::PluginState::of(item) {
+        crate::status::PluginState::NotWorking if item["can_retry"] == true => {
+            if ui.button(tr(es, "Retry")).clicked() {
+                plugins.retry_request = Some(id.clone());
+            }
+        }
+        crate::status::PluginState::NeedsPassword if plugins.dependency_credentials.is_none() => {
+            let slots = plugins
+                .dependencies
+                .items()
+                .into_iter()
+                .flatten()
+                .find(|dependency| dependency["id"] == id)
+                .map(credential_slots)
+                .filter(|slots| !slots.is_empty())
+                .unwrap_or_else(|| plugins.texts(&id).credential_slots(&id));
+            if !slots.is_empty() && ui.button(tr(es, "Enter password")).clicked() {
+                plugins.password_request = Some((id.clone(), slots));
+            }
+        }
+        _ => {}
     }
-    ui.horizontal(|ui| {
-        match state {
-            crate::status::PluginState::NotWorking if item["can_retry"] == true => {
-                if ui.button(tr(es, "Retry")).clicked() {
-                    plugins.retry_request = Some(id.clone());
-                }
-            }
-            crate::status::PluginState::NeedsPassword => {
-                let slots: Vec<String> = plugins
-                    .dependencies
-                    .items()
-                    .into_iter()
-                    .flatten()
-                    .find(|dependency| dependency["id"] == id)
-                    .into_iter()
-                    .flat_map(|dependency| {
-                        dependency["credential_slots"]
-                            .as_array()
-                            .into_iter()
-                            .flatten()
-                    })
-                    .filter_map(|slot| slot.as_str().map(str::to_owned))
-                    .collect();
-                if !slots.is_empty() && ui.button(tr(es, "Enter password")).clicked() {
-                    plugins.password_request = Some((id.clone(), slots));
-                }
-            }
-            _ => {}
-        }
-        if let Some((source, official)) = update_source(&item)
-            && ui.button(tr(es, "Update")).clicked()
-        {
-            plugins.source = source;
-            plugins.source_edited = official;
-            plugins.trusted = official;
-            plugins.update_request = true;
-        }
-    });
+    if let Some((source, official)) = update_source(item)
+        && ui.button(tr(es, "Update")).clicked()
+    {
+        plugins.source = source;
+        plugins.source_edited = official;
+        plugins.trusted = official;
+        plugins.update_request = true;
+    }
 }
 fn plugin_more(
     ui: &mut egui::Ui,
@@ -514,50 +585,56 @@ fn plugin_more(
     };
     let id = string(&item["id"]);
     ui.add_space(8.);
-    if idle && ui.add(look.dangerous(tr(es, "Remove"))).clicked() {
-        plugins.operation_request = Some("uninstall");
-    }
-    ui.collapsing(tr(es, "View details"), |ui| {
-        ui.label(format!(
-            "{} {} · {} {} · {}",
-            tr(es, "Selected"),
-            version(&item["selected"]),
-            tr(es, "Previous"),
-            version(&item["previous"]),
-            item["host"].as_str().unwrap_or("absent")
-        ));
-        if let Some(source) = item["source"].as_str() {
-            ui.label(source);
-        }
-        if let Some(code) = item["diagnostic"].as_str() {
-            ui.label(code);
-        }
-        if let Some((_, resources)) = plugins.resources.get(&id) {
-            resource_details(ui, resources, es);
-        } else if idle
-            && plugins.manifest_pending.is_none()
-            && ui.button(tr(es, "Declared resources")).clicked()
-        {
-            plugins.manifest_request = Some(id.clone());
-        }
-        if !idle {
-            return;
-        }
-        ui.horizontal_wrapped(|ui| {
-            let registered = item["source"].as_str().and_then(installation_source);
-            if item["source_trusted"] == true
-                && let Some(source) = registered
-                && ui.button(tr(es, "Reinstall")).clicked()
+    egui::CollapsingHeader::new(tr(es, "View details"))
+        .id_salt(("plugin-details", &id))
+        .show(ui, |ui| {
+            ui.label(look.muted_text(&id).small());
+            ui.label(format!(
+                "{} {} · {} {} · {}",
+                tr(es, "Selected"),
+                version(&item["selected"]),
+                tr(es, "Previous"),
+                version(&item["previous"]),
+                item["host"].as_str().unwrap_or("absent")
+            ));
+            if let Some(source) = item["source"].as_str() {
+                ui.label(source);
+            }
+            if let Some(code) = item["diagnostic"].as_str() {
+                ui.label(code);
+            }
+            if let Some((_, resources)) = plugins.resources.get(&id) {
+                resource_details(ui, resources, es);
+            } else if idle
+                && plugins.manifest_pending.is_none()
+                && ui.button(tr(es, "Declared resources")).clicked()
             {
-                plugins.source = source;
-                plugins.trusted = true;
-                plugins.operation_request = Some("reinstall");
+                plugins.manifest_request = Some(id.clone());
             }
-            if !item["previous"].is_null() && ui.button(tr(es, "Rollback")).clicked() {
-                plugins.operation_request = Some("rollback");
+            if !idle {
+                return;
             }
+            ui.horizontal_wrapped(|ui| {
+                let registered = item["source"].as_str().and_then(installation_source);
+                if item["source_trusted"] == true
+                    && let Some(source) = registered
+                    && ui.button(tr(es, "Reinstall")).clicked()
+                {
+                    plugins.source = source;
+                    plugins.trusted = true;
+                    plugins.operation_request = Some("reinstall");
+                }
+                if !item["previous"].is_null() && ui.button(tr(es, "Rollback")).clicked() {
+                    plugins.operation_request = Some("rollback");
+                }
+            });
         });
-    });
+    if idle {
+        ui.add_space(8.);
+        if ui.add(look.dangerous(tr(es, "Remove"))).clicked() {
+            plugins.operation_request = Some("uninstall");
+        }
+    }
 }
 fn add_plugin(
     ui: &mut egui::Ui,
@@ -566,31 +643,39 @@ fn add_plugin(
     idle: bool,
     es: impl Into<crate::preferences::Language> + Copy,
 ) {
-    ui.heading(tr(es, "Add plugin"));
-    ui.add_space(6.);
-    ui.label(look.section(tr(es, "Official plugins")));
-    for official in &crate::official::OFFICIAL {
-        let installed = plugins.status["items"]
-            .as_array()
-            .is_some_and(|items| items.iter().any(|item| item["id"] == official.id));
-        ui.horizontal(|ui| {
-            ui.label(tr(es, official.name));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if installed {
-                    ui.label(look.muted_text(tr(es, "Installed")));
-                } else if idle && ui.add(look.primary(tr(es, "Install"))).clicked() {
-                    plugins.official_install = Some(official.source);
-                }
-            });
-        });
-    }
-    ui.add_space(12.);
-    ui.label(look.section(tr(es, "Another plugin")));
+    layout::heading(ui, look, tr(es, "Official plugins"));
+    layout::card(ui, look, |ui| {
+        for (i, official) in crate::official::OFFICIAL.iter().enumerate() {
+            if i > 0 {
+                layout::divider(ui, look);
+            }
+            let installed = plugins.status["items"]
+                .as_array()
+                .is_some_and(|items| items.iter().any(|item| item["id"] == official.id));
+            layout::row(
+                ui,
+                look,
+                Some(plugin_icon(official.id)),
+                tr(es, official.name),
+                "",
+                120.,
+                |ui| {
+                    if installed {
+                        ui.label(look.muted_text(tr(es, "Installed")));
+                    } else if idle && ui.button(tr(es, "Install")).clicked() {
+                        plugins.official_install = Some(official.source);
+                    }
+                },
+            );
+        }
+    });
+    layout::heading(ui, look, tr(es, "From GitHub"));
     ui.label(look.muted_text(tr(es, "Public GitHub repository / release URL")));
     if ui
         .add(
-            egui::TextEdit::singleline(&mut plugins.source)
+            look.field(&mut plugins.source, "")
                 .char_limit(2048)
+                .margin(egui::vec2(10., 9.))
                 .desired_width(f32::INFINITY),
         )
         .changed()
@@ -599,13 +684,14 @@ fn add_plugin(
         plugins.source_edited = true;
         plugins.confirmation = None;
     }
+    ui.spacing_mut().interact_size.y = 36.;
     ui.checkbox(
         &mut plugins.trusted,
         tr(es, "I trust this native code (not sandboxed)"),
     );
     let ready = idle && plugins.trusted && installation_source(plugins.source.trim()).is_some();
     if ui
-        .add_enabled(ready, egui::Button::new(tr(es, "Install")))
+        .add_enabled(ready, look.primary(tr(es, "Install")))
         .clicked()
     {
         plugins.operation_request = Some("install");
@@ -656,8 +742,17 @@ fn installation_source(origin: &str) -> Option<String> {
     )
 }
 
+fn credential_slots(item: &Value) -> Vec<String> {
+    item["credential_slots"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|slot| slot.as_str().map(str::to_owned))
+        .collect()
+}
 fn dependency_list(
     ui: &mut egui::Ui,
+    look: &Look,
     plugins: &mut PluginUi,
     idle: bool,
     es: impl Into<crate::preferences::Language> + Copy,
@@ -683,52 +778,74 @@ fn dependency_list(
         ui.label(tr(es, "Checking installed plugins…"));
         return None;
     };
-    ui.heading(tr(es, "Plugins used by this configuration"));
+    layout::heading(ui, look, tr(es, "Plugins used by this configuration"));
     let pages = items.len().div_ceil(8);
     plugins.dependency_page = plugins.dependency_page.min(pages - 1);
     let mut source = None;
     let mut credentials = None;
-    for item in items.iter().skip(plugins.dependency_page * 8).take(8) {
-        let id = item["id"].as_str().unwrap_or("");
-        ui.push_id(("dependency", id), |ui| {
-            ui.label(id);
-            ui.label(if item["version"].is_null() {
+    layout::card(ui, look, |ui| {
+        for (index, item) in items
+            .iter()
+            .skip(plugins.dependency_page * 8)
+            .take(8)
+            .enumerate()
+        {
+            if index > 0 {
+                layout::divider(ui, look);
+            }
+            let id = item["id"].as_str().unwrap_or("");
+            let local = installed.iter().find(|local| local["id"] == id);
+            let name = plugin_name(local.unwrap_or(item), es);
+            let mut detail = if item["version"].is_null() {
                 tr(es, "Version unknown").to_owned()
             } else {
                 version(&item["version"])
-            });
-            if let Some(local) = installed.iter().find(|local| local["id"] == id) {
+            };
+            let mut slots = Vec::new();
+            let mut origin = None;
+            if let Some(local) = local {
                 if local["needs_credentials"] == true {
-                    ui.label(tr(es, "Needs password"));
-                    let slots: Vec<String> = item["credential_slots"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|v| v.as_str().map(str::to_owned))
-                        .collect();
+                    detail = format!("{} · {}", tr(es, "Needs password"), detail);
+                    slots = credential_slots(item);
+                }
+            } else {
+                origin = item["origin"].as_str().and_then(installation_source);
+                let help = origin.as_deref().unwrap_or_else(|| {
+                    tr(
+                        es,
+                        "Source unknown or unsupported — obtain a trusted public GitHub link",
+                    )
+                });
+                detail = format!("{} · {}\n{}", tr(es, "Not installed"), detail, help);
+            }
+            let width = if idle && (origin.is_some() || !slots.is_empty()) {
+                180.
+            } else {
+                0.
+            };
+            layout::row(
+                ui,
+                look,
+                Some(plugin_icon(id)),
+                &name,
+                &detail,
+                width,
+                |ui| {
+                    if idle
+                        && let Some(origin) = origin
+                        && ui.button(tr(es, "Prepare installation")).clicked()
+                    {
+                        source = Some(origin);
+                    }
                     if idle && !slots.is_empty() && ui.button(tr(es, "Enter password")).clicked() {
                         credentials = Some((id.to_owned(), slots));
                     }
-                }
-            } else {
-                ui.label(tr(es, "Not installed"));
-                if let Some(origin) = item["origin"].as_str().and_then(installation_source) {
-                    ui.label(&origin);
-                    if idle && ui.button(tr(es, "Prepare installation")).clicked() {
-                        source = Some(origin);
-                    }
-                } else {
-                    ui.label(tr(
-                        es,
-                        "Source unknown or unsupported — obtain a trusted public GitHub link",
-                    ));
-                }
-            }
-        });
-        ui.add_space(4.);
-    }
+                },
+            );
+        }
+    });
     if pages > 1 {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(
                 tr(es, "Page {page}/{pages} · {count} plugins")
                     .replace("{page}", &(plugins.dependency_page + 1).to_string())
@@ -744,12 +861,9 @@ fn dependency_list(
         });
     }
     if let Some(source) = source {
+        plugins.add();
         plugins.source = source;
-        plugins.selected.clear();
-        plugins.source_edited = true;
-        plugins.trusted = false;
     }
-    ui.separator();
     credentials
 }
 #[derive(Clone, Copy)]
@@ -851,67 +965,91 @@ impl App {
             self.form_leave.reset();
         }
     }
+    pub(super) fn close_plugin_page(&mut self) {
+        if self.form_leave.request(self.plugin_settings_unapplied()) {
+            self.discard_plugin_page();
+        }
+    }
+    pub(super) fn discard_plugin_page(&mut self) {
+        if !self.key_form_open()
+            && (self.plugins.settings_asked.is_some() || self.plugins.form.is_some())
+        {
+            self.plugins.clear_form();
+            self.credentials.clear();
+        }
+        if self.plugins.dependency_credentials.take().is_some() {
+            self.credentials.clear();
+        }
+        self.plugins.settings_asked = None;
+        self.plugins.confirmation = None;
+        self.plugins.trusted = false;
+        self.plugins.source.clear();
+        self.plugins.selected.clear();
+        self.plugins.adding = false;
+        self.form_leave.reset();
+    }
     pub(super) fn plugin_settings(&mut self, ui: &mut egui::Ui, look: &Look) {
         operation_progress(ui, &self.plugins.status, self.es);
         let idle = self.plugins.can_administer(self.connected);
-        if let Some((id, slots)) = dependency_list(ui, &mut self.plugins, idle, self.es) {
-            self.plugins.select(&id);
-            self.plugins.password_request = Some((id, slots));
-        }
-        if self
-            .plugins
-            .dependency_credentials
-            .as_ref()
-            .is_some_and(|id| {
-                self.plugins.status["items"]
-                    .as_array()
-                    .is_none_or(|items| !items.iter().any(|item| item["id"] == *id))
-            })
+        if self.plugins.status["items"]
+            .as_array()
+            .is_some_and(|items| items.len() > 32)
         {
-            self.plugins.dependency_credentials = None;
-            self.credentials.clear();
+            ui.label(tr(self.es, "Invalid plugin status: more than 32 entries"));
+            return;
         }
         if self.plugins.status["locked"] == true {
             ui.label(tr(self.es, "Restart RAD to recover plugin administration"));
         }
         if let Some(code) = self.plugins.status["error"].as_str() {
             ui.label(crate::status::describe_error(code, self.es));
-            ui.collapsing(tr(self.es, "View details"), |ui| {
-                ui.label(code);
-            });
+            egui::CollapsingHeader::new(tr(self.es, "View details"))
+                .id_salt(("plugin-error", code))
+                .show(ui, |ui| {
+                    ui.label(code);
+                });
         }
-        let height = ui.available_height();
-        let mut listed = true;
-        ui.horizontal_top(|ui| {
-            ui.allocate_ui_with_layout(
-                egui::vec2(LIST_WIDTH, height),
-                egui::Layout::top_down(egui::Align::Min),
-                |ui| {
-                    ui.set_width(LIST_WIDTH);
-                    listed = plugin_list(ui, &mut self.plugins, self.es);
-                },
-            );
-            ui.separator();
-            ui.vertical(|ui| {
-                egui::ScrollArea::vertical()
-                    .id_salt("plugin-detail")
-                    .auto_shrink(false)
-                    .show(ui, |ui| {
-                        if !listed {
-                            return;
-                        }
-                        if self.plugins.selected_item().is_none() {
-                            add_plugin(ui, look, &mut self.plugins, idle, self.es);
-                        } else {
-                            self.plugin_detail(ui, look, idle);
-                        }
-                    });
-            });
-        });
+        if self.plugins.page_id().is_some() {
+            let title = if self.plugins.adding {
+                tr(self.es, "Add plugin").to_owned()
+            } else {
+                self.plugins
+                    .selected_item()
+                    .map(|item| plugin_name(item, self.es))
+                    .unwrap_or_else(|| tr(self.es, "Plugin settings").to_owned())
+            };
+            let back = ui
+                .horizontal(|ui| {
+                    let back =
+                        icon_button(ui, look, Icon::Back, tr(self.es, "Back (Esc)")).clicked();
+                    look.heading(ui, &title, 18.);
+                    back
+                })
+                .inner;
+            if back {
+                self.close_plugin_page();
+                return;
+            }
+            if self.plugins.adding {
+                add_plugin(ui, look, &mut self.plugins, idle, self.es);
+            } else if self.plugins.selected_item().is_some() || self.plugin_settings_unapplied() {
+                ui.add_space(10.);
+                self.plugin_detail(ui, look, idle);
+            } else if self.plugins.status["items"].is_array() {
+                self.close_plugin_page();
+            }
+        } else {
+            plugin_list(ui, look, &mut self.plugins, self.es);
+            if let Some((id, slots)) = dependency_list(ui, look, &mut self.plugins, idle, self.es) {
+                self.plugins.select(&id);
+                self.plugins.password_request = Some((id, slots));
+            }
+        }
         self.plugin_intents();
     }
     fn plugin_detail(&mut self, ui: &mut egui::Ui, look: &Look, idle: bool) {
-        plugin_summary(ui, &mut self.plugins, idle, self.es);
+        let can_change = idle && !self.plugin_settings_unapplied();
+        plugin_summary(ui, look, &mut self.plugins, can_change, self.es);
         let id = self.plugins.selected.clone();
         let shown = match &self.plugins.form {
             Some((FormTarget::Settings(form), _)) => Some(form.clone()),
@@ -925,27 +1063,34 @@ impl App {
             ui.add_space(8.);
             self.credentials
                 .show(ui, &mut self.credential_worker, self.connected, self.es);
-            if ui.button(tr(self.es, "Close credentials")).clicked() {
+            if ui.button(tr(self.es, "Close credentials")).clicked()
+                && self.form_leave.request(self.credentials.editing())
+            {
                 self.credentials.clear();
                 self.plugins.dependency_credentials = None;
-                self.plugins.settings_asked = None;
             }
         } else if shown.as_ref() == Some(&id) {
-            ui.add_space(8.);
-            ui.label(look.section(tr(self.es, "Plugin settings")));
-            self.plugin_form_ui(ui, look);
+            layout::heading(ui, look, tr(self.es, "Plugin settings"));
+            layout::card(ui, look, |ui| {
+                ui.spacing_mut().item_spacing.y = 8.;
+                ui.add_space(14.);
+                self.plugin_form_ui(ui, look);
+                ui.add_space(14.);
+            });
         } else if idle
             && self.connected
+            && !self.plugins.form_loading
             && self.plugins.settings_asked.as_ref() != Some(&id)
             && self
                 .plugins
                 .selected_item()
                 .is_some_and(|item| item["has_settings"] == true)
         {
-            self.plugins.settings_asked = Some(id.clone());
             self.open_plugin_form(&id, None, FormTarget::Settings(id.clone()));
+            self.plugins.settings_asked = self.plugins.form_loading.then_some(id);
         }
-        plugin_more(ui, look, &mut self.plugins, idle, self.es);
+        let can_change = idle && !self.plugin_settings_unapplied();
+        plugin_more(ui, look, &mut self.plugins, can_change, self.es);
     }
     fn plugin_intents(&mut self) {
         if let Some(plugin_id) = self.plugins.manifest_request.take()
@@ -960,6 +1105,7 @@ impl App {
         }
         if let Some((id, slots)) = self.plugins.password_request.take() {
             self.plugins.clear_form();
+            self.plugins.settings_asked = None;
             self.credentials.bind(
                 &format!("dependency:{id}"),
                 &format!("{id}:credentials"),
@@ -1019,50 +1165,75 @@ impl App {
                     .plugins
                     .catalog
                     .iter()
-                    .any(|entry| entry.visual && entry.ready))
+                    .any(|entry| entry.visual && entry.ready && !entry.linked_visual()))
     }
-    pub(super) fn appearance_control(&mut self, ui: &mut egui::Ui, id: &str) {
+    pub(super) fn appearance_control(&mut self, ui: &mut egui::Ui, look: &Look, id: &str) {
         let current = self.current_visual();
-        let manual = tr(self.es, "Manual");
-        let shown = current
-            .as_deref()
-            .map(|key| self.plugin_label(key))
-            .unwrap_or_else(|| manual.to_owned());
-        egui::ComboBox::from_id_salt("visual-source")
-            .selected_text(shown)
-            .show_ui(ui, |ui| {
-                if ui.selectable_label(current.is_none(), manual).clicked() && current.is_some() {
-                    self.send(crate::Request::Edit {
-                        expected_revision: None,
-                        changes: vec![rad_api::Change::Set {
-                            id: id.into(),
-                            edit: rad_api::FieldEdit::Visual(rad_api::VisualSource {
-                                type_key: "manual".into(),
-                                parameters: None,
-                            }),
-                        }],
-                    });
-                }
-                for entry in self
-                    .plugins
-                    .catalog
-                    .clone()
-                    .into_iter()
-                    .filter(|entry| entry.visual && entry.ready && !entry.linked_visual())
-                {
-                    let chosen = current.as_deref() == Some(entry.type_key.as_str());
-                    if ui.selectable_label(chosen, entry.shown(self.es)).clicked() {
-                        self.open_plugin_form(&entry.type_key, None, FormTarget::Visual(id.into()));
-                    }
-                }
-            });
-        if current.as_ref().is_some_and(|key| {
+        let configure = current.as_ref().is_some_and(|key| {
             !self
                 .plugins
                 .catalog
                 .iter()
                 .any(|e| &e.type_key == key && e.linked_visual())
-        }) && ui.button(tr(self.es, "Configure…")).clicked()
+        });
+        let manual = tr(self.es, "Manual");
+        let shown = current
+            .as_deref()
+            .map(|key| self.plugin_label(key))
+            .unwrap_or_else(|| manual.to_owned());
+        let width = ui.available_width()
+            - if configure {
+                28. + ui.spacing().item_spacing.x
+            } else {
+                0.
+            };
+        ui.allocate_ui(egui::vec2(width, 28.), |ui| {
+            egui::ComboBox::from_id_salt("visual-source")
+                .width(width)
+                .selected_text(&shown)
+                .truncate()
+                .show_ui(ui, |ui| {
+                    if ui.selectable_label(current.is_none(), manual).clicked() && current.is_some()
+                    {
+                        self.send(crate::Request::Edit {
+                            expected_revision: None,
+                            changes: vec![rad_api::Change::Set {
+                                id: id.into(),
+                                edit: rad_api::FieldEdit::Visual(rad_api::VisualSource {
+                                    type_key: "manual".into(),
+                                    parameters: None,
+                                }),
+                            }],
+                        });
+                    }
+                    for entry in self
+                        .plugins
+                        .catalog
+                        .clone()
+                        .into_iter()
+                        .filter(|entry| entry.visual && entry.ready && !entry.linked_visual())
+                    {
+                        let chosen = current.as_deref() == Some(entry.type_key.as_str());
+                        if ui.selectable_label(chosen, entry.shown(self.es)).clicked() {
+                            self.open_plugin_form(
+                                &entry.type_key,
+                                None,
+                                FormTarget::Visual(id.into()),
+                            );
+                        }
+                    }
+                })
+                .response
+                .on_hover_text(shown);
+        });
+        if configure
+            && icon_button(
+                ui,
+                look,
+                Icon::Phosphor("faders-horizontal"),
+                tr(self.es, "Configure…"),
+            )
+            .clicked()
         {
             self.open_plugin_form("", Some(id.into()), FormTarget::Visual(id.into()));
         }
@@ -1177,9 +1348,11 @@ impl App {
                 },
             );
         }
-        ui.collapsing(tr(self.es, "View details"), |ui| {
-            ui.label(look.muted_text(&loaded.type_key).small());
-        });
+        if !matches!(target, FormTarget::Settings(_)) {
+            ui.collapsing(tr(self.es, "View details"), |ui| {
+                ui.label(look.muted_text(&loaded.type_key).small());
+            });
+        }
         if let Some(request) = request
             && self.command(request)
         {
@@ -1211,28 +1384,51 @@ impl App {
         self.form_leave.reset();
     }
     pub(super) fn key_form(&mut self, ui: &mut egui::Ui, look: &Look) {
+        use super::inspector::{padding, title_bar};
         let title = self
             .plugins
             .form
             .as_ref()
             .map(|(_, loaded)| self.plugin_label(&loaded.type_key))
             .unwrap_or_default();
-        ui.horizontal(|ui| {
-            if icon_button(ui, look, Icon::Back, tr(self.es, "Back (Esc)")).clicked() {
-                self.leave_key_form();
-            }
-            ui.label(egui::RichText::new(title).heading());
-        });
-        if self.form_leave.asking(self.key_form_unapplied()) {
-            ui.horizontal(|ui| {
-                ui.colored_label(look.warn, tr(self.es, "Some changes are not applied"));
-                if ui.add(look.dangerous(tr(self.es, "Discard"))).clicked() {
-                    self.close_form();
+        let pad = padding(ui);
+        egui::Frame::new()
+            .inner_margin(egui::Margin::symmetric(pad, 0))
+            .show(ui, |ui| {
+                title_bar(ui, |ui| {
+                    if icon_button(
+                        ui,
+                        look,
+                        Icon::Phosphor("arrow-left"),
+                        tr(self.es, "Back to key (Esc)"),
+                    )
+                    .clicked()
+                    {
+                        self.leave_key_form();
+                    }
+                    let label =
+                        single_line(ui.painter(), &title, ui.available_width(), 18., look.text);
+                    look.heading_label(ui, label).on_hover_text(&title);
+                });
+                if self.form_leave.asking(self.key_form_unapplied()) {
+                    ui.colored_label(look.warn, tr(self.es, "Some changes are not applied"));
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.button(tr(self.es, "Keep editing")).clicked() {
+                            self.form_leave.reset();
+                        }
+                        if ui.add(look.dangerous(tr(self.es, "Discard"))).clicked() {
+                            self.close_form();
+                        }
+                    });
                 }
+                egui::ScrollArea::vertical()
+                    .auto_shrink(false)
+                    .id_salt(("key-form", self.selection, &title))
+                    .show(ui, |ui| {
+                        self.plugin_form_ui(ui, look);
+                        ui.add_space(10.);
+                    });
             });
-        }
-        ui.add_space(4.);
-        self.plugin_form_ui(ui, look);
     }
     pub(super) fn accept_plugin_visuals(
         &mut self,
@@ -1304,18 +1500,13 @@ impl App {
     pub(super) fn plugin_face(
         &self,
         ui: &egui::Ui,
-        _look: &super::look::Look,
-        id: &str,
+        view: &crate::session::KeyView,
         rect: egui::Rect,
     ) -> bool {
-        let external = self
-            .board
-            .iter()
-            .flat_map(|b| &b.buttons)
-            .any(|b| b.entity["id"] == id && b.appearance["visual_type"].is_string());
-        if !external {
+        if !view.appearance["visual_type"].is_string() {
             return false;
         }
+        let id = view.entity["id"].as_str().unwrap_or("");
         let face = self.plugins.visuals.get(id);
         let settling = PENDING_FACE.saturating_sub(self.board_since.elapsed());
         if face.is_none() && !settling.is_zero() {
@@ -1337,21 +1528,10 @@ impl App {
                 (u16::from(c[2]) * u16::from(c[3]) / 255) as u8,
             );
         }
-        let custom = self
-            .board
-            .as_ref()
-            .and_then(|board| {
-                board
-                    .buttons
-                    .iter()
-                    .find(|button| button.entity["id"] == id)
-            })
-            .and_then(|button| {
-                custom_image(
-                    &button.appearance,
-                    face.and_then(|face| face.visual_state.as_deref()),
-                )
-            });
+        let custom = custom_image(
+            &view.appearance,
+            face.and_then(|face| face.visual_state.as_deref()),
+        );
         let custom_picture = custom.and_then(|key| self.pictures.get(key, ui.input(|i| i.time)));
         super::deck::paint_key(
             ui,
@@ -1409,6 +1589,7 @@ pub(super) fn form_ui(
     use rad_plugin_contract::FieldKind;
     let language = es.into();
     const LABEL: f32 = 120.;
+    let stacked = ui.available_width() < 500.;
     for (index, field) in form.definition.schema.fields.clone().iter().enumerate() {
         if form.settings && matches!(field.kind, FieldKind::DynamicChoice { .. }) {
             ui.label(format!(
@@ -1419,19 +1600,25 @@ pub(super) fn form_ui(
             continue;
         }
         ui.push_id(index, |ui| {
+            let label = format!(
+                "{}{}",
+                form.texts.get(language, &field.label),
+                if field.required { " *" } else { "" }
+            );
+            if stacked {
+                ui.label(look.muted_text(&label));
+            }
             ui.horizontal(|ui| {
-                ui.allocate_ui_with_layout(
-                    egui::vec2(LABEL, ui.spacing().interact_size.y),
-                    egui::Layout::left_to_right(egui::Align::Center),
-                    |ui| {
-                        ui.set_min_width(LABEL);
-                        ui.label(look.muted_text(format!(
-                            "{}{}",
-                            form.texts.get(language, &field.label),
-                            if field.required { " *" } else { "" }
-                        )));
-                    },
-                );
+                if !stacked {
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(LABEL, ui.spacing().interact_size.y),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
+                            ui.set_width(LABEL);
+                            ui.add(egui::Label::new(look.muted_text(&label)).wrap());
+                        },
+                    );
+                }
                 let mut present = form.fields[index].is_some();
                 if !field.required
                     && !matches!(field.kind, FieldKind::Choice { .. })
@@ -1468,6 +1655,8 @@ pub(super) fn form_ui(
                             }
                             .to_owned();
                             egui::ComboBox::from_id_salt("choice")
+                                .width(ui.available_width().min(320.))
+                                .truncate()
                                 .selected_text(shown)
                                 .show_ui(ui, |ui| {
                                     for option in options {
@@ -1491,12 +1680,19 @@ pub(super) fn form_ui(
                                     .char_limit(21)
                                     .desired_width(100.),
                             );
-                            ui.label(look.muted_text(format!("{min}…{max}")).small());
+                            ui.add(
+                                egui::Label::new(look.muted_text(format!("{min}…{max}")).small())
+                                    .wrap(),
+                            );
                             r.changed()
                         }
                         FieldKind::Text { max_bytes } => {
                             let r = ui
-                                .add(egui::TextEdit::singleline(&mut value).char_limit(*max_bytes))
+                                .add(
+                                    egui::TextEdit::singleline(&mut value)
+                                        .char_limit(*max_bytes)
+                                        .desired_width(ui.available_width().min(320.)),
+                                )
                                 .on_hover_text(
                                     tr(es, "≤{count} bytes")
                                         .replace("{count}", &max_bytes.to_string()),
@@ -1513,7 +1709,11 @@ pub(super) fn form_ui(
                 }
             });
             if matches!(field.kind, FieldKind::DynamicChoice { .. }) {
-                let indent = LABEL + ui.spacing().item_spacing.x;
+                let indent = if stacked {
+                    0.
+                } else {
+                    LABEL + ui.spacing().item_spacing.x
+                };
                 super::options::list_status(ui, look, form, index, es, indent);
             }
         });

@@ -92,18 +92,15 @@ impl Protocol {
         let result = (|| -> Checked<Resolution> {
             match request {
                 R::Board { folder_id } => {
-                    return Ok(self.immediate(
-                        c,
-                        rad_api::ResponseData::Board(views::board(a, c, folder_id.as_deref())?),
-                        vec![],
-                    ));
+                    let board = self.board_view(a, c, folder_id.as_deref(), |_, _| Ok(None))?;
+                    return Ok(self.immediate(c, rad_api::ResponseData::Board(board), vec![]));
                 }
                 R::Inspector { id } => {
-                    return Ok(self.immediate(
-                        c,
-                        rad_api::ResponseData::Inspector(views::inspector(a, c, id)?),
-                        vec![],
-                    ));
+                    let data = rad_api::ResponseData::Inspector(self.inspector_view(a, c, id)?);
+                    return Ok(self.immediate(c, data, vec![]));
+                }
+                R::Get { .. } | R::List { .. } | R::GetSection { .. } => {
+                    return Ok(self.immediate(c, queries::read(a, c, request)?, vec![]));
                 }
                 R::CredentialStatus { .. }
                 | R::CredentialReplace { .. }
@@ -337,7 +334,6 @@ impl Protocol {
                 Ok(json!({"type":type_key,"items":items,"next_cursor":null}))
             }
             R::Result { execution_id } => execution::result(a, c, execution_id),
-            R::Get { .. } | R::List { .. } | R::GetSection { .. } => queries::read(a, c, request),
             R::Hello {} => Ok(hello_data(self.session, &self.operations(c.origin))),
             R::Status {} => {
                 let s = a.status(c.origin);

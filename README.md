@@ -26,7 +26,7 @@ The deck keeps working when the editor is closed.
 
 | Edit a key | Add plugins |
 | --- | --- |
-| ![A key with two actions](docs/images/editor-key.png) | ![Settings, Plugins section](docs/images/editor-plugins.png) |
+| ![Editing a key with three actions in the side panel](docs/images/editor-key.png) | ![Settings, Plugins section](docs/images/editor-plugins.png) |
 
 Screenshots use a demo configuration.
 
@@ -42,7 +42,7 @@ sudo pacman -U ./rust-action-deck-<version>-<pkgrel>-x86_64.pkg.tar.zst
 
 Installed size: **about 39 MB** (editor, runtime, tray, CLI and updater). Plugins
 are installed separately, from the editor. Open RAD from the applications menu and
-turn on **Use the Stream Deck with RAD** in Settings.
+turn on **Settings → Stream Deck → Use with RAD**.
 
 To update, go to **Settings → Updates → Check for updates**; RAD never checks on
 its own. Updates come from the official GitHub releases over HTTPS, without a
@@ -74,8 +74,8 @@ one, see the [plugin author guide](plugins/README.md).
 ## Your data
 
 Configuration lives in `$XDG_DATA_HOME/rad` (usually `~/.local/share/rad`).
-**Settings → Backup → Export Backup** saves a copy to `~/RAD Backups`; copies
-exclude credentials and plugin programs. Closing the editor leaves the deck
+**Settings → Backups → Export Backup** saves a copy to `~/RAD Backups`.
+Backups exclude credentials and plugin programs. Closing the editor leaves the deck
 working; **Quit RAD** in the tray icon stops everything.
 
 ## Build from source

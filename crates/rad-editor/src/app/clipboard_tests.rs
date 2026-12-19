@@ -4,7 +4,7 @@ use crate::session::{Grid, KeyView};
 
 fn app() -> App {
     let root = std::env::temp_dir().join(format!("rad-editor-clipboard-{}", std::process::id()));
-    let mut app = App::with_preferences_path(root.clone(), root.join("no-theme"), None);
+    let mut app = App::with_preferences_path(root.clone(), None);
     app.worker = Worker::spawn(|_| event(Ok(Reply::Theme)));
     app.connected = true;
     app.es = crate::preferences::Language::En;
@@ -59,7 +59,6 @@ fn event(result: Result<Reply, crate::session::Error>) -> Event {
         background: false,
         connected: true,
         transfer_job: false,
-        palette: Palette::default(),
         result,
     }
 }

@@ -89,6 +89,41 @@ fn commit_rotates_previous_once_and_restore_never_reuses_retired_ids() {
     drop(store);
     std::fs::remove_file(path).unwrap();
 }
+
+#[test]
+fn load_rejects_checksummed_counters_behind_the_ledger() {
+    use rad_core::configuration::{Edit, Origin};
+    use rad_store::{CommitOutcome, StoreError};
+
+    let path = path("stale-counters");
+    let initial = Configuration::prepare_new(&IdentityRegistry::new(7).unwrap()).unwrap();
+    let mut store = Store::create(&path, &initial).unwrap();
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute("CREATE TEMP TABLE prior AS SELECT * FROM counters", [])
+        .unwrap();
+
+    let next = initial
+        .configuration()
+        .prepare_edit(
+            initial.registry(),
+            Origin::Editor,
+            Edit::CreateButton {
+                folder: initial.configuration().data().principal,
+                position: 0,
+                name: "first".into(),
+            },
+        )
+        .unwrap();
+    assert!(matches!(store.commit(&next), CommitOutcome::Applied { .. }));
+    db.execute("REPLACE INTO counters SELECT * FROM prior", [])
+        .unwrap();
+
+    assert!(matches!(store.load(), Err(StoreError::Corrupt)));
+    drop(db);
+    drop(store);
+    std::fs::remove_file(path).unwrap();
+}
+
 #[test]
 fn corrupt_current_recovers_previous_with_warning_but_never_discards_ledger() {
     use rad_core::configuration::{Edit, Origin};

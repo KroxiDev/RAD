@@ -1,23 +1,19 @@
 use super::{
     App, Drag,
-    look::{KEY_RADIUS, Look},
-    string,
+    look::{Icon, KEY_RADIUS, Look, icon_button, paint_icon},
+    string, tr,
 };
 use eframe::egui::{self, CornerRadius, Stroke, StrokeKind};
 
-use crate::session::{Grid, KeyView};
-const GAP: f32 = 12.;
-const KEY_RANGE: std::ops::RangeInclusive<f32> = 52.0..=104.;
-const BEZEL: f32 = 14.;
-const MARGIN: f32 = BEZEL + 12.;
-fn height_for(key: f32, grid: Grid) -> f32 {
-    key * grid.rows() as f32 + GAP * grid.rows().saturating_sub(1) as f32 + 2. * MARGIN
-}
-pub(super) fn min_height(grid: Grid) -> f32 {
-    height_for(*KEY_RANGE.start(), grid)
-}
-pub(super) fn comfortable_height(grid: Grid) -> f32 {
-    height_for(84., grid)
+use crate::session::KeyView;
+const GAP_RATIO: f32 = 0.126;
+const BEZEL_RATIO: f32 = 0.185;
+const HEADING: f32 = 36.;
+const FOOTER: f32 = 25.;
+const SPACING: f32 = 19.;
+
+fn key_radius(rect: egui::Rect) -> u8 {
+    (rect.height() * 0.15).round() as u8
 }
 
 pub(super) fn native_icon(appearance: &serde_json::Value) -> Option<rad_api::NativeIcon> {
@@ -41,7 +37,7 @@ pub(super) fn paint_key(
     let text_position = super::text_style::position_name(Some(text.position));
     let text_color = egui::Color32::from_rgb(text.color[0], text.color[1], text.color[2]);
     let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
-    let radius = CornerRadius::same(KEY_RADIUS);
+    let radius = CornerRadius::same(key_radius(rect));
     painter.rect_filled(rect, radius, look.key);
     let unit = rect.height() / 96.;
     let text_band = (32. * f32::from(text.size) / 13.).ceil();
@@ -63,10 +59,20 @@ pub(super) fn paint_key(
         let icon_radius = 22. * unit * (area.height() / (62. * unit)).min(1.);
         match native_icon {
             Some(rad_api::NativeIcon::Sleep) => {
-                super::look::paint_moon(&painter, area.center(), icon_radius, look.text);
+                super::look::paint_moon(
+                    &painter,
+                    area.center(),
+                    icon_radius,
+                    egui::Color32::from_rgb(175, 206, 255),
+                );
             }
             Some(rad_api::NativeIcon::Brightness) => {
-                super::look::paint_sun(&painter, area.center(), icon_radius, look.text);
+                super::look::paint_sun(
+                    &painter,
+                    area.center(),
+                    icon_radius,
+                    egui::Color32::from_rgb(255, 217, 147),
+                );
             }
             None => {}
         }
@@ -114,10 +120,26 @@ pub(super) fn paint_key(
         let band =
             egui::Rect::from_min_max(egui::pos2(rect.left(), from), egui::pos2(rect.right(), to));
         let corners = CornerRadius {
-            nw: if from <= rect.top() { KEY_RADIUS } else { 0 },
-            ne: if from <= rect.top() { KEY_RADIUS } else { 0 },
-            sw: if to >= rect.bottom() { KEY_RADIUS } else { 0 },
-            se: if to >= rect.bottom() { KEY_RADIUS } else { 0 },
+            nw: if from <= rect.top() {
+                key_radius(rect)
+            } else {
+                0
+            },
+            ne: if from <= rect.top() {
+                key_radius(rect)
+            } else {
+                0
+            },
+            sw: if to >= rect.bottom() {
+                key_radius(rect)
+            } else {
+                0
+            },
+            se: if to >= rect.bottom() {
+                key_radius(rect)
+            } else {
+                0
+            },
         };
         painter.rect_filled(
             band,
@@ -160,7 +182,7 @@ impl App {
                 return;
             }
             Drag::Add { label, .. } => label.clone(),
-            Drag::Folder => "🗀".into(),
+            Drag::Folder => tr(self.es, "Folder").into(),
             Drag::Reorder(_) => return,
         };
         let galley = painter.layout_no_wrap(label, egui::FontId::proportional(13.), look.on_accent);
@@ -179,7 +201,7 @@ impl App {
             .find(|b| b.entity["id"] == id)
     }
     fn key_face(&self, ui: &egui::Ui, look: &Look, view: &KeyView, rect: egui::Rect) {
-        if self.plugin_face(ui, look, view.entity["id"].as_str().unwrap_or(""), rect) {
+        if self.plugin_face(ui, view, rect) {
             return;
         }
         let style = super::text_style::from_view(&view.appearance);
@@ -207,45 +229,139 @@ impl App {
     }
     pub(super) fn deck(&mut self, ui: &mut egui::Ui, look: &Look) {
         let Some(model) = self.board.as_ref().map(|board| board.grid) else {
+            if self.has_status() {
+                self.status_line(ui, look);
+            }
             return;
         };
         let columns = model.columns();
         let rows = model.rows();
         egui::ScrollArea::both().auto_shrink(false).show(ui, |ui| {
             let available = ui.available_size();
-            let fit = |space: f32, count: usize| {
-                (space - 2. * MARGIN - GAP * (count - 1) as f32) / count as f32
-            };
-            let key = fit(available.x, columns)
-                .min(fit(available.y, rows))
-                .clamp(*KEY_RANGE.start(), *KEY_RANGE.end())
-                .floor();
-            let grid = egui::vec2(
-                key * columns as f32 + GAP * (columns - 1) as f32,
-                key * rows as f32 + GAP * (rows - 1) as f32,
-            );
-            let area = (grid + egui::Vec2::splat(2. * MARGIN)).max(available);
+            let units =
+                |count: usize| count as f32 + GAP_RATIO * (count - 1) as f32 + 2. * BEZEL_RATIO;
+            let body_units = egui::vec2(units(columns), units(rows));
+            let controls = HEADING + FOOTER + 2. * SPACING;
+            let key = (available.x * 0.92 / body_units.x)
+                .min((available.y - controls - 18.) / body_units.y)
+                .clamp(52., 112.);
+            let body_size = body_units * key;
+            let area = (body_size + egui::vec2(32., controls + 18.)).max(available);
             let (rect, _) = ui.allocate_exact_size(area, egui::Sense::hover());
-            let origin = rect.min + (area - grid) / 2.;
-            let body = egui::Rect::from_min_size(origin, grid).expand(BEZEL);
-            ui.painter().rect(
+            let center = rect.center() + egui::vec2(0., (HEADING - FOOTER) / 2.);
+            let body = egui::Rect::from_center_size(center, body_size);
+            let top = body.left_top() - egui::vec2(0., SPACING + HEADING);
+            let heading = egui::Rect::from_min_size(top, egui::vec2(body.width(), HEADING));
+            let mut heading_ui = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(heading)
+                    .layout(egui::Layout::left_to_right(egui::Align::Center)),
+            );
+            heading_ui.add_enabled_ui(!self.transfer_active, |ui| self.board_heading(ui, look));
+            let radius = CornerRadius::same((key * 0.29).round() as u8);
+            let painter = ui.painter();
+            painter.add(
+                egui::epaint::Shadow {
+                    offset: [0, 9],
+                    blur: 30,
+                    color: egui::Color32::from_black_alpha(45),
+                    ..Default::default()
+                }
+                .as_shape(body, radius),
+            );
+            painter.rect(
                 body,
-                CornerRadius::same(KEY_RADIUS + 8),
+                radius,
                 look.bezel,
                 Stroke::new(1., look.line),
                 StrokeKind::Inside,
             );
-            for position in 0..columns * rows {
-                let cell = egui::vec2(
-                    (position % columns) as f32 * (key + GAP),
-                    (position / columns) as f32 * (key + GAP),
-                );
-                let key_rect = egui::Rect::from_min_size(origin + cell, egui::Vec2::splat(key));
-                self.key(ui, look, position, key_rect);
+            let origin = body.min + egui::Vec2::splat(key * BEZEL_RATIO);
+            let mut cells = ui.new_child(egui::UiBuilder::new().max_rect(body));
+            if self.transfer_active {
+                cells.disable();
             }
+            for position in 0..columns * rows {
+                let cell = egui::vec2((position % columns) as f32, (position / columns) as f32)
+                    * (key * (1. + GAP_RATIO));
+                let key_rect = egui::Rect::from_min_size(origin + cell, egui::Vec2::splat(key));
+                self.key(&mut cells, look, position, key_rect);
+            }
+            let foot = egui::Rect::from_min_max(
+                body.left_bottom() + egui::vec2(0., SPACING),
+                egui::pos2(body.right(), rect.bottom()),
+            );
+            let mut footer = ui.new_child(egui::UiBuilder::new().max_rect(foot));
+            self.board_footer(&mut footer, look);
+            ui.expand_to_include_rect(footer.min_rect());
         });
         if self.pictures.fading(ui.input(|i| i.time)) {
             ui.ctx().request_repaint();
+        }
+    }
+    fn board_footer(&mut self, ui: &mut egui::Ui, look: &Look) {
+        let pick = self.picked_action_name();
+        if pick.is_none() && self.has_status() {
+            self.status_line(ui, look);
+            return;
+        }
+        let width = ui.available_width();
+        let tip = if let Some(name) = &pick {
+            tr(self.es, "Choose a key for {action}").replace("{action}", name)
+        } else {
+            tr(self.es, "Select a key to edit it").to_owned()
+        };
+        let size = if width < 570. { 11.5 } else { 12.5 };
+        let muted = if pick.is_some() {
+            look.accent
+        } else {
+            look.muted
+        };
+        let label = super::look::single_line(ui.painter(), &tip, width - 160., size, muted);
+        let text = |s: &str, px, color| {
+            ui.painter().layout_no_wrap(
+                tr(self.es, s).to_owned(),
+                egui::FontId::proportional(px),
+                color,
+            )
+        };
+        let key = text("Esc", 11., look.sub);
+        let back = text("to go back", size, look.muted);
+        let span = if pick.is_some() {
+            36.
+        } else {
+            key.size().x + back.size().x + 54.
+        };
+        let start = ((width - label.size().x - 23. - span) * 0.5).max(0.);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 7.;
+            ui.add_space(start);
+            let (mouse, _) = ui.allocate_exact_size(egui::Vec2::splat(16.), egui::Sense::hover());
+            paint_icon(ui.painter(), mouse.center(), Icon::Phosphor("mouse"), muted);
+            ui.label(label);
+            if pick.is_some() {
+                if icon_button(ui, look, Icon::Close, tr(self.es, "Cancel")).clicked() {
+                    self.cancel_action_pick();
+                }
+            } else {
+                let (dot, _) = ui.allocate_exact_size(egui::vec2(6., 12.), egui::Sense::hover());
+                ui.painter().circle_filled(dot.center(), 1., look.muted);
+                let (rect, _) =
+                    ui.allocate_exact_size(key.size() + egui::vec2(12., 5.), egui::Sense::hover());
+                ui.painter().rect(
+                    rect,
+                    5.,
+                    look.surface,
+                    Stroke::new(1., look.border),
+                    StrokeKind::Inside,
+                );
+                ui.painter()
+                    .galley(rect.center() - key.size() / 2., key, look.sub);
+                ui.label(back);
+            }
+        });
+        if pick.is_some() && self.has_status() {
+            self.status_line(ui, look);
         }
     }
     fn key(&mut self, ui: &mut egui::Ui, look: &Look, position: usize, rect: egui::Rect) {
@@ -275,8 +391,14 @@ impl App {
                 Drag::Reorder(_) => false,
             });
         if ui.is_rect_visible(rect) {
-            let radius = CornerRadius::same(KEY_RADIUS);
+            let radius = CornerRadius::same(key_radius(rect));
+            let selected = self.selected_slot == Some(position);
             if let Some(view) = view {
+                ui.painter().rect_filled(
+                    rect.translate(egui::vec2(0., 2.)),
+                    radius,
+                    egui::Color32::from_black_alpha(85),
+                );
                 if lifted {
                     let mut left = ui.new_child(egui::UiBuilder::new().max_rect(rect));
                     left.multiply_opacity(LIFTED);
@@ -291,32 +413,74 @@ impl App {
             } else {
                 let painter = ui.painter();
                 painter.rect_filled(rect, radius, look.empty_key);
-                if response.hovered() || accepts_drop {
-                    painter.rect_filled(rect, radius, look.raised);
+                if response.hovered() || accepts_drop || selected {
+                    painter.rect_filled(
+                        rect,
+                        radius,
+                        if selected || accepts_drop {
+                            look.tint
+                        } else {
+                            look.raised
+                        },
+                    );
                     let c = rect.center();
                     let stroke = Stroke::new(1.5, look.muted);
                     painter.line_segment([c - egui::vec2(6., 0.), c + egui::vec2(6., 0.)], stroke);
                     painter.line_segment([c - egui::vec2(0., 6.), c + egui::vec2(0., 6.)], stroke);
                 }
             }
-            if accepts_drop || self.selected_slot == Some(position) {
+            ui.painter().rect_stroke(
+                rect,
+                radius,
+                Stroke::new(1., egui::Color32::from_white_alpha(6)),
+                StrokeKind::Inside,
+            );
+            if accepts_drop || selected || response.hovered() || response.has_focus() {
                 ui.painter().rect_stroke(
-                    rect,
-                    radius,
-                    Stroke::new(2., look.accent),
+                    rect.expand(2.),
+                    radius + 2,
+                    if accepts_drop || selected {
+                        Stroke::new(2., look.accent)
+                    } else {
+                        Stroke::new(1.5, look.muted)
+                    },
                     StrokeKind::Outside,
                 );
             }
         }
-        if response.double_clicked() && id.is_some() {
-            if self.selected() != id {
+        if response.drag_started() && id.is_some() {
+            self.cancel_action_pick();
+            self.last_key_click = None;
+        }
+        if response.clicked() {
+            let previous = self.last_key_click.take();
+            if self.place_picked_action(position) {
+                return;
+            }
+            if self.selected_slot != Some(position) || self.selected() != id {
+                if !self.can_leave_key() {
+                    return;
+                }
                 self.select(position, id.clone());
             }
-            self.try_selected();
-        } else if response.clicked() {
-            self.select(position, id.clone());
+            self.last_key_click = Some((position, self.selection));
+            if response.double_clicked() && id.is_some() && previous == self.last_key_click {
+                self.try_selected();
+            }
         }
-        if let Some(drag) = response.dnd_release_payload::<Drag>() {
+        if accepts_drop && let Some(drag) = response.dnd_release_payload::<Drag>() {
+            self.last_key_click = None;
+            if matches!(*drag, Drag::Folder | Drag::Add { .. }) {
+                self.cancel_action_pick();
+                if self.selected_slot != Some(position) {
+                    if !self.can_leave_key() {
+                        return;
+                    }
+                    self.select(position, id.clone());
+                } else if self.adding_action() {
+                    self.leave_inspector();
+                }
+            }
             match &*drag {
                 Drag::Button { id: source, .. } => self.send(crate::Request::Edit {
                     expected_revision: None,
@@ -325,11 +489,7 @@ impl App {
                         position,
                     }],
                 }),
-                Drag::Folder => {
-                    if id.is_none() {
-                        self.create(position, true);
-                    }
-                }
+                Drag::Folder => self.create(position, true),
                 Drag::Add { action, .. } => self.place_action(position, action),
                 Drag::Reorder(_) => {}
             }
@@ -344,6 +504,144 @@ fn text_font_size(size: u8, side: f32, grid: bool) -> f32 {
     let scaled = f32::from(size) * side / 96.;
     if grid { scaled.max(9.) } else { scaled }
 }
+#[cfg(test)]
+mod input_tests {
+    use super::*;
+    use crate::{
+        Request,
+        app::{
+            NewAction,
+            reload_tests::{event, worker},
+        },
+        native::{Job, Reply},
+        session::{Board, Grid, Inspection},
+    };
+    use serde_json::json;
+    use std::{sync::mpsc, time::Duration};
+
+    fn editor() -> (App, mpsc::Receiver<Job>) {
+        let root = std::env::temp_dir().join(format!("rad-key-input-{}", std::process::id()));
+        let mut app = App::with_preferences_path(root, None);
+        app.connected = true;
+        let (sent, received) = mpsc::channel();
+        app.worker = worker(move |job| {
+            sent.send(job).unwrap();
+            event(Ok(Reply::Theme))
+        });
+        app.board = Some(Board {
+            grid: Grid::XL,
+            folder: json!({"id":"f1","view_revision":"1","fields":{"slots":[{"id":"b1"}]}}),
+            buttons: vec![],
+        });
+        (app, received)
+    }
+
+    fn inspected_key() -> Inspection {
+        Inspection {
+            button: json!({"id":"b1","view_revision":"1","fields":{"name":"Key"}}),
+            appearance: serde_json::Value::Null,
+            actions: vec![],
+        }
+    }
+
+    #[test]
+    fn double_click_to_place_an_action_does_not_run_the_destination() {
+        let (mut app, requests) = editor();
+        app.key_panel.pick = Some(Drag::Add {
+            action: NewAction::Wait(300),
+            label: "Wait".into(),
+        });
+        let ctx = egui::Context::default();
+        let look = Look::new(&app.palette);
+        let pos = egui::pos2(100., 100.);
+        let rect = egui::Rect::from_center_size(pos, egui::Vec2::splat(80.));
+        let render = |app: &mut App, time, pressed: Option<bool>| {
+            let mut input = egui::RawInput {
+                time: Some(time),
+                ..Default::default()
+            };
+            input.events.push(egui::Event::PointerMoved(pos));
+            if let Some(pressed) = pressed {
+                input.events.push(egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: Default::default(),
+                });
+            }
+            let _ = ctx.run_ui(input, |ui| app.key(ui, &look, 0, rect));
+        };
+        let double_click = |app: &mut App, start| {
+            for time in [start, start + 0.1] {
+                render(app, time, Some(true));
+                render(app, time + 0.01, Some(false));
+            }
+        };
+        render(&mut app, 0., None);
+        double_click(&mut app, 1.);
+        assert!(app.editing_action());
+        assert!(!app.worker.busy());
+        double_click(&mut app, 2.);
+        assert!(!app.worker.busy());
+        app.leave_inspector();
+        app.adopt_inspection(inspected_key());
+        app.draft.name = "Unsaved".into();
+        double_click(&mut app, 3.);
+        assert!(!app.worker.busy());
+        app.draft.name = "Key".into();
+        double_click(&mut app, 4.);
+        let job = requests.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(matches!(job, Job::Request(Request::Run { id }) if id == "b1"));
+    }
+
+    #[test]
+    fn key_shortcuts_only_apply_on_the_main_key_page() {
+        let (mut app, requests) = editor();
+        app.select(0, Some("b1".into()));
+        app.adopt_inspection(inspected_key());
+        app.copied_key = Some("b2".into());
+        let ctx = egui::Context::default();
+        let delete = egui::Event::Key {
+            key: egui::Key::Delete,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Default::default(),
+        };
+        let send = |app: &mut App, event| {
+            let input = egui::RawInput {
+                events: vec![event],
+                ..Default::default()
+            };
+            let _ = ctx.run_ui(input, |ui| app.shortcuts(ui.ctx()));
+        };
+        let protected = |app: &mut App| {
+            send(app, delete.clone());
+            send(app, egui::Event::Paste("rad-key:b2".into()));
+            send(app, egui::Event::Copy);
+            assert!(!app.worker.busy());
+            assert_eq!(app.copied_key.as_deref(), Some("b2"));
+        };
+        app.choose_action(0, NewAction::Wait(500));
+        protected(&mut app);
+        app.leave_inspector();
+        app.icon_library.begin("b1", None);
+        protected(&mut app);
+        app.icon_library.cancel();
+        app.draft.name = "Pending".into();
+        assert!(!app.can_leave_key());
+        protected(&mut app);
+        app.leave_inspector();
+        app.draft.name = "Key".into();
+        app.key_panel.pick = Some(Drag::Folder);
+        protected(&mut app);
+        app.cancel_action_pick();
+        send(&mut app, delete);
+        let job = requests.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(matches!(job, Job::Request(Request::Delete { id, .. }) if id == "b1"));
+    }
+}
+
 #[cfg(test)]
 mod style_tests {
     use super::*;

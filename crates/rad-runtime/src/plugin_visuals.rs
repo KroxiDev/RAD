@@ -1,6 +1,9 @@
 //! Visible-folder subscriptions and one bounded PNG/JPEG decoder, independent of execution.
 use rad_authority::{Authority, Visible};
-use rad_core::{configuration::Origin, identity::ShortId};
+use rad_core::{
+    configuration::{Appearance, Origin},
+    identity::ShortId,
+};
 use rad_media::DisplayImage;
 use rad_plugin_contract::{Correlation, VisualContent, VisualState};
 use rad_plugin_host::Host;
@@ -317,7 +320,6 @@ impl Visuals {
         false
     }
     pub fn resolved(&self, actor: &Authority, id: ShortId) -> ResolvedVisual {
-        let mut view = self.view(id);
         let appearance = actor.appearance(Origin::Editor, id);
         let entity = actor.get(Origin::Editor, id);
         let fallback = match &entity {
@@ -325,42 +327,12 @@ impl Visuals {
             _ => None,
         };
         let appearance = appearance.map(|a| a.appearance).unwrap_or_default();
-        let default_face = rad_core::configuration::StateFace::default();
-        let resolved = if let Some(state) = view.state.as_ref() {
-            let face = appearance.states.get(state).unwrap_or(&default_face);
-            if face.image.is_some() {
-                view.color = None;
-            }
-            face.text_style
-                .resolve(&face.text, face.image.is_some() || view.image, None, None)
-        } else {
-            appearance.text_style.resolve(
-                &appearance.text,
-                appearance.image.is_some() || view.image,
-                view.text.as_deref(),
-                fallback,
-            )
-        };
-        let text = resolved.text.to_owned();
-        let position = resolved.position;
-        let size = resolved.size;
-        let text_color = resolved.color;
-        let band = resolved.band;
-        ResolvedVisual {
-            view,
-            text,
-            position,
-            size,
-            text_color,
-            band,
-        }
+        self.view(id).resolve(&appearance, fallback)
     }
 
     /// JSON exists only at the IPC boundary; deck consumes the same typed resolution.
     pub fn ipc_view(&self, actor: &Authority, id: ShortId) -> Value {
-        let resolved = self.resolved(actor, id);
-        let v = resolved.view;
-        json!({"state":v.state,"availability":v.availability.as_str(),"revision":v.revision.to_string(),"text":resolved.text,"source_text":v.text,"text_position":position_name(resolved.position),"text_size":resolved.size,"text_color":format!("#{:02X}{:02X}{:02X}",resolved.text_color[0],resolved.text_color[1],resolved.text_color[2]),"text_band":resolved.band,"color":v.color,"image":v.image})
+        self.resolved(actor, id).into_ipc()
     }
     pub fn view(&self, id: ShortId) -> VisualView {
         let Some(e) = self.entries.get(&id) else {
@@ -432,6 +404,40 @@ impl Visuals {
         Ok(
             json!({"hex":bytes[offset..end].iter().map(|b|format!("{b:02x}")).collect::<String>(),"next_offset":(end<bytes.len()).then(||end.to_string())}),
         )
+    }
+}
+impl VisualView {
+    pub fn resolve(mut self, appearance: &Appearance, fallback: Option<&str>) -> ResolvedVisual {
+        let default_face = rad_core::configuration::StateFace::default();
+        let resolved = if let Some(state) = self.state.as_ref() {
+            let face = appearance.states.get(state).unwrap_or(&default_face);
+            if face.image.is_some() {
+                self.color = None;
+            }
+            face.text_style
+                .resolve(&face.text, face.image.is_some() || self.image, None, None)
+        } else {
+            appearance.text_style.resolve(
+                &appearance.text,
+                appearance.image.is_some() || self.image,
+                self.text.as_deref(),
+                fallback,
+            )
+        };
+        ResolvedVisual {
+            text: resolved.text.to_owned(),
+            position: resolved.position,
+            size: resolved.size,
+            text_color: resolved.color,
+            band: resolved.band,
+            view: self,
+        }
+    }
+}
+impl ResolvedVisual {
+    pub fn into_ipc(self) -> Value {
+        let v = self.view;
+        json!({"state":v.state,"availability":v.availability.as_str(),"revision":v.revision.to_string(),"text":self.text,"source_text":v.text,"text_position":position_name(self.position),"text_size":self.size,"text_color":format!("#{:02X}{:02X}{:02X}",self.text_color[0],self.text_color[1],self.text_color[2]),"text_band":self.band,"color":v.color,"image":v.image})
     }
 }
 fn position_name(position: rad_core::configuration::TextPosition) -> &'static str {

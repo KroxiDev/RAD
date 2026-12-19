@@ -280,9 +280,6 @@ impl<P: Port> Session<P> {
 }
 
 impl<P: Port> Session<P> {
-    pub fn media_bytes(&mut self, id: &str, revision: &str) -> Result<Vec<u8>, Error> {
-        self.media_bytes_for(id, revision, None)
-    }
     pub fn media_bytes_for(
         &mut self,
         id: &str,

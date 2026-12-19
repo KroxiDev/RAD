@@ -67,10 +67,14 @@ dto!(EntityPage { items: Vec<EntityView>, next_cursor: Option<String>, view_revi
     deny_unknown_fields
 )]
 pub enum AppearanceField {
-    States(std::collections::BTreeMap<String, crate::StateFace>),
+    States(std::collections::BTreeMap<String, crate::StateFaceView>),
     Text(String),
     Image(Option<String>),
     TextPosition(TextPosition),
+    TextPositionAutomatic(bool),
+    TextSize(u8),
+    TextColor(String),
+    TextBand(bool),
     NativeIcon(crate::NativeIcon),
 }
 dto!(AppearanceSection { section: AppearanceSectionName, items: Vec<AppearanceField>, next_cursor: Option<String>, view_revision: String, visual_type: Option<String> });

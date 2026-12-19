@@ -176,8 +176,9 @@ runtime; datos y logs (`runtime.log`, `editor.log`) quedan en
 - **Plugins:** `--plugin audio|media|obs|metrics` instala antes el plugin de este
   checkout, uno por corrida. Audio y multimedia actúan sobre el audio y los
   reproductores reales de la sesión; OBS y métricas usan fixtures salvo `--real`.
-- **Límite:** «Usar el Stream Deck con RAD» empieza apagado. Encenderlo hace que
-  la prueba compita por el deck con el RAD instalado; requiere control exclusivo.
+- **Límite:** «Usar con RAD», en Ajustes → Stream Deck, empieza apagado. Encenderlo
+  hace que la prueba compita por el deck con el RAD instalado; requiere control
+  exclusivo.
 
 ### Capturas
 
@@ -236,7 +237,7 @@ Casos que se conservan, o se añaden si falta cobertura.
 | Contrato | Casos |
 |---|---|
 | Cliente y UI | Desconexión tras el envío, worker muerto, sin replay, crédito único, vistas coherentes por revisión, avisos coalescidos, Unknown resuelto releyendo, cursor inválido o parcial, salida JSON de `rad-cli` |
-| Iconos integrados | PNG opaco y antialias idéntico al preview ([renderer](../crates/rad-editor/tests/icon_library.rs)); captura del destino y borrador completo, rechazo antes de subir, fallo de upload/finish y Unknown sin replay ([publicación](../crates/rad-editor/tests/icon_save.rs)); cancelar, cambio de tecla, render/respuesta tardíos, conservación del borrador y ancho de la columna derecha estable durante 50 redibujados y devuelto a la paleta al cerrar ([estado local](../crates/rad-editor/src/app/icon_library.rs)); licencia Phosphor distribuida en el paquete |
+| Iconos integrados | PNG opaco y antialias idéntico al preview ([renderer](../crates/rad-editor/tests/icon_library.rs)); captura del destino y borrador completo, rechazo antes de subir, fallo de upload/finish y Unknown sin replay ([publicación](../crates/rad-editor/tests/icon_save.rs)); cancelar, cambio de tecla, render/respuesta tardíos, conservación del borrador y ancho de la columna derecha estable durante 50 redibujados y al cerrar la biblioteca ([estado local](../crates/rad-editor/src/app/icon_library.rs)); licencia Phosphor distribuida en el paquete |
 | Dos estados | Manifest binario estricto y negociación; observación real y reposo sin texto; edición/vínculo atómicos y undo; dos imágenes retenidas juntas ante desconexión, GC/copias/reinicio; destino de biblioteca capturado por estado |
 | Textos | Todas las claves existen en cada catálogo; ningún código en bruto en la UI; respaldo en inglés; las etiquetas de estado de los plugins oficiales de dos estados tienen traducción al español |
 | Publicación y Store | Fallos de escritura, sync o rollback; before/after; reinicio; hold de evidencia corrupta; medios cambiados en la segunda pasada |

@@ -38,11 +38,6 @@ impl Default for Timing {
 }
 
 impl Timing {
-    /// Re-observe healthy sources even without events; only that observation renews visuals.
-    pub fn recheck(mut self, interval: Duration) -> Self {
-        self.recheck = interval.clamp(Duration::from_millis(1), Duration::from_secs(10));
-        self
-    }
     /// Longest an action may take in total, `pactl` runs included (3 s by default). The host
     /// gives up at 5 s, so this stays below it and a hung `pactl` is killed and reported before
     /// that.

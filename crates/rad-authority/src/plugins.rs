@@ -295,13 +295,6 @@ impl Authority {
         }
         Ok(())
     }
-    pub fn remove_plugin(&mut self, id: &str) -> Result<(), PluginError> {
-        self.plugin_change_allowed(id)?;
-        self.plugins.remove(id);
-        self.installed.retain(|t| t.plugin() != id);
-        self.refresh_views();
-        Ok(())
-    }
     pub fn plugin_failed(&mut self, id: &str, generation: u64) {
         if let Some(p) = self.plugins.get_mut(id)
             && p.generation == Some(generation)
@@ -557,9 +550,6 @@ pub(super) struct Barrier {
 /// the barrier up.
 pub struct PluginPermit(std::sync::Arc<Barrier>);
 impl PluginPermit {
-    pub fn change(&self) -> &PluginChange {
-        &self.0.change
-    }
     pub fn revision(&self) -> i64 {
         self.0.revision
     }
@@ -634,7 +624,9 @@ impl Authority {
         origin: Origin,
         id: rad_core::identity::ShortId,
     ) -> Option<(&ExternalType, &[u8], bool)> {
-        self.get(origin, id)?;
+        if origin != Origin::Editor {
+            self.get(origin, id)?;
+        }
         for b in &self.published.configuration().data().buttons {
             if b.binding.short() == id
                 && let VisualSource::External {

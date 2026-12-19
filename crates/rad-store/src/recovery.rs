@@ -8,7 +8,7 @@ pub struct RecoveryHold(pub(crate) Stamp);
 impl Store {
     /// A pending hold conservatively retains all diagnostic material, not just a revision.
     pub fn recovery_hold(&self) -> Result<Option<RecoveryHold>, StoreError> {
-        if self.uncertain {
+        if self.pending.is_some() {
             return Err(StoreError::Uncertain);
         }
         let stamp = Stamp::read(&self.connection)?;
@@ -18,7 +18,7 @@ impl Store {
     /// Caller must obtain an explicit decision to discard this observed material.
     /// Only authorizes future GC; does not delete or change configuration/history.
     pub fn discard_recovery(&mut self, observed: RecoveryHold) -> CommitOutcome {
-        if self.uncertain {
+        if self.pending.is_some() {
             return CommitOutcome::NotApplied(StoreError::Uncertain);
         }
         let before = observed.0;
@@ -61,7 +61,6 @@ impl Store {
             },
         };
         if let CommitOutcome::Uncertain { error, .. } = result {
-            self.uncertain = true;
             self.pending = Some(Pending {
                 before,
                 after,

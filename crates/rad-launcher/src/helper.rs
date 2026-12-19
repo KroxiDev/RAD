@@ -14,9 +14,6 @@ struct State {
     catalog_error: bool,
     jobs: BTreeMap<u64, Option<LaunchOutcome>>,
     writer: bool,
-    icons: crate::icons::Cache,
-    pending_icon: Option<(String, String)>,
-    icon: Option<(String, rad_media::NormalizedImage, bool, usize)>,
 }
 fn writer(socket: &gio::Socket, context: &glib::MainContext, state: &Rc<RefCell<State>>) {
     if state.borrow().writer {
@@ -33,22 +30,12 @@ fn writer(socket: &gio::Socket, context: &glib::MainContext, state: &Rc<RefCell<
         move |socket, _| {
             for _ in 0..16 {
                 let mut s = state.borrow_mut();
-                if s.jobs.is_empty()
-                    && s.icon.is_none()
-                    && let Some((id, theme)) = s.pending_icon.take()
-                {
-                    let (image, generic) = s.icons.get(&id, &theme);
-                    s.icon = Some((id, image, generic, 0));
-                }
                 let completion = s
                     .jobs
                     .iter()
                     .find_map(|(id, outcome)| outcome.map(|o| (*id, o)));
                 let value = if let Some((id, outcome)) = completion {
                     serde_json::json!({"kind":"completion","token":id,"outcome":match outcome{LaunchOutcome::Accepted=>"accepted",LaunchOutcome::Expired=>"expired",_=>"failed"}})
-                } else if let Some((id, image, generic, offset)) = &s.icon {
-                    let end = (*offset + 4096).min(image.png_bytes().len());
-                    serde_json::json!({"kind":"icon","id":id,"generic":generic,"data":crate::hex(&image.png_bytes()[*offset..end]),"last":end==image.png_bytes().len()})
                 } else if !s.catalog_done {
                     if s.catalog_error {
                         serde_json::json!({"kind":"catalog_error"})
@@ -66,11 +53,6 @@ fn writer(socket: &gio::Socket, context: &glib::MainContext, state: &Rc<RefCell<
                     Ok(n) if n == bytes.len() => {
                         if let Some((id, _)) = completion {
                             s.jobs.remove(&id);
-                        } else if let Some((_, image, _, offset)) = &mut s.icon {
-                            *offset = (*offset + 4096).min(image.png_bytes().len());
-                            if *offset == image.png_bytes().len() {
-                                s.icon = None;
-                            }
                         } else if s.cursor == s.entries.len() {
                             s.catalog_done = true;
                         } else {
@@ -146,9 +128,6 @@ pub fn run() -> Result<(), LauncherError> {
                 catalog_error,
                 jobs: BTreeMap::new(),
                 writer: false,
-                icons: crate::icons::Cache::default(),
-                pending_icon: None,
-                icon: None,
             }));
             writer(&socket, &context, &state);
             let read_context = context.clone();
@@ -173,43 +152,7 @@ pub fn run() -> Result<(), LauncherError> {
                             }
                         };
                         let request = serde_json::from_slice::<serde_json::Value>(&bytes[..n]).ok();
-                        let request = request.as_ref();
-                        if request.is_some_and(|v| v["kind"] == "icon") {
-                            let values = request
-                                .and_then(|v| Some((v["entry"].as_str()?, v["theme"].as_str()?)));
-                            let Some((id, theme)) = values else {
-                                read_loop.quit();
-                                return glib::ControlFlow::Break;
-                            };
-                            if !state.borrow().entries.iter().any(|e| e.0 == id)
-                                || !crate::icons::valid_name(theme)
-                                || state.borrow().pending_icon.is_some()
-                                || state.borrow().icon.is_some()
-                            {
-                                read_loop.quit();
-                                return glib::ControlFlow::Break;
-                            }
-                            state.borrow_mut().pending_icon = Some((id.into(), theme.into()));
-                            writer(socket, &read_context, &state);
-                            continue;
-                        }
-                        if request.is_some_and(|v| v["kind"] == "refresh") {
-                            if !state.borrow().jobs.is_empty() {
-                                read_loop.quit();
-                                return glib::ControlFlow::Break;
-                            }
-                            let (entries, error) = catalog();
-                            {
-                                let mut s = state.borrow_mut();
-                                s.entries = entries;
-                                s.icons = crate::icons::Cache::default();
-                                s.catalog_error = error;
-                                s.cursor = 0;
-                                s.catalog_done = false;
-                            }
-                            writer(socket, &read_context, &state);
-                            continue;
-                        }
+                        let request = request.as_ref().filter(|v| v["kind"] == "launch");
                         let parsed = request.and_then(|v| {
                             Some((
                                 v["token"].as_u64()?,

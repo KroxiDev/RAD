@@ -27,7 +27,7 @@ y combina acciones. El deck sigue funcionando al cerrar el editor.
 
 | Editar una tecla | Añadir plugins |
 | --- | --- |
-| ![Una tecla con dos acciones](docs/images/editor-key.png) | ![Ajustes, sección Plugins](docs/images/editor-plugins.png) |
+| ![Edición lateral de una tecla con tres acciones](docs/images/editor-key.png) | ![Ajustes, sección Plugins](docs/images/editor-plugins.png) |
 
 Las capturas usan una configuración demo.
 
@@ -43,7 +43,7 @@ sudo pacman -U ./rust-action-deck-<version>-<pkgrel>-x86_64.pkg.tar.zst
 
 Tamaño instalado: **unos 39 MB** (editor, runtime, bandeja, CLI y actualizador).
 Los plugins se instalan aparte, desde el editor. Abre RAD desde el menú de
-aplicaciones y activa **Usar el Stream Deck con RAD** en Ajustes.
+aplicaciones y activa **Ajustes → Stream Deck → Usar con RAD**.
 
 Para actualizar, ve a **Ajustes → Actualizaciones → Verificar actualizaciones**;
 RAD nunca lo comprueba por su cuenta. Las actualizaciones vienen de las releases
@@ -76,8 +76,8 @@ Para escribir uno, consulta la [guía para autores](plugins/README.md).
 ## Tus datos
 
 La configuración vive en `$XDG_DATA_HOME/rad` (normalmente `~/.local/share/rad`).
-**Ajustes → Respaldo → Exportar copia** guarda una copia en `~/RAD Backups`; las
-copias excluyen credenciales y programas de plugins. Cerrar el editor deja el deck
+**Ajustes → Copias → Exportar copia** guarda una copia en `~/RAD Backups`.
+Las copias excluyen credenciales y programas de plugins. Cerrar el editor deja el deck
 funcionando; **Salir de RAD** en el icono de la bandeja lo detiene todo.
 
 ## Compilar desde el código fuente

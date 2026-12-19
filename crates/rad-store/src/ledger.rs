@@ -40,12 +40,9 @@ pub(crate) fn insert(connection: &Connection, bindings: &[Binding]) -> Result<()
 pub(crate) fn read(connection: &Connection) -> Result<IdentityRegistry, StoreError> {
     let registry = read_legacy(connection)?;
     let counters = crate::counters::read(connection, registry.installation())?;
-    IdentityRegistry::from_records_with_counters(
-        registry.installation(),
-        registry.records(),
-        counters,
-    )
-    .map_err(|_| StoreError::Corrupt)
+    registry
+        .with_durable_counters(counters)
+        .map_err(|_| StoreError::Corrupt)
 }
 pub(crate) fn read_legacy(connection: &Connection) -> Result<IdentityRegistry, StoreError> {
     let (installation, count, hash): (Vec<u8>, i64, Vec<u8>) = connection.query_row(
