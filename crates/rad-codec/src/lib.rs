@@ -2,13 +2,9 @@ use rad_core::{configuration::*, identity, permissions};
 mod document;
 mod v1;
 mod v1_document;
-mod v2;
 mod v2_document;
-mod v3;
 mod v3_document;
-mod v4;
 mod v4_document;
-mod v5;
 mod v5_document;
 mod v6;
 mod v6_document;
@@ -77,10 +73,10 @@ pub fn decode_data(bytes: &[u8]) -> Result<ConfigurationData, CodecError> {
     let version = document_version(bytes)?;
     let mut doc: d::Document = match version {
         1 => v1::import(bytes)?,
-        2 => v2::import(bytes)?,
-        3 => v3::import(bytes)?,
-        4 => v4::import(bytes)?,
-        5 => v5::import(bytes)?,
+        2 => import_with_defaults::<v2_document::Document>(bytes)?,
+        3 => import_with_defaults::<v3_document::Document>(bytes)?,
+        4 => import_with_defaults::<v4_document::Document>(bytes)?,
+        5 => import_with_defaults::<v5_document::Document>(bytes)?,
         6 => v6::import(bytes)?,
         7 => serde_json::from_slice(bytes).map_err(|_| CodecError::InvalidDocument)?,
         _ => return Err(CodecError::UnsupportedVersion),
@@ -143,6 +139,17 @@ pub fn decode_data(bytes: &[u8]) -> Result<ConfigurationData, CodecError> {
             .collect::<Result<_, _>>()?,
     })
 }
+
+fn import_with_defaults<T>(bytes: &[u8]) -> Result<d::Document, CodecError>
+where
+    T: serde::de::DeserializeOwned + serde::Serialize,
+{
+    let old: T = serde_json::from_slice(bytes).map_err(|_| CodecError::InvalidDocument)?;
+    let mut value = serde_json::to_value(old).map_err(|_| CodecError::InvalidDocument)?;
+    value["version"] = serde_json::json!(7);
+    serde_json::from_value(value).map_err(|_| CodecError::InvalidDocument)
+}
+
 fn write_identity(v: identity::EntityIdentity) -> d::Identity {
     d::Identity {
         installation: v.installation().to_string(),
