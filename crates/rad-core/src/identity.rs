@@ -284,12 +284,17 @@ impl IdentityRegistry {
         records: impl IntoIterator<Item = IdentityRecord>,
         counters: IdentityCounters,
     ) -> Result<Self, IdentityError> {
-        let mut registry = Self::from_records(installation, records)?;
-        if !counters.contains(registry.counters) {
+        Self::from_records(installation, records)?.with_durable_counters(counters)
+    }
+    pub fn with_durable_counters(
+        mut self,
+        counters: IdentityCounters,
+    ) -> Result<Self, IdentityError> {
+        if !counters.contains(self.counters) {
             return Err(IdentityError::InvalidValue);
         }
-        registry.counters = counters;
-        Ok(registry)
+        self.counters = counters;
+        Ok(self)
     }
     pub fn reserve_counters(&mut self, counters: IdentityCounters) {
         self.counters.folders = self.counters.folders.max(counters.folders);
