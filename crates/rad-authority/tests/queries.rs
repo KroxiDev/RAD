@@ -57,11 +57,23 @@ fn child_override_visible_under_hidden_parent_and_hidden_get_is_not_found() {
         panic!("own C must reveal child")
     };
     assert_eq!(v.parent, None);
+    assert_eq!(v.parent_binding, None);
     assert_eq!(v.binding, child);
+    let automation = a.list(1, Origin::Automation, None, |_| 1).unwrap();
+    assert_eq!(automation.entries, vec![EntityView::Action(v)]);
+    assert!(automation.next.is_none());
     assert!(matches!(
         a.get(Origin::Editor, b.short()),
         Some(EntityView::Button(_))
     ));
+    let editor = a.list(1, Origin::Editor, None, |_| 1).unwrap();
+    assert_eq!(
+        editor.entries,
+        vec![
+            a.get(Origin::Editor, b.short()).unwrap(),
+            a.get(Origin::Editor, child.short()).unwrap(),
+        ]
+    );
 }
 #[test]
 fn result_filters_current_c_not_snapshot_e_and_child_does_not_require_parent_c() {
