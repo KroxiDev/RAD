@@ -1,4 +1,5 @@
 use super::*;
+use rad_api::AppearanceField;
 use rad_authority::{Cursor, QueryError};
 pub(super) fn read(
     a: &Authority,
@@ -47,23 +48,27 @@ pub(super) fn read(
                         return Err("cursor_expired");
                     };
                     let (button, source) = views::read_button(a, c, id)?;
-                    let v = views::appearance(a, &button, source);
+                    let view = views::appearance(a, &button, source);
                     let mut items = vec![
-                        json!({"name":"states","value":v.states}),
-                        json!({"name":"text","value":v.text}),
-                        json!({"name":"image","value":v.image}),
-                        json!({"name":"text_position","value":v.text_position}),
-                        json!({"name":"text_position_automatic","value":v.text_position_automatic}),
-                        json!({"name":"text_size","value":v.text_size}),
-                        json!({"name":"text_color","value":v.text_color}),
-                        json!({"name":"text_band","value":v.text_band}),
+                        AppearanceField::States(view.states),
+                        AppearanceField::Text(view.text),
+                        AppearanceField::Image(view.image),
+                        AppearanceField::TextPosition(view.text_position),
+                        AppearanceField::TextPositionAutomatic(view.text_position_automatic),
+                        AppearanceField::TextSize(view.text_size),
+                        AppearanceField::TextColor(view.text_color),
+                        AppearanceField::TextBand(view.text_band),
                     ];
-                    if let Some(icon) = v.native_icon {
-                        items.push(json!({"name":"native_icon","value":icon}));
+                    if let Some(icon) = view.native_icon {
+                        items.push(AppearanceField::NativeIcon(icon));
                     }
-                    Ok(
-                        json!({"visual_type":v.visual_type,"section":"appearance","items":items,"next_cursor":null,"view_revision":rev}),
-                    )
+                    Ok(json!(rad_api::AppearanceSection {
+                        section: rad_api::AppearanceSectionName::Appearance,
+                        items,
+                        next_cursor: None,
+                        view_revision: rev,
+                        visual_type: view.visual_type,
+                    }))
                 }
                 rad_api::Section::Actions => {
                     let page = a
