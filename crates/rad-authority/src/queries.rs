@@ -87,114 +87,130 @@ impl Authority {
         visibility: &Visibility<'_>,
         id: rad_core::identity::ShortId,
     ) -> Option<EntityView> {
-        let data = visibility.data;
-        for b in &data.buttons {
-            let permissions = b.permissions.resolve(data.global_permissions);
-            let busy = self.runs.keys().any(|id| {
-                self.engine
-                    .snapshot(*id)
-                    .is_some_and(|snapshot| snapshot.button().binding == b.binding)
-            });
-            let parent_visible = visibility.allows(permissions);
-            let action_view = |a: &rad_core::configuration::ActionData| {
-                let permissions = a.permissions.resolve(permissions);
-                if !visibility.allows(permissions) {
-                    return Visible::Restricted;
-                }
-                let kind = match &a.kind {
-                    rad_core::configuration::ActionKind::Launcher(_) => ActionType::Launcher,
-                    rad_core::configuration::ActionKind::External { type_key, .. } => {
-                        ActionType::External(type_key.clone())
-                    }
-                    rad_core::configuration::ActionKind::EnterFolder(_) => ActionType::EnterFolder,
-                    rad_core::configuration::ActionKind::Return => ActionType::Return,
-                    rad_core::configuration::ActionKind::Sleep => ActionType::Sleep,
-                    rad_core::configuration::ActionKind::Brightness(d) => {
-                        ActionType::Brightness(*d)
-                    }
-                    rad_core::configuration::ActionKind::Wait(_) => ActionType::Wait,
-                };
-                Visible::Visible(ActionView {
-                    parent_binding: parent_visible.then_some(b.binding),
-                    local_permissions: a.permissions,
-                    desktop_entry: match &a.kind {
-                        rad_core::configuration::ActionKind::Launcher(entry) => Some(entry.clone()),
-                        _ => None,
-                    },
-                    wait_ms: match a.kind {
-                        rad_core::configuration::ActionKind::Wait(wait) => {
-                            Some(wait.milliseconds())
-                        }
-                        _ => None,
-                    },
-                    destination: {
-                        let target = match a.kind {
-                            rad_core::configuration::ActionKind::EnterFolder(id) => Some(id),
-                            rad_core::configuration::ActionKind::Return => data
-                                .folders
-                                .iter()
-                                .find(|f| f.slots.contains(&Some(b.binding.identity())))
-                                .and_then(|f| f.parent),
-                            _ => None,
-                        };
-                        target
-                            .filter(|id| visibility.folders().contains(id))
-                            .and_then(|id| {
-                                data.folders
-                                    .iter()
-                                    .find(|f| f.binding.identity() == id)
-                                    .map(|f| f.binding)
-                            })
-                    },
-                    executor_installed: match &a.kind {
-                        rad_core::configuration::ActionKind::External { type_key, .. } => {
-                            self.installed.contains(type_key)
-                        }
-                        _ => true,
-                    },
-                    busy,
-                    binding: a.binding,
-                    parent: parent_visible.then_some(b.binding.identity()),
-                    kind,
-                    permissions,
-                })
-            };
-            if b.binding.short() == id {
-                return parent_visible.then(|| {
-                    EntityView::Button(ButtonView {
-                        folder: data
-                            .folders
-                            .iter()
-                            .find(|f| f.slots.contains(&Some(b.binding.identity())))
-                            .map(|f| f.binding),
-                        position: data
-                            .folders
-                            .iter()
-                            .find_map(|f| {
-                                f.slots
-                                    .iter()
-                                    .position(|id| *id == Some(b.binding.identity()))
-                            })
-                            .expect("validated button position"),
-                        local_permissions: b.permissions,
-                        busy,
-                        binding: b.binding,
-                        name: b.name.clone(),
-                        mode: b.mode,
-                        gesture: b.gesture,
-                        permissions,
-                        actions: b.actions.iter().map(action_view).collect(),
-                    })
-                });
+        for button in &visibility.data.buttons {
+            if button.binding.short() == id {
+                return self.project_entity(visibility, button, None);
             }
-            if let Some(a) = b.actions.iter().find(|a| a.binding.short() == id) {
-                return match action_view(a) {
-                    Visible::Visible(v) => Some(EntityView::Action(v)),
-                    Visible::Restricted => None,
-                };
+            if let Some(action) = button.actions.iter().find(|a| a.binding.short() == id) {
+                return self.project_entity(visibility, button, Some(action));
             }
         }
         None
+    }
+
+    fn entity_views(&self, visibility: &Visibility<'_>) -> impl Iterator<Item = EntityView> {
+        visibility.data.buttons.iter().flat_map(move |button| {
+            std::iter::once(None)
+                .chain(button.actions.iter().map(Some))
+                .filter_map(move |action| self.project_entity(visibility, button, action))
+        })
+    }
+
+    fn project_entity(
+        &self,
+        visibility: &Visibility<'_>,
+        b: &rad_core::configuration::ButtonData,
+        action: Option<&rad_core::configuration::ActionData>,
+    ) -> Option<EntityView> {
+        let data = visibility.data;
+        let permissions = b.permissions.resolve(data.global_permissions);
+        let busy = self.runs.keys().any(|id| {
+            self.engine
+                .snapshot(*id)
+                .is_some_and(|snapshot| snapshot.button().binding == b.binding)
+        });
+        let parent_visible = visibility.allows(permissions);
+        let action_view = |a: &rad_core::configuration::ActionData| {
+            let permissions = a.permissions.resolve(permissions);
+            if !visibility.allows(permissions) {
+                return Visible::Restricted;
+            }
+            let kind = match &a.kind {
+                rad_core::configuration::ActionKind::Launcher(_) => ActionType::Launcher,
+                rad_core::configuration::ActionKind::External { type_key, .. } => {
+                    ActionType::External(type_key.clone())
+                }
+                rad_core::configuration::ActionKind::EnterFolder(_) => ActionType::EnterFolder,
+                rad_core::configuration::ActionKind::Return => ActionType::Return,
+                rad_core::configuration::ActionKind::Sleep => ActionType::Sleep,
+                rad_core::configuration::ActionKind::Brightness(d) => ActionType::Brightness(*d),
+                rad_core::configuration::ActionKind::Wait(_) => ActionType::Wait,
+            };
+            Visible::Visible(ActionView {
+                parent_binding: parent_visible.then_some(b.binding),
+                local_permissions: a.permissions,
+                desktop_entry: match &a.kind {
+                    rad_core::configuration::ActionKind::Launcher(entry) => Some(entry.clone()),
+                    _ => None,
+                },
+                wait_ms: match a.kind {
+                    rad_core::configuration::ActionKind::Wait(wait) => Some(wait.milliseconds()),
+                    _ => None,
+                },
+                destination: {
+                    let target = match a.kind {
+                        rad_core::configuration::ActionKind::EnterFolder(id) => Some(id),
+                        rad_core::configuration::ActionKind::Return => data
+                            .folders
+                            .iter()
+                            .find(|f| f.slots.contains(&Some(b.binding.identity())))
+                            .and_then(|f| f.parent),
+                        _ => None,
+                    };
+                    target
+                        .filter(|id| visibility.folders().contains(id))
+                        .and_then(|id| {
+                            data.folders
+                                .iter()
+                                .find(|f| f.binding.identity() == id)
+                                .map(|f| f.binding)
+                        })
+                },
+                executor_installed: match &a.kind {
+                    rad_core::configuration::ActionKind::External { type_key, .. } => {
+                        self.installed.contains(type_key)
+                    }
+                    _ => true,
+                },
+                busy,
+                binding: a.binding,
+                parent: parent_visible.then_some(b.binding.identity()),
+                kind,
+                permissions,
+            })
+        };
+        if let Some(action) = action {
+            return match action_view(action) {
+                Visible::Visible(v) => Some(EntityView::Action(v)),
+                Visible::Restricted => None,
+            };
+        }
+        parent_visible.then(|| {
+            EntityView::Button(ButtonView {
+                folder: data
+                    .folders
+                    .iter()
+                    .find(|f| f.slots.contains(&Some(b.binding.identity())))
+                    .map(|f| f.binding),
+                position: data
+                    .folders
+                    .iter()
+                    .find_map(|f| {
+                        f.slots
+                            .iter()
+                            .position(|id| *id == Some(b.binding.identity()))
+                    })
+                    .expect("validated button position"),
+                local_permissions: b.permissions,
+                busy,
+                binding: b.binding,
+                name: b.name.clone(),
+                mode: b.mode,
+                gesture: b.gesture,
+                permissions,
+                actions: b.actions.iter().map(action_view).collect(),
+            })
+        })
     }
 }
 
@@ -276,15 +292,7 @@ impl Authority {
             storage: self.state,
         };
         let data = self.published.configuration().data();
-        let visible: Vec<_> = data
-            .buttons
-            .iter()
-            .flat_map(|b| {
-                std::iter::once(b.binding.short())
-                    .chain(b.actions.iter().map(|a| a.binding.short()))
-            })
-            .filter_map(|id| self.entity_view(&automation, id))
-            .collect();
+        let visible: Vec<_> = self.entity_views(&automation).collect();
         let appearance: Vec<_> = data
             .buttons
             .iter()
@@ -367,17 +375,8 @@ impl Authority {
         } else {
             0
         };
-        let data = self.published.configuration().data();
-        let mut source = data
-            .buttons
-            .iter()
-            .flat_map(|b| {
-                std::iter::once(b.binding.short())
-                    .chain(b.actions.iter().map(|a| a.binding.short()))
-            })
-            .filter_map(|id| self.get(origin, id))
-            .skip(offset)
-            .peekable();
+        let visibility = self.visibility(origin);
+        let mut source = self.entity_views(&visibility).skip(offset).peekable();
         let mut entries = vec![];
         let mut bytes = 0usize;
         while entries.len() < 32 {
