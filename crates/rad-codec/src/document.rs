@@ -157,7 +157,7 @@ pub(crate) struct Settings {
     pub long_press_threshold_ms: String,
 }
 
-fn unique_map<'de, D: serde::Deserializer<'de>, V: Deserialize<'de>>(
+pub(crate) fn unique_map<'de, D: serde::Deserializer<'de>, V: Deserialize<'de>>(
     d: D,
 ) -> Result<std::collections::BTreeMap<String, V>, D::Error> {
     struct Visitor<V>(std::marker::PhantomData<V>);

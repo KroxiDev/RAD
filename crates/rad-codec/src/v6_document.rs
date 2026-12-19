@@ -1,3 +1,4 @@
+use crate::document::unique_map;
 use serde::{Deserialize, Serialize};
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -148,31 +149,6 @@ pub(crate) struct Settings {
         skip_serializing_if = "is_default_long_threshold"
     )]
     pub long_press_threshold_ms: String,
-}
-
-fn unique_map<'de, D: serde::Deserializer<'de>, V: Deserialize<'de>>(
-    d: D,
-) -> Result<std::collections::BTreeMap<String, V>, D::Error> {
-    struct Visitor<V>(std::marker::PhantomData<V>);
-    impl<'de, V: Deserialize<'de>> serde::de::Visitor<'de> for Visitor<V> {
-        type Value = std::collections::BTreeMap<String, V>;
-        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            f.write_str("unique plugin settings")
-        }
-        fn visit_map<A: serde::de::MapAccess<'de>>(
-            self,
-            mut map: A,
-        ) -> Result<Self::Value, A::Error> {
-            let mut result = std::collections::BTreeMap::new();
-            while let Some((k, v)) = map.next_entry::<String, V>()? {
-                if result.insert(k, v).is_some() {
-                    return Err(serde::de::Error::custom("duplicate plugin"));
-                }
-            }
-            Ok(result)
-        }
-    }
-    d.deserialize_map(Visitor(std::marker::PhantomData))
 }
 
 #[derive(Serialize, Deserialize)]
