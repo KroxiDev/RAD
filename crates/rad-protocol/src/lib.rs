@@ -99,6 +99,9 @@ impl Protocol {
                     let data = rad_api::ResponseData::Inspector(self.inspector_view(a, c, id)?);
                     return Ok(self.immediate(c, data, vec![]));
                 }
+                R::Get { .. } | R::List { .. } | R::GetSection { .. } => {
+                    return Ok(self.immediate(c, queries::read(a, c, request)?, vec![]));
+                }
                 R::CredentialStatus { .. }
                 | R::CredentialReplace { .. }
                 | R::CredentialRemove { .. } => {
@@ -331,7 +334,6 @@ impl Protocol {
                 Ok(json!({"type":type_key,"items":items,"next_cursor":null}))
             }
             R::Result { execution_id } => execution::result(a, c, execution_id),
-            R::Get { .. } | R::List { .. } | R::GetSection { .. } => queries::read(a, c, request),
             R::Hello {} => Ok(hello_data(self.session, &self.operations(c.origin))),
             R::Status {} => {
                 let s = a.status(c.origin);
