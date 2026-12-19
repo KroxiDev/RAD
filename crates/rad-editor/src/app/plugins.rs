@@ -1500,18 +1500,13 @@ impl App {
     pub(super) fn plugin_face(
         &self,
         ui: &egui::Ui,
-        _look: &super::look::Look,
-        id: &str,
+        view: &crate::session::KeyView,
         rect: egui::Rect,
     ) -> bool {
-        let external = self
-            .board
-            .iter()
-            .flat_map(|b| &b.buttons)
-            .any(|b| b.entity["id"] == id && b.appearance["visual_type"].is_string());
-        if !external {
+        if !view.appearance["visual_type"].is_string() {
             return false;
         }
+        let id = view.entity["id"].as_str().unwrap_or("");
         let face = self.plugins.visuals.get(id);
         let settling = PENDING_FACE.saturating_sub(self.board_since.elapsed());
         if face.is_none() && !settling.is_zero() {
@@ -1533,21 +1528,10 @@ impl App {
                 (u16::from(c[2]) * u16::from(c[3]) / 255) as u8,
             );
         }
-        let custom = self
-            .board
-            .as_ref()
-            .and_then(|board| {
-                board
-                    .buttons
-                    .iter()
-                    .find(|button| button.entity["id"] == id)
-            })
-            .and_then(|button| {
-                custom_image(
-                    &button.appearance,
-                    face.and_then(|face| face.visual_state.as_deref()),
-                )
-            });
+        let custom = custom_image(
+            &view.appearance,
+            face.and_then(|face| face.visual_state.as_deref()),
+        );
         let custom_picture = custom.and_then(|key| self.pictures.get(key, ui.input(|i| i.time)));
         super::deck::paint_key(
             ui,

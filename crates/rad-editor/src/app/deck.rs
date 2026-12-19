@@ -201,7 +201,7 @@ impl App {
             .find(|b| b.entity["id"] == id)
     }
     fn key_face(&self, ui: &egui::Ui, look: &Look, view: &KeyView, rect: egui::Rect) {
-        if self.plugin_face(ui, look, view.entity["id"].as_str().unwrap_or(""), rect) {
+        if self.plugin_face(ui, view, rect) {
             return;
         }
         let style = super::text_style::from_view(&view.appearance);
