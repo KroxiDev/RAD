@@ -92,18 +92,12 @@ impl Protocol {
         let result = (|| -> Checked<Resolution> {
             match request {
                 R::Board { folder_id } => {
-                    return Ok(self.immediate(
-                        c,
-                        rad_api::ResponseData::Board(views::board(a, c, folder_id.as_deref())?),
-                        vec![],
-                    ));
+                    let board = self.board_view(a, c, folder_id.as_deref(), |_, _| Ok(None))?;
+                    return Ok(self.immediate(c, rad_api::ResponseData::Board(board), vec![]));
                 }
                 R::Inspector { id } => {
-                    return Ok(self.immediate(
-                        c,
-                        rad_api::ResponseData::Inspector(views::inspector(a, c, id)?),
-                        vec![],
-                    ));
+                    let data = rad_api::ResponseData::Inspector(self.inspector_view(a, c, id)?);
+                    return Ok(self.immediate(c, data, vec![]));
                 }
                 R::CredentialStatus { .. }
                 | R::CredentialReplace { .. }

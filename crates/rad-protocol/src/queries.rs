@@ -46,8 +46,8 @@ pub(super) fn read(
                     if cursor.is_some() {
                         return Err("cursor_expired");
                     };
-                    let button = views::read_button(a, c, id)?;
-                    let v = views::appearance(a, c, &button)?;
+                    let (button, source) = views::read_button(a, c, id)?;
+                    let v = views::appearance(a, &button, source);
                     let mut items = vec![
                         json!({"name":"states","value":v.states}),
                         json!({"name":"text","value":v.text}),

@@ -51,7 +51,10 @@ pub(crate) fn project(
             .and_then(|key| pictures.get(key));
         let external = matches!(view.visual, VisualView::External(_));
         let plugin = if external {
-            visuals.map(|v| v.resolved(actor, binding.short()))
+            visuals.map(|v| {
+                v.view(binding.short())
+                    .resolve(&view.appearance, Some(&button.name))
+            })
         } else {
             None
         };
