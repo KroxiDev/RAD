@@ -16,6 +16,8 @@ rad-client = { path = "../rad-client" }
 serde_json = "=1.0.154"
 image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg"] }
 eframe = { version = "=0.36.2", default-features = false, features = ["default_fonts", "glow", "wayland"], optional = true }
+
+[dev-dependencies]
 toml = { version = "=1.1.8", default-features = false, features = ["parse", "serde", "std"] }
 
 [features]

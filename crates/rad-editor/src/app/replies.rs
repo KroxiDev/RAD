@@ -37,7 +37,6 @@ impl App {
             let machine_failed = matches!(&event.result, Ok(Reply::MachineFailed(_)));
             self.finish_application_catalog(&event.result);
             ctx.request_repaint();
-            self.palette = event.palette;
             let connection_lost = self.connected && !event.connected;
             if matches!(&event.result, Ok(reply) if !matches!(reply, Reply::Connected)) {
                 self.worker_respawn.answered();
@@ -293,12 +292,9 @@ impl App {
                         self.board = Some(board);
                         if changed_folder {
                             self.pending_paste = None;
-                            self.abandon_appearance();
-                            self.app_picker.cancel();
-                            self.plugins.clear_form();
+                            self.clear_key_editor();
                             self.control.select(None);
                             self.selected_slot = None;
-                            self.inspection = None;
                         } else {
                             self.follow_selection();
                         }
@@ -454,6 +450,7 @@ impl App {
                         }
                         rad_client::response::Status::Applied => {
                             if matches!(operation.as_str(), "undo" | "redo") {
+                                self.key_panel = Default::default();
                                 self.draft.source = None;
                                 self.saved_draft = None;
                                 self.unknown_saves.clear();

@@ -12,49 +12,79 @@ pub(super) enum Pending {
 }
 
 impl App {
+    pub(super) fn deck_switch(&mut self, ui: &mut egui::Ui, look: &Look) {
+        let Some(settings) = self.machine else { return };
+        if !self.can_read_machine() || self.machine_pending == Some(Pending::Unresolved) {
+            return;
+        }
+        ui.add_enabled_ui(self.machine_pending.is_none(), |ui| {
+            if super::settings::layout::toggle(
+                ui,
+                look,
+                tr(self.es, "Use the Stream Deck with RAD"),
+                settings.use_stream_deck,
+            ) {
+                self.change_machine(Change::use_stream_deck(!settings.use_stream_deck));
+            }
+            if ui.available_width() > 250. {
+                ui.label(egui::RichText::new(tr(self.es, "Use with RAD")).color(look.sub));
+            }
+        });
+    }
     pub(super) fn machine_section(&mut self, ui: &mut egui::Ui, look: &Look) {
-        if !self.connected
-            || !self.recovery.is_normal()
+        use super::{
+            look::Icon,
+            settings::layout::{divider, row, toggle},
+        };
+        if !self.can_read_machine()
             || (self.machine.is_none() && self.machine_pending != Some(Pending::Unresolved))
         {
             return;
         }
-        ui.add_space(6.);
-        ui.label(look.section(tr(self.es, "This computer")));
+        divider(ui, look);
+        let title = tr(self.es, "Start RAD with the computer");
+        let icon = Some(Icon::Phosphor("power"));
         if self.machine_pending == Some(Pending::Unresolved) {
-            ui.label(tr(
-                self.es,
-                "Could not change whether RAD starts with the computer",
-            ));
-            if ui.button(tr(self.es, "Retry")).clicked() {
-                self.retry_machine(ui.ctx());
-            }
-            return;
-        }
-        let Some(settings) = self.machine else {
-            return;
-        };
-        let free = self.machine_pending.is_none();
-        let mut deck = settings.use_stream_deck;
-        let mut start = settings.start_with_session;
-        let changed_deck = ui
-            .add_enabled(
-                free,
-                egui::Checkbox::new(&mut deck, tr(self.es, "Use the Stream Deck with RAD")),
-            )
-            .changed();
-        let changed_start = ui
-            .add_enabled(
-                free,
-                egui::Checkbox::new(&mut start, tr(self.es, "Start RAD with the computer")),
-            )
-            .changed();
-        if changed_deck {
-            self.change_machine(Change::use_stream_deck(deck));
-        } else if changed_start {
-            self.change_machine(Change::start_with_session(start));
+            row(
+                ui,
+                look,
+                icon,
+                tr(
+                    self.es,
+                    "Could not change whether RAD starts with the computer",
+                ),
+                "",
+                120.,
+                |ui| {
+                    if ui.button(tr(self.es, "Retry")).clicked() {
+                        self.retry_machine(ui.ctx());
+                    }
+                },
+            );
+        } else if let Some(settings) = self.machine {
+            row(
+                ui,
+                look,
+                icon,
+                title,
+                tr(
+                    self.es,
+                    "RAD will appear in the system tray when you sign in.",
+                ),
+                39.,
+                |ui| {
+                    ui.add_enabled_ui(self.machine_pending.is_none(), |ui| {
+                        if toggle(ui, look, title, settings.start_with_session) {
+                            self.change_machine(Change::start_with_session(
+                                !settings.start_with_session,
+                            ));
+                        }
+                    });
+                },
+            );
         }
     }
+
     fn change_machine(&mut self, change: Change) {
         if self.machine_pending.is_some() {
             return;
@@ -215,7 +245,7 @@ mod tests {
     }
     fn app(enabled: Arc<AtomicBool>) -> App {
         let root = std::env::temp_dir().join(format!("rad-machine-test-{}", std::process::id()));
-        let mut app = App::with_preferences_path(root.clone(), root.join("theme"), None);
+        let mut app = App::with_preferences_path(root.clone(), None);
         app.connected = true;
         app.machine = Some(settings(false));
         app.service_worker = Some(Worker::spawn(move |job| {

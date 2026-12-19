@@ -1,4 +1,10 @@
-use super::{App, look::Look, tr};
+use super::{
+    App,
+    actions::search_box,
+    inspector::{padding, title_bar},
+    look::{Icon, Look, icon_button, single_line},
+    tr,
+};
 use crate::{
     icon_library::{Choice, ENTRIES, GROUPS, Rendered, Renderer, SCALE_STEP, SCALES},
     preferences::Language,
@@ -30,6 +36,7 @@ pub(super) struct Library {
     pub open: bool,
     owner: String,
     query: String,
+    group: Option<&'static str>,
     scroll_query: Option<String>,
     choice: Option<Choice>,
     recalled: Option<Choice>,
@@ -72,6 +79,7 @@ impl Library {
         if !self.open {
             self.before = self.prepared.clone();
             self.query.clear();
+            self.group = None;
             self.scroll_query = None;
             self.open = true;
             if self.choice.is_none()
@@ -251,193 +259,217 @@ impl Library {
             }
         }
     }
-    fn panel(
+    fn header(&mut self, ui: &mut egui::Ui, look: &Look, language: Language) {
+        title_bar(ui, |ui| {
+            look.heading(ui, tr(language, "Icon library"), 18.);
+            ui.label(look.muted_text("Phosphor").size(12.));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if icon_button(ui, look, Icon::Close, tr(language, "Back to key (Esc)")).clicked() {
+                    self.cancel();
+                }
+            });
+        });
+        search_box(
+            ui,
+            look,
+            &mut self.query,
+            tr(language, "Search icons…"),
+            tr(language, "Clear search"),
+        );
+        let before = self.group;
+        let all = tr(language, "All groups");
+        egui::ComboBox::from_id_salt("icon-group")
+            .width(ui.available_width())
+            .selected_text(self.group.map(|id| tr(language, id)).unwrap_or(all))
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut self.group, None, all);
+                for &id in GROUPS {
+                    ui.selectable_value(&mut self.group, Some(id), tr(language, id));
+                }
+            })
+            .response
+            .on_hover_text(tr(language, "Icon group"));
+        if before != self.group {
+            self.scroll_query = None;
+        }
+    }
+    fn controls(&mut self, ui: &mut egui::Ui, look: &Look, language: Language) {
+        if let Some(mut choice) = self.choice {
+            let default = Choice::default();
+            color_row(
+                ui,
+                look,
+                language,
+                "Icon color",
+                &mut choice.foreground,
+                default.foreground,
+            );
+            color_row(
+                ui,
+                look,
+                language,
+                "Background",
+                &mut choice.background,
+                default.foreground,
+            );
+            ui.horizontal(|ui| {
+                ui.label(look.muted_text(tr(language, "Size")));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().slider_width = 138.;
+                    ui.add(
+                        egui::Slider::new(&mut choice.scale, SCALES)
+                            .step_by(f64::from(SCALE_STEP))
+                            .suffix("%"),
+                    );
+                });
+            });
+            self.choose(choice);
+        }
+        if let Some(error) = self.error.clone() {
+            ui.colored_label(look.warn, tr(language, "Could not draw the icon"));
+            ui.collapsing(tr(language, "View details"), |ui| {
+                ui.label(error);
+            });
+            if ui.button(tr(language, "Try again")).clicked() {
+                self.failed = false;
+                self.error = None;
+                self.bad_thumbnails.clear();
+                self.invalidate();
+            }
+        }
+    }
+
+    fn buttons(
         &mut self,
         ui: &mut egui::Ui,
         look: &Look,
         language: Language,
         can_save: bool,
     ) -> bool {
-        ui.heading(tr(language, "Icon library"));
-        ui.label(look.muted_text("Phosphor"));
-        ui.add_space(4.);
-        // The clear button is placed first, from the right, and the field takes exactly what
-        // is left: a row wider than the column would make egui widen it on every frame.
-        ui.horizontal(|ui| {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui
-                    .add_enabled(!self.query.is_empty(), egui::Button::new("×"))
-                    .on_hover_text(tr(language, "Clear search"))
-                    .clicked()
-                {
-                    self.query.clear();
-                }
-                let width = ui.available_width();
-                ui.add(
-                    look.field(&mut self.query, tr(language, "Search icons…"))
-                        .desired_width(width),
-                );
-            });
-        });
         let mut save = false;
-        let pending = self.pending_save.is_some();
-        egui::Panel::bottom("icon-library-controls")
-            .frame(egui::Frame::NONE)
-            .show(ui, |ui| {
-                ui.separator();
-                let mut choice = self.choice.unwrap_or_default();
-                ui.add_enabled_ui(self.choice.is_some() && !pending, |ui| {
-                    let previous = choice;
-                    color_row(
-                        ui,
-                        look,
-                        language,
-                        "Icon color",
-                        &mut choice.foreground,
-                        [235, 237, 240],
-                    );
-                    color_row(
-                        ui,
-                        look,
-                        language,
-                        "Background",
-                        &mut choice.background,
-                        [235, 237, 240],
-                    );
-                    ui.label(look.muted_text(tr(language, "Size")));
-                    ui.add(
-                        egui::Slider::new(&mut choice.scale, SCALES)
-                            .step_by(f64::from(SCALE_STEP))
-                            .suffix("%"),
-                    );
-                    if choice != previous {
-                        self.choose(choice);
-                    }
-                });
-                if let Some(choice) = self.choice {
-                    ui.label(look.muted_text(tr(language, ENTRIES[choice.icon].label)));
-                } else {
-                    ui.label(look.muted_text(tr(language, "Choose an icon")));
-                }
-                if let Some(error) = self.error.clone() {
-                    ui.colored_label(look.warn, tr(language, "Could not draw the icon"));
-                    ui.collapsing(tr(language, "View details"), |ui| {
-                        ui.label(error);
-                    });
-                    if ui.button(tr(language, "Try again")).clicked() {
-                        self.failed = false;
-                        self.error = None;
-                        self.bad_thumbnails.clear();
-                        self.invalidate();
-                    }
-                }
-                ui.add_space(4.);
-                ui.horizontal(|ui| {
-                    if ui
-                        .add_enabled(!pending, egui::Button::new(tr(language, "Cancel")))
-                        .clicked()
-                    {
-                        self.cancel();
-                    }
-                    let changed = self.choice != self.recalled;
+        ui.allocate_ui_with_layout(
+            egui::vec2(ui.available_width(), 50.),
+            egui::Layout::right_to_left(egui::Align::Center),
+            |ui| {
+                if self.choice != self.recalled && self.choice.is_some() {
                     save = ui
                         .add_enabled(
-                            can_save && changed && self.ready(),
-                            look.primary(tr(language, "Save")),
+                            can_save && self.ready(),
+                            look.primary(tr(language, "Save"))
+                                .min_size(egui::vec2(0., 36.)),
                         )
                         .clicked();
-                    if pending || (self.choice.is_some() && !self.ready() && self.error.is_none()) {
-                        ui.spinner();
-                    }
-                });
-            });
+                }
+                if ui
+                    .add_enabled(
+                        !self.pending(),
+                        egui::Button::new(tr(language, "Cancel")).frame_when_inactive(false),
+                    )
+                    .clicked()
+                {
+                    self.cancel();
+                }
+                if self.pending()
+                    || (self.choice.is_some() && !self.ready() && self.error.is_none())
+                {
+                    ui.spinner();
+                }
+            },
+        );
+        save
+    }
+
+    fn grid(&mut self, ui: &mut egui::Ui, look: &Look, language: Language, height: f32) {
+        let pending = self.pending();
         self.wanted_thumbnails.clear();
-        let mut found = false;
         let mut scroll = egui::ScrollArea::vertical()
             .id_salt("icon-library-grid")
-            .auto_shrink(false);
+            .auto_shrink(false)
+            .max_height(height)
+            .min_scrolled_height(32.);
         if self.scroll_query.as_deref() != Some(self.query.as_str()) {
             self.scroll_query = Some(self.query.clone());
             scroll = scroll.vertical_scroll_offset(0.);
         }
         scroll.show(ui, |ui| {
-            let columns = ((ui.available_width() + 8.) / 56.).floor().max(1.) as usize;
+            let columns = ((ui.available_width() + 8.) / 52.).floor().max(1.) as usize;
             let tile = ((ui.available_width() - (columns - 1) as f32 * 8.) / columns as f32)
                 .clamp(36., 64.);
-            for group in GROUPS {
-                let matching: Vec<_> = ENTRIES
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, e)| e.group == *group && e.matches(&self.query))
-                    .collect();
-                if matching.is_empty() {
-                    continue;
-                }
-                found = true;
-                ui.add_space(8.);
-                ui.label(look.section(tr(language, group)));
-                egui::Grid::new(("icon-group", group))
-                    .spacing([8., 8.])
-                    .show(ui, |ui| {
-                        for (position, (id, entry)) in matching.iter().enumerate() {
-                            let selected = self.choice.is_some_and(|c| c.icon == *id);
-                            let (rect, response) = ui
-                                .allocate_exact_size(egui::Vec2::splat(tile), egui::Sense::click());
-                            let name = tr(language, entry.label);
-                            response.widget_info(|| {
-                                egui::WidgetInfo::selected(
-                                    egui::WidgetType::Button,
-                                    !pending,
-                                    selected,
-                                    name,
-                                )
-                            });
-                            if ui.is_rect_visible(rect) {
-                                self.wanted_thumbnails.insert(*id);
-                                let choice = self.choice.unwrap_or_default();
-                                ui.painter().rect_filled(rect, 6., rgb(choice.background));
-                                ui.painter().rect_stroke(
-                                    rect,
-                                    6.,
-                                    Stroke::new(
-                                        if selected { 2. } else { 1. },
-                                        if selected {
-                                            look.accent
-                                        } else if response.hovered() {
-                                            look.muted
-                                        } else {
-                                            look.line
-                                        },
-                                    ),
-                                    StrokeKind::Inside,
-                                );
-                                if let Some(texture) = self.thumbnails.get(id) {
-                                    egui::Image::new((texture.id(), rect.size()))
-                                        .tint(rgb(choice.foreground))
-                                        .paint_at(ui, rect.shrink(3.));
-                                } else {
-                                    ui.painter().circle_filled(rect.center(), 2., look.muted);
-                                }
-                            }
-                            if selected && self.reveal {
-                                response.scroll_to_me(Some(egui::Align::Center));
-                                self.reveal = false;
-                            }
-                            if response.on_hover_text(name).clicked() && !pending {
-                                self.choose(Choice {
-                                    icon: *id,
-                                    ..self.choice.unwrap_or_default()
-                                });
-                            }
-                            if (position + 1) % columns == 0 {
-                                ui.end_row();
+            let matching: Vec<_> = ENTRIES
+                .iter()
+                .enumerate()
+                .filter(|(_, entry)| {
+                    self.group.is_none_or(|g| entry.group == g) && entry.matches(&self.query)
+                })
+                .collect();
+            if matching.is_empty() {
+                ui.label(look.muted_text(tr(language, "No matching icons")));
+                return;
+            }
+            egui::Grid::new("icon-tiles")
+                .spacing([8., 8.])
+                .show(ui, |ui| {
+                    for (position, (id, entry)) in matching.iter().enumerate() {
+                        let selected = self.choice.is_some_and(|c| c.icon == *id);
+                        let (rect, response) =
+                            ui.allocate_exact_size(egui::Vec2::splat(tile), egui::Sense::click());
+                        let name = tr(language, entry.label);
+                        response.widget_info(|| {
+                            egui::WidgetInfo::selected(
+                                egui::WidgetType::Button,
+                                !pending,
+                                selected,
+                                name,
+                            )
+                        });
+                        if ui.is_rect_visible(rect) {
+                            self.wanted_thumbnails.insert(*id);
+                            let choice = self.choice.unwrap_or_default();
+                            ui.painter().rect_filled(rect, 6., rgb(choice.background));
+                            ui.painter().rect_stroke(
+                                rect,
+                                6.,
+                                Stroke::new(
+                                    if selected { 2. } else { 1. },
+                                    if selected {
+                                        look.accent
+                                    } else if response.hovered() {
+                                        look.muted
+                                    } else {
+                                        look.line
+                                    },
+                                ),
+                                StrokeKind::Inside,
+                            );
+                            if let Some(texture) = self.thumbnails.get(id) {
+                                egui::Image::new((texture.id(), rect.size()))
+                                    .tint(rgb(choice.foreground))
+                                    .paint_at(
+                                        ui,
+                                        egui::Rect::from_center_size(
+                                            rect.center(),
+                                            egui::Vec2::splat(28.),
+                                        ),
+                                    );
+                            } else {
+                                ui.painter().circle_filled(rect.center(), 2., look.muted);
                             }
                         }
-                    });
-            }
-            if !found {
-                ui.label(look.muted_text(tr(language, "No matching icons")));
-            }
+                        if selected && self.reveal {
+                            response.scroll_to_me(Some(egui::Align::Center));
+                            self.reveal = false;
+                        }
+                        if response.on_hover_text(name).clicked() && !pending {
+                            self.choose(Choice {
+                                icon: *id,
+                                ..self.choice.unwrap_or_default()
+                            });
+                        }
+                        if (position + 1) % columns == 0 {
+                            ui.end_row();
+                        }
+                    }
+                });
         });
         if !self.failed
             && (self
@@ -450,7 +482,6 @@ impl Library {
         {
             ui.ctx().request_repaint();
         }
-        save
     }
 }
 fn texture(ctx: &egui::Context, name: &str, pixels: Pixels) -> egui::TextureHandle {
@@ -471,47 +502,58 @@ pub(super) fn color_row(
     color: &mut [u8; 3],
     first: [u8; 3],
 ) {
-    const SWATCHES: [[u8; 3]; 6] = [
-        [235, 237, 240],
+    let swatches = [
+        first,
+        [139, 207, 255],
+        [119, 226, 188],
+        [255, 213, 129],
+        [255, 148, 109],
+        [255, 118, 126],
+        [32, 35, 41],
         [24, 26, 31],
-        [74, 117, 161],
-        [61, 128, 112],
-        [179, 139, 71],
-        [155, 98, 110],
     ];
     ui.push_id(label, |ui| {
-        ui.label(look.muted_text(tr(language, label)));
         ui.horizontal(|ui| {
-            for (index, swatch) in SWATCHES.into_iter().enumerate() {
-                let value = if index == 0 { first } else { swatch };
-                let text = format!("#{:02X}{:02X}{:02X}", value[0], value[1], value[2]);
-                let response = ui.add(
-                    egui::Button::new(" ")
-                        .min_size(egui::vec2(20., 22.))
-                        .fill(rgb(value))
-                        .stroke(Stroke::new(
-                            if *color == value { 2. } else { 1. },
-                            if *color == value {
-                                look.accent
-                            } else {
-                                look.line
-                            },
-                        )),
-                );
-                response.widget_info(|| {
-                    egui::WidgetInfo::selected(
-                        egui::WidgetType::Button,
-                        ui.is_enabled(),
-                        *color == value,
-                        &text,
-                    )
-                });
-                if response.on_hover_text(text).clicked() {
-                    *color = value;
+            ui.label(look.muted_text(tr(language, label)));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.spacing_mut().interact_size = egui::Vec2::splat(22.);
+                ui.spacing_mut().item_spacing.x = 4.;
+                ui.color_edit_button_srgb(color)
+                    .on_hover_text(tr(language, "Custom color"));
+                for value in swatches.into_iter().rev() {
+                    let text = format!("#{:02X}{:02X}{:02X}", value[0], value[1], value[2]);
+                    let (rect, response) =
+                        ui.allocate_exact_size(egui::Vec2::splat(19.), egui::Sense::click());
+                    let center = rect.center();
+                    ui.painter()
+                        .circle(center, 8., rgb(value), egui::Stroke::new(1., look.border));
+                    if *color == value || response.hovered() || response.has_focus() {
+                        ui.painter().circle_stroke(
+                            center,
+                            10.,
+                            egui::Stroke::new(
+                                1.,
+                                if *color == value {
+                                    look.text
+                                } else {
+                                    look.muted
+                                },
+                            ),
+                        );
+                    }
+                    response.widget_info(|| {
+                        egui::WidgetInfo::selected(
+                            egui::WidgetType::Button,
+                            ui.is_enabled(),
+                            *color == value,
+                            &text,
+                        )
+                    });
+                    if response.on_hover_text(text).clicked() {
+                        *color = value;
+                    }
                 }
-            }
-            ui.color_edit_button_srgb(color)
-                .on_hover_text(tr(language, "Custom color"));
+            });
         });
     });
 }
@@ -681,6 +723,7 @@ impl App {
         {
             self.icon_library.reset();
         }
+        fresh.retain_permissions(&self.draft);
         self.draft = fresh;
         self.inspection = Some(view);
         self.inspect_needed = false;
@@ -692,9 +735,71 @@ impl App {
                 .inspection
                 .as_ref()
                 .is_some_and(|view| view.button["id"].as_str() == Some(self.draft.id.as_str()));
-        if self.icon_library.panel(ui, look, self.es, can_save) {
-            self.save();
-        }
+        let pad = padding(ui);
+        egui::Frame::new()
+            .inner_margin(egui::Margin::symmetric(pad, 0))
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 8.;
+                ui.add_enabled_ui(!self.icon_library.pending(), |ui| {
+                    self.icon_library.header(ui, look, self.es);
+                });
+                let height = ui.available_height();
+                let preview = if height < 330. { 46. } else { 60. };
+                let swatches = if self.icon_library.choice.is_some() {
+                    100.
+                } else {
+                    0.
+                };
+                let grid = (height - preview - swatches - 94.).max(54.);
+                self.icon_library.grid(ui, look, self.es, grid);
+                ui.separator();
+                egui::ScrollArea::vertical()
+                    .id_salt("icon-library-controls")
+                    .auto_shrink(false)
+                    .min_scrolled_height(24.)
+                    .max_height((ui.available_height() - 58.).max(24.))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            let (rect, _) = ui.allocate_exact_size(
+                                egui::Vec2::splat(preview),
+                                egui::Sense::hover(),
+                            );
+                            self.paint_preview(ui, look, &self.draft.id, rect);
+                            ui.vertical(|ui| {
+                                let name = if self.draft.name.is_empty() {
+                                    tr(self.es, "Key")
+                                } else {
+                                    &self.draft.name
+                                };
+                                look.heading_label(
+                                    ui,
+                                    single_line(
+                                        ui.painter(),
+                                        name,
+                                        ui.available_width(),
+                                        15.,
+                                        look.text,
+                                    ),
+                                );
+                                let label = self
+                                    .icon_library
+                                    .choice
+                                    .map(|c| ENTRIES[c.icon].label)
+                                    .unwrap_or("Choose an icon");
+                                ui.add(
+                                    egui::Label::new(look.muted_text(tr(self.es, label)))
+                                        .truncate(),
+                                );
+                            });
+                        });
+                        ui.add_enabled_ui(!self.icon_library.pending(), |ui| {
+                            self.icon_library.controls(ui, look, self.es);
+                        });
+                    });
+                if self.icon_library.buttons(ui, look, self.es, can_save) {
+                    self.save();
+                }
+            });
     }
     pub(super) fn icon_saved(
         &mut self,
@@ -746,7 +851,7 @@ mod tests {
     use serde_json::{Value, json};
     fn app() -> App {
         let root = std::env::temp_dir().join(format!("rad-icons-test-{}", std::process::id()));
-        let mut app = App::with_preferences_path(root.clone(), root.join("theme"), None);
+        let mut app = App::with_preferences_path(root.clone(), None);
         app.adopt_inspection(crate::session::Inspection {
             button: json!({"id":"b7","view_revision":"1","fields":{"name":"Volume","mode":"sequential","gesture":"press"}}),
             appearance: json!({"text":"","image":null,"text_position":"bottom"}), actions: vec![],
@@ -948,7 +1053,6 @@ mod tests {
                 background: false,
                 connected: true,
                 transfer_job: false,
-                palette: Default::default(),
                 result,
             }
         });
@@ -1041,7 +1145,6 @@ mod tests {
                 background: false,
                 transfer_job: false,
                 connected: true,
-                palette: Default::default(),
                 result: Ok(crate::native::Reply::Theme),
             }
         });
@@ -1281,7 +1384,6 @@ mod tests {
                 background: false,
                 transfer_job: false,
                 connected: true,
-                palette: Default::default(),
                 result: Ok(crate::native::Reply::Theme),
             }
         });

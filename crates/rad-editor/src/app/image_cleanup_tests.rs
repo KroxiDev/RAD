@@ -100,8 +100,8 @@ fn native_cleanup_busy_keeps_token_and_allows_a_read_before_retrying_only_drop()
             }
         });
         let ctx = egui::Context::default();
-        let mut app = App::with_preferences_path(root.join("unused"), root.join("theme"), None);
-        app.worker = native::start(root.clone(), root.join("theme"));
+        let mut app = App::with_preferences_path(root.join("unused"), None);
+        app.worker = native::start(root.clone());
         app.worker.submit(Job::Connect).unwrap();
         while app.worker.busy() {
             let _ = app.pump_replies(&ctx);
@@ -247,9 +247,9 @@ fn terminal_cleanup_closes_only_its_socket_invalidates_prepared_images_and_recon
             }
         });
         let ctx = egui::Context::default();
-        let mut app = App::with_preferences_path(root.join("unused"), root.join("theme"), None);
+        let mut app = App::with_preferences_path(root.join("unused"), None);
         app.es = crate::preferences::Language::En;
-        app.worker = native::start(root.clone(), root.join("theme"));
+        app.worker = native::start(root.clone());
         app.worker.submit(Job::Connect).unwrap();
         while app.worker.busy() {
             let _ = app.pump_replies(&ctx);
@@ -309,7 +309,6 @@ fn terminal_cleanup_closes_only_its_socket_invalidates_prepared_images_and_recon
                 background: false,
                 connected: true,
                 transfer_job: false,
-                palette: Palette::default(),
                 result: Ok(Reply::Theme),
             }
         });
@@ -341,7 +340,7 @@ fn cleanup_backoff_requests_an_egui_deadline_and_progresses_without_polling() {
     ctx.set_request_repaint_callback(move |request| {
         let _ = wake.send(request.delay);
     });
-    let mut app = App::with_preferences_path("unused".into(), "unused-theme".into(), None);
+    let mut app = App::with_preferences_path("unused".into(), None);
     app.connected = true;
     app.force = false;
     app.styled = Some(app.palette.clone());
@@ -359,7 +358,6 @@ fn cleanup_backoff_requests_an_egui_deadline_and_progresses_without_polling() {
             background: false,
             connected: true,
             transfer_job: false,
-            palette: Palette::default(),
             result: Ok(Reply::Theme),
         }
     });

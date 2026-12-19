@@ -38,8 +38,8 @@ impl ApplicationPicker {
     pub(super) fn cancel(&mut self) {
         self.placement = None;
     }
-    pub(super) fn adds_to(&self, id: &str) -> bool {
-        matches!(&self.placement, Some(Placement::Button(button)) if button == id)
+    pub(super) fn open(&self) -> bool {
+        self.placement.is_some()
     }
 }
 
@@ -180,43 +180,48 @@ impl App {
         let Some(placement) = self.app_picker.placement.clone() else {
             return false;
         };
-        look.card().show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(tr(self.es, "Open App"));
-                if let Some(entry) = self.application_choice(ui, look, "new-application", "") {
-                    let sent = match &placement {
-                        Placement::Button(button) => self.add_application(button, &entry),
-                        Placement::EmptySlot { folder, position } => {
-                            if self.folder().as_deref() != Some(folder.as_str())
-                                || self.slot_id(*position).is_some()
-                            {
-                                self.app_picker.cancel();
-                                self.warn(tr(
-                                    self.es,
-                                    "State refreshed — check your change before trying again",
-                                ));
-                                false
-                            } else {
-                                self.create_action_button(
-                                    folder.clone(),
-                                    *position,
-                                    &NewAction::Launcher(entry),
-                                )
-                            }
+        ui.vertical(|ui| {
+            ui.heading(tr(self.es, "Open App"));
+            if let Some(entry) = self.application_choice(ui, look, "new-application", "") {
+                let sent = match &placement {
+                    Placement::Button(button) => self.add_application(button, &entry),
+                    Placement::EmptySlot { folder, position } => {
+                        if self.folder().as_deref() != Some(folder.as_str())
+                            || self.slot_id(*position).is_some()
+                        {
+                            self.app_picker.cancel();
+                            self.warn(tr(
+                                self.es,
+                                "State refreshed — check your change before trying again",
+                            ));
+                            false
+                        } else {
+                            self.create_action_button(
+                                folder.clone(),
+                                *position,
+                                &NewAction::Launcher(entry),
+                            )
                         }
-                    };
-                    if sent {
-                        self.app_picker.cancel();
                     }
-                }
-                if ui.button(tr(self.es, "Cancel")).clicked() {
+                };
+                if sent {
                     self.app_picker.cancel();
                 }
-            });
+            }
+            if ui.button(tr(self.es, "Cancel")).clicked() {
+                self.app_picker.cancel();
+            }
         });
         true
     }
 
+    pub(super) fn application_label(&self, current: &str) -> String {
+        self.app_picker
+            .names
+            .get(current)
+            .cloned()
+            .unwrap_or_else(|| current.trim_end_matches(".desktop").to_owned())
+    }
     pub(super) fn application_choice(
         &mut self,
         ui: &mut egui::Ui,
@@ -227,16 +232,13 @@ impl App {
         let shown = if current.is_empty() {
             tr(self.es, "Choose application").to_owned()
         } else {
-            self.app_picker
-                .names
-                .get(current)
-                .cloned()
-                .unwrap_or_else(|| current.trim_end_matches(".desktop").to_owned())
+            self.application_label(current)
         };
         let mut chosen = None;
         egui::ComboBox::from_id_salt(("application", id))
             .selected_text(shown)
-            .width(220.)
+            .width(ui.available_width().min(310.))
+            .truncate()
             .height(240.)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .show_ui(ui, |ui| {

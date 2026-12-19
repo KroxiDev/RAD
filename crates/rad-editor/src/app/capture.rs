@@ -23,7 +23,7 @@ fn editor() {
     let runtime = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").expect("XDG_RUNTIME_DIR"));
     let out = PathBuf::from(std::env::var_os("RAD_CAPTURE_DIR").expect("RAD_CAPTURE_DIR"));
     let keys = seed(&runtime);
-    let mut app = App::with_preferences_path(runtime.clone(), runtime.join("no-theme"), None);
+    let mut app = App::with_preferences_path(runtime.clone(), None);
     let mut camera = Camera::default();
 
     camera.settle(&mut app, |app| {

@@ -235,6 +235,19 @@ impl CatalogEntry {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PluginTexts(Option<std::sync::Arc<rad_plugin_contract::Manifest>>);
 impl PluginTexts {
+    pub(crate) fn credential_slots(&self, plugin: &str) -> Vec<String> {
+        self.0
+            .as_ref()
+            .filter(|manifest| manifest.id == plugin)
+            .map(|manifest| {
+                manifest
+                    .credential_slots()
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
     fn action_definition(&self, key: &str) -> Option<&Definition> {
         let (plugin, action) = key.split_once(':')?;
         self.0
@@ -836,6 +849,21 @@ mod binding_tests {
         assert_eq!(form.definition.visual.as_deref(), Some("microphone"));
         form.dirty = form.definition.visual.is_some();
         assert!(form.publish().unwrap().is_some());
+    }
+    #[test]
+    fn credential_slots_are_unique_and_belong_to_the_requested_plugin() {
+        let manifest = Document::new(include_bytes!("../../../plugins/obs/manifest.json"))
+            .unwrap()
+            .manifest(1, "x86_64-unknown-linux-gnu")
+            .unwrap();
+        let texts = PluginTexts(Some(std::sync::Arc::new(manifest)));
+        assert_eq!(texts.credential_slots("org.rad.obs"), ["password"]);
+        assert!(texts.credential_slots("other.plugin").is_empty());
+        assert!(
+            PluginTexts::default()
+                .credential_slots("org.rad.obs")
+                .is_empty()
+        );
     }
     #[test]
     fn action_binding_copies_only_visual_fields_from_its_own_plugin() {

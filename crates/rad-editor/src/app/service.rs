@@ -198,7 +198,7 @@ mod tests {
             units.join("default.target.wants").join(UNIT),
         )
         .unwrap();
-        let mut app = App::with_preferences_path(root.clone(), root.join("theme"), None);
+        let mut app = App::with_preferences_path(root.clone(), None);
         app.connected = true;
         app.service_worker = Some(crate::service::worker(Ok(Service::new(
             MigrationFails,

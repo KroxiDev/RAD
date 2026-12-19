@@ -1,4 +1,9 @@
-use super::{App, look::Look};
+use super::{
+    App,
+    look::{Icon, Look},
+    settings::layout,
+    tr,
+};
 use eframe::egui;
 impl App {
     pub fn open_update_result(&mut self) {
@@ -7,15 +12,9 @@ impl App {
     }
     pub(super) fn update_drafts(&self) -> bool {
         self.unsaved()
-            || (!self.status["settings"].is_null() && self.settings != self.status["settings"])
-            || (!self.status["global_permissions"].is_null()
-                && self.global_permissions
-                    != serde_json::json!({"own":self.status["global_permissions"]}))
-            || self
-                .plugins
-                .form
-                .as_ref()
-                .is_some_and(|(_, loaded)| loaded.form.as_ref().is_some_and(|form| form.dirty))
+            || self.general_unapplied()
+            || self.permissions_unapplied()
+            || self.plugins.form_edited()
             || self.credentials.editing()
     }
     pub(super) fn update_pending(&self) -> bool {
@@ -36,29 +35,43 @@ impl App {
     }
     fn resolve_update_drafts(&mut self) {
         self.updates.cancel_confirmation();
-        if !self.status["settings"].is_null() && self.settings != self.status["settings"] {
+        if self.general_unapplied() {
             self.open_settings(crate::screens::Section::General);
-        } else if self
-            .plugins
-            .form
-            .as_ref()
-            .is_some_and(|(target, _)| matches!(target, crate::plugins::FormTarget::Settings(_)))
-            || self.plugins.dependency_credentials.is_some()
-        {
+        } else if self.plugin_settings_unapplied() {
             self.open_settings(crate::screens::Section::Plugins);
-        } else if !self.status["global_permissions"].is_null()
-            && self.global_permissions
-                != serde_json::json!({"own":self.status["global_permissions"]})
-        {
+        } else if self.permissions_unapplied() {
             self.open_settings(crate::screens::Section::Automation);
         } else {
             self.leave_settings();
         }
     }
     pub(super) fn updates_view(&mut self, ui: &mut egui::Ui, look: &Look) {
-        use super::tr;
         use crate::updates::{Installation, Verification};
-        ui.label(look.section(tr(self.es, "Updates")));
+        let rad = tr(self.es, "RAD");
+        let installed = rad_update::current_release().map_or_else(
+            |_| rad.to_owned(),
+            |release| format!("{rad} {}-{}", release.version, release.pkgrel),
+        );
+        layout::card(ui, look, |ui| {
+            layout::row(
+                ui,
+                look,
+                Some(Icon::Apps),
+                &installed,
+                tr(self.es, "Installed version"),
+                220.,
+                |ui| {
+                    if matches!(
+                        self.updates.installation(),
+                        Installation::Idle | Installation::Cancelled | Installation::Failed(_)
+                    ) && !self.updates.busy()
+                        && ui.button(tr(self.es, "Check for updates")).clicked()
+                    {
+                        self.updates.check();
+                    }
+                },
+            );
+        });
         ui.add_space(8.);
         match self.updates.verification() {
             Verification::Unchecked => {}
@@ -90,17 +103,14 @@ impl App {
         ui.add_space(8.);
         match self.updates.installation().clone() {
             Installation::Idle | Installation::Cancelled | Installation::Failed(_) => {
-                if !self.updates.busy() {
-                    if ui.button(tr(self.es, "Check for updates")).clicked() {
-                        self.updates.check();
-                    }
-                    if matches!(
+                if !self.updates.busy()
+                    && matches!(
                         self.updates.verification(),
                         Verification::Available { managed: true, .. }
-                    ) && ui.add(look.primary(tr(self.es, "Update RAD"))).clicked()
-                    {
-                        self.updates.confirm();
-                    }
+                    )
+                    && ui.add(look.primary(tr(self.es, "Update RAD"))).clicked()
+                {
+                    self.updates.confirm();
                 }
             }
             Installation::Confirming => {
@@ -115,10 +125,12 @@ impl App {
                         self.resolve_update_drafts();
                     }
                 } else if self.update_pending() {
-                    ui.label(tr(
-                        self.es,
-                        "Wait for the current operation to finish before updating.",
-                    ));
+                    if self.restore_token.is_none() {
+                        ui.label(tr(
+                            self.es,
+                            "Wait for the current operation to finish before updating.",
+                        ));
+                    }
                 } else if ui.add(look.primary(tr(self.es, "Continue"))).clicked() {
                     self.updates.prepare();
                 }
@@ -190,15 +202,6 @@ impl App {
                 Ok(None) => {}
             }
         }
-        ui.add_space(12.);
-        if let Ok(release) = rad_update::current_release() {
-            ui.label(format!(
-                "{} {}-{}",
-                tr(self.es, "RAD version"),
-                release.version,
-                release.pkgrel
-            ));
-        }
         if !self.update_outcome_asked && !self.updates.busy() && self.updates.read_outcome() {
             self.update_outcome_asked = true;
         }
@@ -212,7 +215,7 @@ mod tests {
     #[test]
     fn disconnected_settings_drafts_are_not_discarded_by_back_from_updates() {
         let root = std::env::temp_dir().join(format!("rad-update-draft-{}", std::process::id()));
-        let mut app = App::with_preferences_path(root.clone(), root.join("theme"), None);
+        let mut app = App::with_preferences_path(root.clone(), None);
         app.status = serde_json::json!({"settings":{"brightness_percent":10}});
         app.open_settings(crate::screens::Section::General);
         app.settings["brightness_percent"] = serde_json::json!(20);
