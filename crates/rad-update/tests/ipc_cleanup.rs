@@ -3,10 +3,13 @@ use rad_update::{
     cleanup::{Liveness, ProcessState},
     coordinator,
 };
+use rustix::fs::{CWD, Mode, mkfifoat};
 use std::{
     fs,
-    os::unix::fs::{MetadataExt, PermissionsExt, symlink},
+    os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt, symlink},
     path::{Path, PathBuf},
+    process::{Command, Stdio},
+    time::{Duration, Instant},
 };
 fn namespace() -> String {
     let metadata = fs::File::open("/proc/self/ns/pid")
@@ -125,6 +128,54 @@ fn only_private_exact_shape_files_of_dead_owners_are_collected_and_diagnostics_s
     assert!(public.exists());
     assert!(nested.join("keep").exists());
     assert_eq!(fs::read(linked).unwrap(), b"not JSON, and never parsed");
+}
+
+#[test]
+fn collector_skips_an_ipc_fifo_without_waiting_for_a_writer() {
+    const CHILD_DIR: &str = "RAD_UPDATE_TEST_FIFO_DIR";
+    if let Some(path) = std::env::var_os(CHILD_DIR) {
+        let directory = Path::new(&path);
+        assert_eq!(
+            directory.parent(),
+            Some(Path::new(env!("CARGO_TARGET_TMPDIR")))
+        );
+        let removed = coordinator::collect_ipc_in(directory, uid(), &Processes).unwrap();
+        assert_eq!(removed, 1);
+        return;
+    }
+
+    let fixture = Fixture::new();
+    let ns = namespace();
+    let name = |nonce: u128| format!(".write-{ns}-101-{nonce:032x}");
+    let fifo = fixture.0.join(name(1));
+    mkfifoat(CWD, &fifo, Mode::RUSR | Mode::WUSR).unwrap();
+    let regular = fixture.file(&name(2));
+
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            std::thread::current().name().unwrap(),
+            "--nocapture",
+        ])
+        .env(CHILD_DIR, &fixture.0)
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            assert!(status.success(), "IPC collector exited with {status}");
+            break;
+        }
+        if Instant::now() >= deadline {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            panic!("IPC collector blocked on a FIFO with no writer");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(fifo.symlink_metadata().unwrap().file_type().is_fifo());
+    assert!(!regular.try_exists().unwrap());
 }
 
 #[test]
