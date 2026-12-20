@@ -160,6 +160,9 @@ el estado del dispositivo y el acceso a Ajustes o la vuelta a las teclas.
   recursos declarados. «Mantenimiento» agrupa «Reinstalar» y «Volver a anterior»
   cuando están disponibles. Mientras un plugin funcione, no se muestran mensajes.
 - **Registros.** Solo al pulsar «Ver registro» se solicitan los mensajes recientes.
+  El botón se mantiene visible mientras RAD actualiza otras vistas. Si se pulsa
+  durante una actualización, RAD consulta el registro en cuanto termina. Las
+  pulsaciones repetidas mientras la consulta está pendiente cuentan como una.
   El editor indica si no hay mensajes y cuántos descartó RAD, si corresponde.
   Al salir de la sección, cerrar la ficha o perder la conexión, el editor oculta
   el registro e ignora las respuestas pendientes. Una operación que cambia la
