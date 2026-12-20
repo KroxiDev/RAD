@@ -318,6 +318,7 @@ impl App {
                         self.status = r.status;
                     }
                     if let Some(board) = r.board {
+                        let recovering_board = self.awaiting_board();
                         self.moving_keys
                             .retain(|_, movement| matches!(movement, FolderMove::Submitted));
                         self.board_after_creation = false;
@@ -360,10 +361,12 @@ impl App {
                         } else if self
                             .inspection
                             .as_ref()
-                            .is_some_and(|inspection| !crate::session::coherent(&board, inspection))
+                            .map_or(recovering_board, |inspection| {
+                                !crate::session::coherent(&board, inspection)
+                            })
                         {
                             self.inspection = None;
-                            self.inspect_needed = self.selected().is_some();
+                            self.inspect_needed = self.control.selected().is_some();
                         } else if board_only && self.inspection.is_some() {
                             self.clear_save_results();
                         }

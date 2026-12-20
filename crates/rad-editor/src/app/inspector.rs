@@ -509,6 +509,9 @@ impl App {
         let Some(view) = view else {
             let (preview, _) = ui.allocate_exact_size(egui::Vec2::splat(80.), egui::Sense::hover());
             self.paint_preview(ui, look, id, preview);
+            if self.can_retry_board() {
+                return;
+            }
             if self.connected && !self.inspect_needed && !self.force && !self.worker.busy() {
                 if ui.button(tr(self.es, "Retry")).clicked() {
                     self.retry_board();

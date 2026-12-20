@@ -331,8 +331,10 @@ la comprobación. Si el editor no puede confirmar el destino, avisa y evita
 repetir la operación o borrar contenido. La tecla puede quedar sin indicador.
 Después de crear la tecla o perder una respuesta, el editor espera a leer el
 tablero antes de aceptar otro destino para el borrador. Si falla la lectura,
-«Reintentar» aparece en Teclas incluso sin borrador. Sigue disponible al
-cerrar el panel o elegir otra tecla y solo repite la lectura del tablero.
+Teclas muestra un único botón «Reintentar», incluso sin borrador. Sigue
+disponible al cerrar el panel o elegir otra tecla. Recupera el tablero y,
+si falta, la lectura de la tecla seleccionada. La creación y la asignación
+del indicador no se repiten.
 Al releer el tablero después de guardar, el editor selecciona la tecla creada
 aunque se haya movido dentro de la misma carpeta. Si ya no está, conserva
 el nombre escrito y deja la selección vacía aunque otra tecla se vea igual.
