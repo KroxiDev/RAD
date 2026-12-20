@@ -58,14 +58,19 @@ impl Library {
         self.generation
     }
     pub fn reset(&mut self) {
-        self.open = false;
-        self.owner.clear();
+        self.pending_save = None;
+        self.discard_choice();
+    }
+    pub(super) fn discard_choice(&mut self) {
+        if !self.pending() {
+            self.open = false;
+            self.owner.clear();
+        }
         self.choice = None;
         self.recalled = None;
         self.reveal = false;
         self.prepared = None;
         self.before = None;
-        self.pending_save = None;
         self.error = None;
         self.failed = false;
         self.invalidate();
@@ -164,7 +169,7 @@ impl Library {
             return false;
         }
         self.pending_save = None;
-        if applied || unknown {
+        if applied || unknown || self.choice.is_none() {
             self.reset();
         }
         true
@@ -570,15 +575,15 @@ impl App {
             self.ahead.forget_inspection(&self.draft.id);
         }
         self.clear_save_results();
-        self.discard_appearance_changes();
+        self.discard_image_draft();
+        self.icon_library.reset();
         self.draft = super::Draft::default();
         self.inspection = None;
     }
-    pub(super) fn discard_appearance_changes(&mut self) {
+    pub(super) fn discard_image_draft(&mut self) {
         self.discard_imports();
         self.image_target = None;
         self.appearance_retry = None;
-        self.icon_library.reset();
     }
     pub(super) fn queue_image_cleanup(&mut self, tokens: impl IntoIterator<Item = String>) {
         if self.discarded_imports.is_empty() {
@@ -825,7 +830,11 @@ impl App {
                     return;
                 }
                 if matched && error.code == "cursor_expired" && !error.unknown {
-                    self.reread_appearance();
+                    if self.icon_library.ready() {
+                        self.reread_appearance();
+                    } else {
+                        self.warn(tr(self.es, "The appearance changed and your edit was not saved. Check the key and try again."));
+                    }
                 } else {
                     self.warn(crate::status::describe_failure(&error, self.es));
                 }
@@ -920,13 +929,17 @@ mod tests {
             Request,
             native::{Job, Reply},
         };
-        for request in [
-            Request::Undo {},
-            Request::Redo {},
-            Request::RestoreCommit {
-                transfer_id: "backup".into(),
-                confirm_replace: true,
-            },
+        for (request, save_icon) in [
+            (Request::Undo {}, false),
+            (Request::Undo {}, true),
+            (Request::Redo {}, false),
+            (
+                Request::RestoreCommit {
+                    transfer_id: "backup".into(),
+                    confirm_replace: true,
+                },
+                false,
+            ),
         ] {
             let ctx = egui::Context::default();
             let mut app = app();
@@ -958,6 +971,15 @@ mod tests {
                             error: None,
                         },
                     },
+                    Job::SaveIcon { button, ticket, .. } if save_icon => Reply::IconSaved {
+                        button,
+                        ticket,
+                        result: Err(crate::session::Error {
+                            code: "cursor_expired".into(),
+                            ..crate::session::Error::protocol()
+                        }),
+                        cleanup: Default::default(),
+                    },
                     job => {
                         sent.send(job).unwrap();
                         Reply::Theme
@@ -965,6 +987,10 @@ mod tests {
                 }))
             });
             app.send(request);
+            if save_icon {
+                app.save();
+                assert!(app.icon_library.pending());
+            }
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
             while app.worker.busy() {
                 assert!(std::time::Instant::now() < deadline);

@@ -364,6 +364,9 @@ impl App {
         changes
     }
     pub(super) fn save(&mut self) {
+        if self.icon_library.pending() {
+            return;
+        }
         let Some(view) = self.editable_inspection() else {
             return;
         };
@@ -823,10 +826,7 @@ impl App {
         let Some(published) = self.draft_baseline().map(Draft::load) else {
             return;
         };
-        if self.selection != selection
-            || previous.id != self.draft.id
-            || self.icon_library.pending()
-        {
+        if self.selection != selection || previous.id != self.draft.id {
             self.readback_base = Some(published);
             return;
         }
@@ -844,7 +844,8 @@ impl App {
             self.key_panel = KeyPanel::default();
         }
         if pending.image_generation == self.icon_library.generation() {
-            self.discard_appearance_changes();
+            self.discard_image_draft();
+            self.icon_library.discard_choice();
         } else {
             self.appearance_retry = None;
             self.discard_unused_imports();
@@ -863,7 +864,8 @@ impl App {
         }
         let state = self.draft.state.clone();
         self.key_panel = KeyPanel::default();
-        self.discard_appearance_changes();
+        self.discard_image_draft();
+        self.icon_library.reset();
         self.draft = self
             .confirmed_save()
             .cloned()
