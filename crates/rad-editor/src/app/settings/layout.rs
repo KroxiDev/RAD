@@ -29,7 +29,7 @@ pub(super) fn title_at(ui: &Ui, look: &Look, left: egui::Pos2, title: &str, size
     look.paint_heading(ui.painter(), pos, galley, look.text);
 }
 
-pub(super) fn combo(id: &'static str, width: f32, look: &Look) -> egui::ComboBox {
+pub(in crate::app) fn combo(id: &'static str, width: f32, look: &Look) -> egui::ComboBox {
     let stroke = Stroke::new(1., look.sub);
     egui::ComboBox::from_id_salt(id)
         .width(width)

@@ -1,14 +1,13 @@
 use super::{App, Icon, Look, Section, paint_icon, tr};
 use eframe::egui::{self, Align, Align2, FontId, Layout, Sense, Stroke, Ui, vec2};
 
-const SECTIONS: [Section; 7] = [
+const SECTIONS: [Section; 6] = [
     Section::General,
     Section::Application,
     Section::Plugins,
     Section::Backup,
     Section::Automation,
     Section::Updates,
-    Section::Advanced,
 ];
 
 impl Section {
@@ -20,7 +19,6 @@ impl Section {
             Self::Backup => ("Backups", Icon::Phosphor("file-archive")),
             Self::Automation => ("Automation", Icon::Phosphor("terminal")),
             Self::Updates => ("Updates", Icon::Phosphor("arrows-clockwise")),
-            Self::Advanced => ("Advanced", Icon::Phosphor("faders-horizontal")),
         }
     }
 }

@@ -1,4 +1,4 @@
-use super::{App, string, tr, visual_type};
+use super::{App, FolderMove, PendingIndicator, string, tr, visual_type};
 use crate::{
     native::{Job, Reply, TransferKind},
     worker::Polled,
@@ -16,34 +16,85 @@ impl App {
             Polled::Ready(_) | Polled::Pending => {}
         }
         if let Polled::Ready(mut event) = polled {
+            let mut indicator_save = false;
             if let Ok(Reply::Saved { ticket, result }) = event.result {
-                if let Some((selection, draft)) = self.saves.remove(&ticket)
-                    && selection == self.selection
-                    && draft.id == self.draft.id
-                {
+                self.permission_result(ticket, &result);
+                if let Some(pending) = self.pending_history.remove(&ticket) {
                     match &*result {
                         Ok(Reply::Response { response, .. })
                             if response.status == rad_api::Status::Applied =>
                         {
-                            self.saved_draft = Some((selection, draft));
+                            self.apply_history(pending);
+                        }
+                        Err(error) if error.unknown => self.history_unknown(pending),
+                        _ => {}
+                    }
+                }
+                if let Some(save) = self.saves.remove(&ticket)
+                    && self.current_save(&save.key).is_some()
+                {
+                    indicator_save = save.indicator;
+                    match &*result {
+                        Ok(Reply::Response { response, .. })
+                            if response.status == rad_api::Status::Applied =>
+                        {
+                            self.readback_base = None;
+                            self.saved_draft = Some(save);
                             self.unknown_saves.clear();
                         }
-                        Err(error) if error.unknown => self.unknown_saves.push((selection, draft)),
+                        Err(error) if error.unknown => self.unknown_saves.push(save),
+                        Err(error)
+                            if error.code == "cursor_expired" || self.readback_base.is_some() =>
+                        {
+                            self.retain_rejected_save(save.key.1);
+                        }
                         _ => {}
                     }
                 }
                 event.result = *result;
             }
+            let key_created = matches!(event.result, Ok(Reply::IndicatorAssignment(_)));
+            if event.plugin_form
+                && matches!(
+                    self.pending_indicator,
+                    Some(PendingIndicator::LoadingForm(_))
+                )
+            {
+                self.pending_indicator = None;
+            }
+            if let Ok(Reply::IndicatorAssignment(result)) = event.result {
+                self.board_after_creation = true;
+                self.force = true;
+                event.result = result.map(|(button, response)| {
+                    if let Some(PendingIndicator::Creating(slot)) = self.pending_indicator.take() {
+                        self.pending_indicator =
+                            Some(PendingIndicator::AwaitingBoard { slot, button });
+                    }
+                    Reply::PluginApplied(response)
+                });
+            }
             let machine_failed = matches!(&event.result, Ok(Reply::MachineFailed(_)));
             self.finish_application_catalog(&event.result);
             ctx.request_repaint();
             let connection_lost = self.connected && !event.connected;
+            let abandoned_log_error = event.result.is_err() && self.recent_log.discard_late_error();
+            if !event.connected
+                || matches!(event.result, Ok(Reply::Connected | Reply::RecoveryRequired))
+            {
+                self.recent_log = Default::default();
+                if self.key_panel.move_destination().is_some() {
+                    self.key_panel = Default::default();
+                }
+            } else if abandoned_log_error {
+                return ControlFlow::Break(());
+            }
             if matches!(&event.result, Ok(reply) if !matches!(reply, Reply::Connected)) {
                 self.worker_respawn.answered();
             }
             self.connected = event.connected;
             match event.result {
                 Ok(Reply::Saved { .. }) => unreachable!("Save result unwrapped above"),
+                Ok(Reply::IndicatorAssignment(_)) => unreachable!(),
                 Ok(Reply::PluginApplied(r)) => {
                     self.plugins.form_pending = false;
                     if r.status == rad_client::response::Status::Applied {
@@ -73,7 +124,11 @@ impl App {
                             })
                         })
                     });
+                    let previous_version = self.plugins.version_for_log().cloned();
                     self.plugins.status = status;
+                    if previous_version.as_ref() != self.plugins.version_for_log() {
+                        self.recent_log.dismiss_plugin();
+                    }
                     if selection_changed {
                         self.plugins.dependencies.reset();
                     }
@@ -133,6 +188,16 @@ impl App {
                     }
                     if event.plugin_apply {
                         self.plugins.form_pending = false;
+                        let indicator = self
+                            .pending_indicator
+                            .take_if(|pending| matches!(pending, PendingIndicator::Creating(..)))
+                            .is_some();
+                        self.force |= indicator;
+                        if (key_created || e.unknown)
+                            && (indicator || self.plugins.new_indicator_slot().is_some())
+                        {
+                            self.selected_slot = None;
+                        }
                         if e.unknown
                             && let Some((crate::plugins::FormTarget::Settings(id), _)) =
                                 self.plugins.form.as_ref()
@@ -163,6 +228,9 @@ impl App {
                     if event.transfer_job || !event.connected {
                         self.transfer_active = false;
                     }
+                    if abandoned_log_error {
+                        return ControlFlow::Continue(());
+                    }
                     if matches!(e.code.as_str(), "not_found" | "result_expired") {
                         self.control.terminal();
                     }
@@ -180,6 +248,8 @@ impl App {
                             "{}: {reason}",
                             tr(self.es, "Checking what changed…")
                         ));
+                    } else if key_created {
+                        self.warn(tr(self.es, "The key was created, but the indicator was not saved. Check the key and try again."));
                     } else if event.plugin_apply && e.code == "cursor_expired" {
                         self.warn(tr(
                             self.es,
@@ -187,24 +257,27 @@ impl App {
                         ));
                     } else if e.code == "cursor_expired"
                         && !event.background
-                        && self.draft.state.is_some()
+                        && (indicator_save || self.draft.state.is_some())
                     {
                         self.reread_appearance();
+                    } else if e.code == "cursor_expired" && self.readback_base.is_some() {
+                        self.retry_board();
+                        self.warn(tr(self.es, "Not confirmed — draft retained"));
                     } else if e.code == "runtime_unavailable" {
                         self.say("");
                     } else {
                         self.warn(reason);
                     }
-                    self.message_code = match &e.cause {
-                        Some(cause) => format!("{}: {cause}", e.code),
-                        None => e.code.clone(),
-                    };
+                    self.set_failure_detail(&e);
                     if e.code == "runtime_unavailable" || e.code == "deadline_exceeded" {
                         self.connected = false;
                     }
                 }
                 Ok(Reply::RecoveryRequired) => self.enter_recovery(),
                 Ok(Reply::Connected) => {
+                    self.permission_save.connected();
+                    self.ahead = Default::default();
+                    self.inspect_needed = self.selected().is_some();
                     self.recovery = Default::default();
                     self.recovery_due = false;
                     self.machine = None;
@@ -238,9 +311,10 @@ impl App {
                                 }
                             }
                         }
-                        if self.global_permissions["own"] == self.status["global_permissions"] {
-                            self.global_permissions["own"] = r.status["global_permissions"].clone();
-                        }
+                        self.refresh_permissions(
+                            &r.status["global_permissions"],
+                            r.board.is_some(),
+                        );
                         if self.status["view_revision"] != r.status["view_revision"] {
                             self.plugins.dependencies.reset();
                             self.plugins.dependency_status_due = true;
@@ -248,14 +322,18 @@ impl App {
                         }
                         self.status = r.status;
                     }
-                    if self.resolving_unknown {
-                        self.resolving_unknown = false;
-                        self.say(tr(
-                            self.es,
-                            "State refreshed — check your change before trying again",
-                        ));
-                    }
                     if let Some(board) = r.board {
+                        let recovering_board = self.awaiting_board();
+                        self.moving_keys
+                            .retain(|_, movement| matches!(movement, FolderMove::Submitted));
+                        self.board_after_creation = false;
+                        if self.resolving_unknown {
+                            self.resolving_unknown = false;
+                            self.say(tr(
+                                self.es,
+                                "State refreshed — check your change before trying again",
+                            ));
+                        }
                         let changed_folder = self
                             .board
                             .as_ref()
@@ -274,7 +352,11 @@ impl App {
                             });
                         }
                         self.ahead.follow(&board);
+                        let board_only = r.inspection.is_none();
                         let fresh = r.inspection.filter(|inspection| {
+                            if self.awaiting_previous_selection(inspection) {
+                                return false;
+                            }
                             self.ahead.keep_inspection(&board, inspection);
                             crate::session::coherent(&board, inspection)
                                 && inspection.button["id"].as_str() == self.control.selected()
@@ -284,20 +366,17 @@ impl App {
                         } else if self
                             .inspection
                             .as_ref()
-                            .is_some_and(|inspection| !crate::session::coherent(&board, inspection))
+                            .map_or(recovering_board, |inspection| {
+                                !crate::session::coherent(&board, inspection)
+                            })
                         {
                             self.inspection = None;
-                            self.inspect_needed = self.selected().is_some();
+                            self.inspect_needed = self.control.selected().is_some();
+                        } else if board_only && self.inspection.is_some() {
+                            self.clear_save_results();
                         }
                         self.board = Some(board);
-                        if changed_folder {
-                            self.pending_paste = None;
-                            self.clear_key_editor();
-                            self.control.select(None);
-                            self.selected_slot = None;
-                        } else {
-                            self.follow_selection();
-                        }
+                        self.follow_selection(changed_folder);
                         self.follow_paste();
                         if let Some((position, action)) = self.pending_action.take()
                             && let Some(id) = self.slot_id(position)
@@ -307,6 +386,8 @@ impl App {
                         }
                     }
                 }
+                Ok(Reply::Inspection(v) | Reply::InspectedAhead(v))
+                    if self.awaiting_previous_selection(&v) => {}
                 Ok(Reply::Inspection(v)) => {
                     let Some(board) = self.board.as_ref() else {
                         return ControlFlow::Break(());
@@ -333,22 +414,23 @@ impl App {
                     }
                 }
                 Ok(Reply::FolderBoard(folder)) => self.ahead.keep_folder(folder),
+                Ok(Reply::MoveDestinationChanged) => {
+                    self.force = true;
+                    self.warn(tr(
+                        self.es,
+                        "The deck changed. Choose the destination again.",
+                    ));
+                }
                 Ok(Reply::Response { operation, .. }) if operation == "launcher_catalog" => {}
                 Ok(Reply::Response {
                     operation,
                     response: r,
                 }) if operation == "result" => {
                     if let rad_api::ResponseData::Execution(result) = r.data {
-                        let state = match result.state {
-                            rad_api::ExecutionState::Running => "running",
-                            rad_api::ExecutionState::Succeeded => "succeeded",
-                            rad_api::ExecutionState::Failed => "failed",
-                            rad_api::ExecutionState::TimedOut => "timed_out",
-                        };
-                        self.say_run(&json!(result.execution_id), state);
                         if result.state != rad_api::ExecutionState::Running {
                             self.control.terminal();
                         }
+                        self.say_run(result);
                     }
                 }
                 Ok(Reply::NoAppIcon) => {
@@ -369,15 +451,12 @@ impl App {
                             && let Err(error) = self.plugins.accept_manifest(view)
                         {
                             self.warn(crate::status::describe_failure(&error, self.es));
+                            self.set_failure_detail(&error);
                         }
                         return ControlFlow::Break(());
                     }
-                    if operation == "plugin_log" {
-                        if let rad_api::ResponseData::PluginLog(log) = r.data
-                            && log.plugin_id == self.plugins.log_selected
-                        {
-                            self.plugins.log = Some(log);
-                        }
+                    if matches!(operation.as_str(), "plugin_log" | "runtime_log") {
+                        self.recent_log.accept(r.data);
                         return ControlFlow::Break(());
                     }
                     if operation == "plugin_dependencies" {
@@ -386,7 +465,7 @@ impl App {
                         ) && error.code != "cursor_expired"
                         {
                             self.warn(crate::status::describe_failure(&error, self.es));
-                            self.message_code = error.code;
+                            self.set_failure_detail(&error);
                         }
                         return ControlFlow::Break(());
                     }
@@ -443,19 +522,11 @@ impl App {
                         return ControlFlow::Continue(());
                     }
                     match r.status {
-                        rad_client::response::Status::Admitted => {
-                            if let rad_api::ResponseData::Admitted(data) = &r.data {
-                                self.say_run(&json!(data.execution_id), "running")
-                            }
-                        }
+                        rad_client::response::Status::Admitted => self.say(tr(self.es, "Running…")),
                         rad_client::response::Status::Applied => {
-                            if matches!(operation.as_str(), "undo" | "redo") {
-                                self.key_panel = Default::default();
-                                self.draft.source = None;
-                                self.saved_draft = None;
-                                self.unknown_saves.clear();
-                                self.appearance_retry = None;
-                                self.icon_library.reset();
+                            if operation == "set_permissions" {
+                                self.overview_due = true;
+                                self.ahead.forget_inspections();
                             }
                             if operation == "edit" {
                                 self.discard_imports();
@@ -557,8 +628,9 @@ impl App {
                         TransferKind::Export => {
                             self.say(tr(self.es, "Export finished"));
                             if let Some(path) = path {
-                                self.backup_path = path.display().to_string();
-                                self.message_code = self.backup_path.clone();
+                                self.backup_path.clear();
+                                self.exported_backup = Some(path);
+                                self.message_kind = super::MessageKind::Exported;
                             }
                         }
                     }

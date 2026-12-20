@@ -1,5 +1,5 @@
 use super::{App, look::Look, tr};
-use crate::{machine::Change, service::Failure};
+use crate::machine::Change;
 use eframe::egui;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -114,13 +114,13 @@ impl App {
             self.machine_pending = None;
         }
     }
-    pub(super) fn machine_autostart_done(&mut self, failure: Option<Failure>) {
+    pub(super) fn machine_autostart_done(&mut self, success: bool) {
         let Some(pending) = self.machine_pending else {
             return;
         };
         match pending {
             Pending::Autostart(change) => {
-                if let Some(request) = change.after_autostart(failure.is_none()) {
+                if let Some(request) = change.after_autostart(success) {
                     self.machine_pending = Some(Pending::Saving(change));
                     if !self.command(crate::native::Job::Request(request)) {
                         self.reconcile_machine();
@@ -130,16 +130,23 @@ impl App {
                 }
             }
             Pending::Restoring => {
-                self.machine_pending = failure.as_ref().map(|_| Pending::Unresolved);
+                self.machine_pending = (!success).then_some(Pending::Unresolved);
             }
             _ => return,
         }
-        if let Some(failure) = failure {
-            self.warn(tr(
-                self.es,
-                "Could not change whether RAD starts with the computer",
-            ));
-            self.message_code = failure.details;
+        if !success {
+            let code = if pending == Pending::Restoring {
+                "autostart_restore_failed"
+            } else {
+                "autostart_change_failed"
+            };
+            self.warn_with_detail(
+                tr(
+                    self.es,
+                    "Could not change whether RAD starts with the computer",
+                ),
+                super::service::service_diagnostic(code),
+            );
         }
     }
     pub(super) fn can_read_machine(&self) -> bool {
@@ -198,9 +205,6 @@ impl App {
                     });
                 }
             }
-            ("runtime_log", rad_api::ResponseData::RuntimeLog(log)) => {
-                self.runtime_log = Some(log.clone());
-            }
             _ => return false,
         }
         true
@@ -213,6 +217,7 @@ mod tests {
     use crate::{
         Request,
         native::{Job, Reply},
+        service::Failure,
         worker::Worker,
     };
     use std::sync::{

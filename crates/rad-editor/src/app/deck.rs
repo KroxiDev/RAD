@@ -454,7 +454,7 @@ impl App {
         }
         if response.clicked() {
             let previous = self.last_key_click.take();
-            if self.place_picked_action(position) {
+            if self.choose_indicator_slot(position) || self.place_picked_action(position) {
                 return;
             }
             if self.selected_slot != Some(position) || self.selected() != id {
@@ -541,6 +541,99 @@ mod input_tests {
             button: json!({"id":"b1","view_revision":"1","fields":{"name":"Key"}}),
             appearance: serde_json::Value::Null,
             actions: vec![],
+        }
+    }
+
+    #[test]
+    fn displaced_indicator_requires_a_free_slot_and_explicit_confirmation() {
+        use crate::{
+            app::clipboard_tests::click_view,
+            plugins::{FormDraft, FormTarget, IndicatorSlot, LoadedForm},
+            preferences::Language,
+        };
+        let definition: rad_plugin_contract::Definition = serde_json::from_value(json!({
+            "id":"playing", "label":"Playing", "credential_slots":[],
+            "schema":{"version":1, "fields":[{"id":"player","label":"Player",
+                "required":true,"kind":{"type":"dynamic_choice","depends_on":[]}}]}
+        }))
+        .unwrap();
+        for (full, es) in [(false, Language::En), (true, Language::Es)] {
+            let (mut app, requests) = editor();
+            app.es = es;
+            let ctx = egui::Context::default();
+            app.board.as_mut().unwrap().folder["fields"]["slots"] =
+                json!(vec![serde_json::Value::Null; 32]);
+            app.select(0, None);
+            let mut form = FormDraft::new(definition.clone());
+            form.set(0, Some("Chosen player".to_owned()));
+            let slot = IndicatorSlot {
+                folder: "f1".into(),
+                position: 0,
+                name: "Playing".into(),
+            };
+            app.plugins.form = Some((
+                FormTarget::NewIndicator(slot),
+                LoadedForm {
+                    type_key: "org.test.music#playing".into(),
+                    id: None,
+                    form: Some(form),
+                    original: vec![],
+                },
+            ));
+            let board = app.board.as_mut().unwrap();
+            board.folder["view_revision"] = json!("2");
+            if full {
+                board.folder["fields"]["slots"] =
+                    json!(vec![json!({"visibility":"restricted"}); 32]);
+            }
+            board.folder["fields"]["slots"][0] = json!({"id":"b3","visibility":"visible"});
+            app.follow_selection(false);
+            assert!(app.key_form_open() && app.plugins.form_edited());
+            assert!(app.selected().is_none() && app.selected_slot.is_none());
+            let look = Look::new(&app.palette);
+            let view = ctx.run_ui(Default::default(), |ui| app.inspector(ui, &look));
+            let apply = tr(es, "Apply");
+            assert!(
+                !view
+                    .shapes
+                    .iter()
+                    .any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == apply))
+            );
+            assert!(!app.can_leave_key());
+            if full {
+                click_view(&ctx, &mut app, tr(es, "Discard"), App::inspector);
+                assert!(!app.key_form_open() && !app.worker.busy());
+                continue;
+            }
+            click_view(&ctx, &mut app, tr(es, "Keep editing"), App::inspector);
+            let pos = egui::pos2(100., 100.);
+            let rect = egui::Rect::from_center_size(pos, egui::Vec2::splat(80.));
+            for pressed in [None, Some(true), Some(false)] {
+                let mut input = egui::RawInput::default();
+                input.events.push(egui::Event::PointerMoved(pos));
+                if let Some(pressed) = pressed {
+                    input.events.push(egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: Default::default(),
+                    });
+                }
+                let _ = ctx.run_ui(input, |ui| app.key(ui, &look, 1, rect));
+            }
+            assert!(!app.worker.busy() && requests.try_recv().is_err());
+            click_view(&ctx, &mut app, apply, App::inspector);
+            let Job::CreateIndicator { slot, source } =
+                requests.recv_timeout(Duration::from_secs(2)).unwrap()
+            else {
+                panic!("Wrong operation")
+            };
+            assert_eq!((slot.folder.as_str(), slot.position), ("f1", 1));
+            assert_eq!(
+                serde_json::to_value(source.parameters).unwrap()["values"]["player"],
+                "Chosen player"
+            );
+            assert!(requests.try_recv().is_err());
         }
     }
 

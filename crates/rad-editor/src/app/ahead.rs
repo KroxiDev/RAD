@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Default)]
 pub(super) struct Ahead {
     revision: String,
+    browsing: Option<String>,
     inspections: BTreeMap<String, Inspection>,
     folders: BTreeMap<String, Board>,
     asked_keys: BTreeSet<String>,
@@ -17,8 +18,10 @@ impl Ahead {
     pub(super) fn follow(&mut self, board: &Board) {
         let revision = string(&board.folder["view_revision"]);
         if revision != self.revision {
+            self.inspections.retain(|_, view| coherent(board, view));
             *self = Self {
                 revision,
+                inspections: std::mem::take(&mut self.inspections),
                 ..Self::default()
             };
         }
@@ -26,6 +29,10 @@ impl Ahead {
     pub(super) fn forget_inspections(&mut self) {
         self.inspections.clear();
         self.asked_keys.clear();
+    }
+    pub(super) fn forget_inspection(&mut self, id: &str) {
+        self.inspections.remove(id);
+        self.asked_keys.remove(id);
     }
     pub(super) fn inspection(&self, board: &Board, id: &str) -> Option<&Inspection> {
         self.inspections
@@ -43,10 +50,63 @@ impl Ahead {
             self.folders.insert(string(&folder.folder["id"]), folder);
         }
     }
-    pub(super) fn due_inspection(&self, board: &Board, selected: Option<&str>) -> Option<String> {
+    pub(super) fn follows(&self, board: &Board) -> bool {
+        board.folder["view_revision"] == self.revision
+    }
+    pub(super) fn folder<'a>(&'a self, active: &'a Board, id: &str) -> Option<&'a Board> {
+        if !self.follows(active) {
+            return None;
+        }
+        if active.folder["id"] == id {
+            Some(active)
+        } else {
+            self.folders
+                .get(id)
+                .filter(|board| board.folder["view_revision"] == active.folder["view_revision"])
+        }
+    }
+    pub(super) fn attempted_folder(&self, id: &str) -> bool {
+        self.asked_folders.contains(id)
+    }
+    pub(super) fn incomplete(&self, board: &Board) -> bool {
         board
             .buttons
             .iter()
+            .filter_map(|key| key.entity["id"].as_str())
+            .any(|id| self.inspection(board, id).is_none())
+    }
+    pub(super) fn retry_missing(&mut self) {
+        self.asked_keys
+            .retain(|id| self.inspections.contains_key(id));
+        self.asked_folders
+            .retain(|id| self.folders.contains_key(id));
+    }
+    pub(super) fn browse(&mut self, board: &Board, folder: Option<&str>) {
+        let folder = folder.filter(|id| board.folder["id"] != *id);
+        if self.browsing.as_deref() == folder {
+            return;
+        }
+        self.browsing = folder.map(str::to_owned);
+        let on_board = |key: &String| {
+            board
+                .buttons
+                .iter()
+                .any(|button| button.entity["id"] == key.as_str())
+        };
+        self.inspections.retain(|key, _| on_board(key));
+        self.asked_keys.retain(on_board);
+        let nearby = self.nearby_folders(board);
+        let wanted = |id: &String| Some(id.as_str()) == folder || nearby.contains(id);
+        self.folders.retain(|id, _| wanted(id));
+        self.asked_folders.retain(wanted);
+    }
+    pub(super) fn due_inspection(&self, board: &Board, selected: Option<&str>) -> Option<String> {
+        self.browsing
+            .as_ref()
+            .and_then(|id| self.folders.get(id))
+            .into_iter()
+            .chain([board])
+            .flat_map(|board| &board.buttons)
             .map(|key| string(&key.entity["id"]))
             .find(|id| {
                 Some(id.as_str()) != selected
@@ -58,8 +118,10 @@ impl Ahead {
         self.asked_keys.insert(id.to_owned());
     }
     pub(super) fn due_folder(&self, board: &Board) -> Option<String> {
-        self.nearby_folders(board)
-            .into_iter()
+        self.browsing
+            .iter()
+            .cloned()
+            .chain(self.nearby_folders(board))
             .find(|id| !self.folders.contains_key(id) && !self.asked_folders.contains(id))
     }
     pub(super) fn asked_folder(&mut self, id: &str) {

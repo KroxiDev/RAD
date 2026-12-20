@@ -25,6 +25,10 @@ pub enum TransferKind {
 #[derive(Debug)]
 pub enum Job {
     PluginApply(Request),
+    CreateIndicator {
+        slot: crate::plugins::IndicatorSlot,
+        source: rad_api::VisualSource,
+    },
     LinkedAction(crate::linked_actions::LinkedAction),
     PluginCatalog,
     Plugins,
@@ -46,6 +50,10 @@ pub enum Job {
     Inspect(String),
     InspectAhead(String),
     FolderBoard(String),
+    MoveFolder {
+        revision: String,
+        request: Request,
+    },
     Request(Request),
     Save {
         ticket: u64,
@@ -88,6 +96,7 @@ pub enum Reply {
     },
     MachineFailed(Error),
     PluginApplied(Response),
+    IndicatorAssignment(Result<(String, Response), Error>),
     PluginCatalog(Vec<crate::plugins::CatalogEntry>),
     Plugins {
         catalog: Vec<crate::plugins::CatalogEntry>,
@@ -122,6 +131,7 @@ pub enum Reply {
     /// Each picture asked for, with its pixels unless it could not be read.
     Pictures(Vec<(String, Option<crate::preview::Pixels>)>),
     FolderBoard(Board),
+    MoveDestinationChanged,
     TransferProgress(u64),
     TransferFinished {
         image_token: Option<String>,
@@ -333,6 +343,36 @@ fn step(active: &mut Option<Transfer>, s: &mut Session<Client>) -> Result<Reply,
     }
     Ok(Reply::TransferProgress(offset))
 }
+fn move_folder_reply<P: crate::session::Port>(
+    session: &mut Session<P>,
+    request: Request,
+    revision: &str,
+) -> Result<Reply, Error> {
+    let Request::MoveFolder {
+        id,
+        parent_id,
+        position,
+    } = &request
+    else {
+        return Err(Error::protocol());
+    };
+    let target = session.request(Request::Get {
+        id: parent_id.clone(),
+    })?;
+    let rad_api::ResponseData::Entity(entity) = target.data else {
+        return Err(Error::protocol());
+    };
+    if entity.id != *parent_id
+        || id == parent_id
+        || entity.view_revision != revision
+        || !matches!(entity.entity, rad_api::EntityFields::Folder(folder)
+            if folder.slots.get(*position) == Some(&None))
+    {
+        return Ok(Reply::MoveDestinationChanged);
+    }
+    request_reply(session, request)
+}
+
 pub(crate) fn request_reply<P: crate::session::Port>(
     session: &mut Session<P>,
     request: Request,
@@ -388,7 +428,10 @@ pub fn start_with_clock(
             Job::Request(Request::SetMachineSettings { .. } | Request::MachineSettings {})
         );
         let paste = matches!(&job, Job::Request(Request::Duplicate { replace: true, .. }));
-        let plugin_apply = matches!(&job, Job::PluginApply(_) | Job::LinkedAction(_));
+        let plugin_apply = matches!(
+            &job,
+            Job::PluginApply(_) | Job::LinkedAction(_) | Job::CreateIndicator { .. }
+        );
         let plugin_admin = matches!(&job,Job::Request(r) if r.operation().as_str()=="plugin_admin");
         let plugin_manifest = matches!(&job, Job::Request(Request::PluginManifest { .. }));
         let plugin_dependencies =
@@ -411,6 +454,7 @@ pub fn start_with_clock(
             | Job::Inspect(_)
             | Job::InspectAhead(_)
             | Job::FolderBoard(_)
+            | Job::MoveFolder { .. }
             | Job::Pictures(_)
             | Job::AppIcon { .. }
             | Job::Transfer { .. }
@@ -473,6 +517,21 @@ pub fn start_with_clock(
                 }),
                 Some(s) => match other {
                     Job::PluginApply(request) => s.request(request).map(Reply::PluginApplied),
+                    Job::CreateIndicator { slot, source } => {
+                        s.request(slot.create()).and_then(|r| {
+                            let rad_api::ResponseData::Applied(created) = r.data else {
+                                return Err(Error::protocol());
+                            };
+                            if r.status != rad_api::Status::Applied || !created.changed {
+                                return Err(Error::protocol());
+                            }
+                            Ok(Reply::IndicatorAssignment(slot.assign(
+                                s,
+                                &created.revision,
+                                source,
+                            )))
+                        })
+                    }
                     Job::LinkedAction(action) => action.publish(s).map(Reply::PluginApplied),
                     Job::PluginCatalog => s.plugin_catalog().map(Reply::PluginCatalog),
                     Job::Plugins => s.plugin_catalog().and_then(|catalog| {
@@ -535,6 +594,9 @@ pub fn start_with_clock(
                     Job::Inspect(id) => s.inspect(&id).map(Reply::Inspection),
                     Job::InspectAhead(id) => s.inspect(&id).map(Reply::InspectedAhead),
                     Job::FolderBoard(folder) => s.folder_board(&folder).map(Reply::FolderBoard),
+                    Job::MoveFolder { revision, request } => {
+                        move_folder_reply(s, request, &revision)
+                    }
                     Job::Pictures(pictures) => read_pictures(pictures, s),
                     Job::SaveIcon {
                         state,
@@ -723,6 +785,94 @@ fn application_appearance(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_folder_move_requires_the_same_destination_and_a_still_empty_slot() {
+        use rad_api::{ResponseData, Status};
+        struct Runtime {
+            id: &'static str,
+            revision: &'static str,
+            slots: Value,
+            moved: bool,
+        }
+        impl crate::session::Port for &mut Runtime {
+            fn call(
+                &mut self,
+                request: Request,
+            ) -> Result<Response, rad_client::connection::Failure> {
+                let (status, data) = match request {
+                    Request::Get { id } if id == "f4" => {
+                        let folder = serde_json::from_value(json!({
+                            "visibility":"visible", "id":self.id, "kind":"folder",
+                            "fields":{"name":"Studio","parent_id":"f1","entry_button_id":"b2","slots":self.slots},
+                            "view_revision":self.revision,"sections":[]
+                        })).unwrap();
+                        (Status::Ok, ResponseData::Entity(folder))
+                    }
+                    Request::MoveFolder {
+                        id,
+                        parent_id,
+                        position: 1,
+                    } => {
+                        assert_eq!(id, "f2");
+                        assert_eq!(parent_id, "f4");
+                        assert!(!self.moved);
+                        self.moved = true;
+                        let applied = rad_api::Applied {
+                            changed: true,
+                            revision: "4".into(),
+                        };
+                        (Status::Applied, ResponseData::Applied(applied))
+                    }
+                    other => panic!("unexpected request {other:?}"),
+                };
+                Ok(Response {
+                    v: 1,
+                    id: None,
+                    session_id: None,
+                    status,
+                    data,
+                    error: None,
+                })
+            }
+        }
+        for (id, revision, slots, allowed) in [
+            (
+                "f4",
+                "3",
+                json!([null,{"visibility":"visible","id":"b8"}]),
+                false,
+            ),
+            ("f4", "3", json!([null,{"visibility":"restricted"}]), false),
+            ("f9", "3", json!([null, null]), false),
+            ("f4", "4", json!([null, null]), false),
+            ("f4", "3", json!([null]), false),
+            ("f4", "3", json!([null, null]), true),
+        ] {
+            let mut runtime = Runtime {
+                id,
+                revision,
+                slots,
+                moved: false,
+            };
+            let request = Request::MoveFolder {
+                id: "f2".into(),
+                parent_id: "f4".into(),
+                position: 1,
+            };
+            let reply = move_folder_reply(&mut Session::new(&mut runtime), request, "3");
+            assert_eq!(
+                runtime.moved, allowed,
+                "unexpected move into {id} with slots {}",
+                runtime.slots
+            );
+            if allowed {
+                assert!(matches!(reply, Ok(Reply::Response { .. })));
+            } else {
+                assert!(matches!(reply, Ok(Reply::MoveDestinationChanged)));
+            }
+        }
+    }
+
     #[test]
     fn machine_failures_keep_their_identity_including_recovery_required() {
         use std::{

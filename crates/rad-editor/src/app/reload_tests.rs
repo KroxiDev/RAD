@@ -36,7 +36,7 @@ pub(super) fn worker(mut run: impl FnMut(Job) -> Event + Send + 'static) -> Work
         event
     })
 }
-fn board(revision: u64) -> Board {
+pub(super) fn board(revision: u64) -> Board {
     let revision = revision.to_string();
     let mut slots = vec![Value::Null; 32];
     slots[1] = json!({"visibility":"visible","id":"b2"});
@@ -49,7 +49,7 @@ fn board(revision: u64) -> Board {
         }],
     }
 }
-fn inspection(revision: u64, actions: Vec<Value>) -> Inspection {
+pub(super) fn inspection(revision: u64, actions: Vec<Value>) -> Inspection {
     Inspection {
         button: json!({"id":"b2","view_revision":revision.to_string(),"fields":{"name":"Key","mode":"sequential","gesture":"press"}}),
         appearance: json!({"text":"Key","image":null,"text_position":"bottom","visual_type":null}),
@@ -162,8 +162,13 @@ fn board_selection_changes_preserve_unapplied_plugin_settings() {
         assert_eq!(app.control.selected(), selection);
         assert!(app.plugin_settings_unapplied());
         let out = ctx.run_ui(Default::default(), |ui| {
-            app.credentials
-                .show(ui, &mut app.credential_worker, false, app.es)
+            app.credentials.show(
+                ui,
+                &mut app.credential_worker,
+                false,
+                app.es,
+                &mut app.copied_key,
+            )
         });
         assert!(out.shapes.iter().any(|shape| matches!(
             &shape.shape, egui::Shape::Text(text) if text.galley.text()=="Synthetic slot"
@@ -624,6 +629,9 @@ fn an_incomplete_refresh_retains_the_draft_until_a_coherent_inspector_arrives() 
             std::thread::yield_now();
         }
         assert!(app.inspection.is_none());
+        assert!(app.unsaved(), "leaving must still protect the draft");
+        app.save();
+        assert!(!app.worker.busy(), "a stale draft cannot be published");
         app.worker.submit(Job::Inspect("b2".into())).unwrap();
         while app.worker.busy() {
             let _ = app.pump_replies(&ctx);
@@ -809,6 +817,9 @@ fn manual_inspection_after_removing_a_linked_action_saves_the_visible_base_face(
             std::thread::yield_now();
         }
         app.draft.select_state("muted".into());
+        app.draft.name = "Pending title".into();
+        app.draft.text = "Old state text".into();
+        app.draft.image = "old-state-image".into();
         if route == 2 {
             let mut input = egui::RawInput::default();
             input.events.push(egui::Event::Key {
@@ -843,6 +854,10 @@ fn manual_inspection_after_removing_a_linked_action_saves_the_visible_base_face(
             let _ = app.pump_replies(&ctx);
             std::thread::yield_now();
         }
+        let expected_name = if route == 2 { "Key" } else { "Pending title" };
+        assert_eq!(app.draft.name, expected_name);
+        assert_eq!(app.draft.text, "Key");
+        assert!(app.draft.image.is_empty());
         app.draft.text = "Visible manual text".into();
         app.draft.image = "visible-manual-image".into();
         assert!(
@@ -878,9 +893,280 @@ fn manual_inspection_after_removing_a_linked_action_saves_the_visible_base_face(
             .iter()
             .find(|change| change["field"] == "appearance")
             .unwrap();
+        assert!(request["changes"].as_array().unwrap().iter().any(|change| {
+            change["id"] == "b2" && change["field"] == "name" && change["value"] == expected_name
+        }));
         assert_eq!(appearance["value"]["text"], "Visible manual text");
         assert_eq!(appearance["value"]["image"], "visible-manual-image");
         assert!(app.draft.state.is_none(), "Manual has no hidden state tab");
+    }
+}
+
+#[test]
+fn a_saved_indicator_follows_only_its_own_button_when_the_slot_is_replaced() {
+    for moved in [true, false] {
+        let mut app = app();
+        app.board = Some(board(1));
+        app.select(0, None);
+        app.new_name = "Key".into();
+        let slot = crate::plugins::IndicatorSlot {
+            folder: "f1".into(),
+            position: 0,
+            name: app.new_name.clone(),
+        };
+        app.pending_indicator = Some(PendingIndicator::AwaitingBoard {
+            slot,
+            button: "b9".into(),
+        });
+
+        let mut changed = board(2);
+        let slots = changed.folder["fields"]["slots"].as_array_mut().unwrap();
+        slots.swap(0, 1);
+        changed.buttons[0].appearance["visual_type"] = json!("org.rad.fixture#memory");
+        if moved {
+            slots[1] = json!({"visibility":"visible","id":"b9"});
+            let mut original = changed.buttons[0].clone();
+            original.entity["id"] = json!("b9");
+            changed.buttons.push(original);
+        }
+        app.board = Some(changed);
+        app.follow_selection(false);
+        if moved {
+            assert_eq!(app.control.selected(), Some("b9"));
+            assert_eq!(app.selected_slot, Some(1));
+            assert!(!app.update_drafts());
+        } else {
+            assert!(app.control.selected().is_none() && app.selected_slot.is_none());
+            assert!(app.update_drafts() && !app.choose_indicator_slot(0));
+            assert!(app.choose_indicator_slot(1));
+            assert_eq!(app.typed_name(1), Some("Key"));
+        }
+    }
+}
+
+#[test]
+fn a_displaced_key_name_is_recovered_only_on_an_explicit_empty_selection() {
+    let mut app = app();
+    app.board = Some(board(1));
+    app.select(0, None);
+    app.new_name = "My indicator".into();
+
+    let mut changed = board(2);
+    changed.folder["fields"]["slots"]
+        .as_array_mut()
+        .unwrap()
+        .swap(0, 1);
+    app.board = Some(changed);
+    app.follow_selection(false);
+
+    assert!(app.selected().is_none());
+    assert!(app.update_drafts() && !app.can_leave_key());
+    assert!(!app.choose_indicator_slot(0));
+    assert!(app.choose_indicator_slot(1));
+    assert_eq!(app.typed_name(1), Some("My indicator"));
+    assert_eq!(app.slot_id(0).as_deref(), Some("b2"));
+    assert!(app.update_drafts());
+}
+
+#[test]
+fn leaving_a_saved_indicator_keeps_the_failed_board_read_retryable() {
+    let mut app = app();
+    app.board = Some(board(1));
+    app.select(0, None);
+    app.force = false;
+    let slot = crate::plugins::IndicatorSlot {
+        folder: "f1".into(),
+        position: 0,
+        name: "Memory".into(),
+    };
+    app.pending_indicator = Some(PendingIndicator::Creating(slot.clone()));
+    app.worker = worker(|job| match job {
+        Job::CreateIndicator { .. } => {
+            let response = rad_api::Response {
+                v: 1,
+                id: Some("1".into()),
+                session_id: None,
+                status: rad_api::Status::Applied,
+                data: rad_api::ResponseData::Applied(rad_api::Applied {
+                    changed: true,
+                    revision: "3".into(),
+                }),
+                error: None,
+            };
+            Event {
+                plugin_apply: true,
+                ..event(Ok(Reply::IndicatorAssignment(Ok(("b3".into(), response)))))
+            }
+        }
+        Job::Refresh { board: true, .. } => event(Err(crate::session::Error::protocol())),
+        other => panic!("unexpected job {other:?}"),
+    });
+    app.worker
+        .submit(Job::CreateIndicator {
+            slot,
+            source: rad_api::VisualSource {
+                type_key: "org.rad.fixture#memory".into(),
+                parameters: None,
+            },
+        })
+        .unwrap();
+    let ctx = egui::Context::default();
+    pump_until(&mut app, &ctx, |app| app.message == "Saved");
+    app.select(2, None);
+    let deadline = Instant::now() + std::time::Duration::from_secs(2);
+    while app.worker.busy() {
+        assert!(Instant::now() < deadline);
+        let _ = app.pump_replies(&ctx);
+        std::thread::yield_now();
+    }
+    assert!(!app.force && !app.update_drafts());
+    super::clipboard_tests::click_view(&ctx, &mut app, "Retry", |app, ui, look| {
+        app.keys_screen(ui, look, true)
+    });
+    assert!(app.force && app.selected_slot == Some(2));
+}
+
+#[test]
+fn an_unknown_change_can_retry_the_board_read_without_a_draft() {
+    for selection in [None, Some("b2")] {
+        let mut app = app();
+        app.board = Some(board(1));
+        app.resolving_unknown = true;
+        app.force = false;
+        if let Some(id) = selection {
+            app.select(1, Some(id.into()));
+        }
+        let (sent, received) = std::sync::mpsc::channel();
+        app.worker = worker(move |job| {
+            sent.send(job).unwrap();
+            event(Ok(Reply::Theme))
+        });
+        let ctx = egui::Context::default();
+        super::clipboard_tests::click_view(&ctx, &mut app, "Retry", |app, ui, look| {
+            app.keys_screen(ui, look, true)
+        });
+        app.pump_reads();
+        let job = received
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .unwrap();
+        assert!(matches!(job, Job::Refresh { board: true, .. }));
+        assert_eq!(app.control.selected(), selection);
+    }
+}
+
+#[test]
+fn an_unknown_indicator_needs_a_fresh_board_before_retargeting_the_draft() {
+    let mut app = app();
+    app.board = Some(board(1));
+    app.new_name = "My indicator".into();
+    app.resolving_unknown = true;
+    app.force = false;
+    let (sent, received) = std::sync::mpsc::channel();
+    app.worker = worker(move |job| {
+        let Job::Refresh { board: read, .. } = job else {
+            panic!("expected a read, got {job:?}");
+        };
+        sent.send(read).unwrap();
+        event(Ok(Reply::Refresh(Refresh {
+            status: json!({"view_revision":"2"}),
+            board: read.then(|| board(2)),
+            inspection: None,
+        })))
+    });
+    let ctx = egui::Context::default();
+    let drain = |app: &mut App| {
+        let deadline = Instant::now() + std::time::Duration::from_secs(2);
+        while app.worker.busy() {
+            assert!(Instant::now() < deadline);
+            let _ = app.pump_replies(&ctx);
+            std::thread::yield_now();
+        }
+    };
+    app.worker
+        .submit(Job::Refresh {
+            board: false,
+            overview: true,
+            selected: None,
+        })
+        .unwrap();
+    drain(&mut app);
+    assert!(!app.choose_indicator_slot(0));
+    super::clipboard_tests::click_view(&ctx, &mut app, "Retry", |app, ui, look| {
+        app.keys_screen(ui, look, true)
+    });
+    app.pump_reads();
+    drain(&mut app);
+    assert_eq!(received.try_iter().collect::<Vec<_>>(), [false, true]);
+    assert!(app.choose_indicator_slot(0));
+    assert_eq!(app.typed_name(0), Some("My indicator"));
+    assert!(!app.worker.busy());
+}
+
+#[test]
+fn a_late_indicator_failure_preserves_the_new_selection_and_never_replays() {
+    for (unknown, code) in [(true, "io_error"), (false, "cursor_expired")] {
+        let mut app = app();
+        app.board = Some(board(1));
+        app.select(0, None);
+        app.plugins.form_pending = true;
+        let (sent, received) = std::sync::mpsc::channel();
+        app.worker = worker(move |job| {
+            sent.send(job).unwrap();
+            let error = crate::session::Error {
+                code: code.into(),
+                unknown,
+                ..crate::session::Error::protocol()
+            };
+            Event {
+                plugin_apply: true,
+                connected: !unknown,
+                ..event(Ok(Reply::IndicatorAssignment(Err(error))))
+            }
+        });
+        app.worker
+            .submit(Job::CreateIndicator {
+                slot: crate::plugins::IndicatorSlot {
+                    folder: "f1".into(),
+                    position: 0,
+                    name: "Memory".into(),
+                },
+                source: rad_api::VisualSource {
+                    type_key: "org.rad.gauges#memory".into(),
+                    parameters: Some(rad_api::PluginParameters {
+                        schema_version: 1,
+                        values: Default::default(),
+                    }),
+                },
+            })
+            .unwrap();
+        let mut other = board(3);
+        other.folder["id"] = json!("f2");
+        app.board = Some(other);
+        app.select(1, Some("b2".into()));
+        app.adopt_inspection(inspection(3, vec![]));
+        app.draft.name = "Local".into();
+        app.force = false;
+        let ctx = egui::Context::default();
+        let deadline = Instant::now() + std::time::Duration::from_secs(2);
+        while app.worker.busy() {
+            assert!(Instant::now() < deadline);
+            let _ = app.pump_replies(&ctx);
+            std::thread::yield_now();
+        }
+        assert_eq!(app.control.selected(), Some("b2"));
+        assert_eq!(app.draft.name, "Local");
+        assert_eq!(app.folder().as_deref(), Some("f2"));
+        assert!(app.force && !app.plugins.form_pending);
+        assert!(matches!(&app.message_kind, MessageKind::Error(detail) if detail == code));
+        let notice = if unknown {
+            "Checking what changed…"
+        } else {
+            "The key was created, but the indicator was not saved. Check the key and try again."
+        };
+        assert!(app.message.starts_with(tr(app.es, notice)));
+        assert_eq!(app.resolving_unknown, unknown);
+        assert_eq!(received.try_iter().count(), 1);
+        assert!(app.pending_action.is_none());
     }
 }
 

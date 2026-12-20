@@ -165,6 +165,25 @@ pub(super) fn dynamic_choice(
     *value != before
 }
 
+pub(super) fn list_errors(form: &FormDraft) -> Vec<String> {
+    let mut errors = Vec::new();
+    for (index, field) in form.definition.schema.fields.iter().enumerate() {
+        if let Some(ListState::Failed(failure)) = form.list(index)
+            && form.fields[index].is_some()
+            && form.waiting_for(index).is_none()
+        {
+            let code = match failure {
+                Failure::NoAnswer => "options_timeout",
+                Failure::PluginUnavailable => "executor_unavailable",
+                Failure::Busy => "resource_exhausted",
+                Failure::Other(code) => code,
+            };
+            errors.push(format!("{} · {code}", field.id));
+        }
+    }
+    errors
+}
+
 pub(super) fn list_status(
     ui: &mut egui::Ui,
     look: &Look,

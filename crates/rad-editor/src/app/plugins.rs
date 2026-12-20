@@ -1,10 +1,12 @@
 use super::{
-    App, Job,
+    App, Job, PendingIndicator,
     look::{Icon, Look, icon_button, paint_icon, single_line},
     settings::layout,
     string, tr,
 };
-use crate::plugins::{CatalogEntry, FormDraft, FormTarget, LoadedForm, SourceChange, Visual};
+use crate::plugins::{
+    CatalogEntry, FormDraft, FormTarget, IndicatorSlot, LoadedForm, SourceChange, Visual,
+};
 use eframe::egui;
 use serde_json::Value;
 #[cfg(test)]
@@ -24,15 +26,13 @@ pub(super) struct PluginUi {
     pub catalog_loaded: bool,
     pub visual_due: bool,
     pub form: Option<(FormTarget, LoadedForm)>,
-    initial_settings: Option<Vec<Option<String>>>,
+    initial_fields: Option<Vec<Option<String>>>,
     pub visuals: BTreeMap<String, Face>,
     pub admin_pending: bool,
     pub form_pending: bool,
     pub form_loading: bool,
     form_load_current: bool,
     pub settings_reload: Option<String>,
-    pub log_selected: String,
-    pub log: Option<rad_api::PluginLogView>,
     pub resources: BTreeMap<
         String,
         (
@@ -70,23 +70,33 @@ struct Confirmation {
 impl PluginUi {
     pub fn clear_form(&mut self) {
         self.form = None;
-        self.initial_settings = None;
+        self.initial_fields = None;
         self.form_load_current = false;
+    }
+    pub(super) fn new_indicator_slot(&self) -> Option<&IndicatorSlot> {
+        match self.form.as_ref()? {
+            (FormTarget::NewIndicator(slot), _) => Some(slot),
+            _ => None,
+        }
     }
     pub(super) fn form_edited(&self) -> bool {
         self.form.as_ref().is_some_and(|(_, loaded)| {
             loaded.form.as_ref().is_some_and(|form| {
-                form.dirty && self.initial_settings.as_ref() != Some(&form.fields)
+                form.dirty && self.initial_fields.as_ref() != Some(&form.fields)
             })
         })
     }
     pub fn accept_form(&mut self, target: FormTarget, mut loaded: LoadedForm) {
         self.form_loading = false;
         if std::mem::take(&mut self.form_load_current) {
-            self.initial_settings = None;
+            self.initial_fields = None;
             if let Some(form) = loaded.form.as_mut() {
-                if matches!(target, FormTarget::Settings(_)) && loaded.original.is_empty() {
-                    self.initial_settings = Some(form.fields.clone());
+                if matches!(
+                    target,
+                    FormTarget::Settings(_) | FormTarget::NewIndicator(_)
+                ) && loaded.original.is_empty()
+                {
+                    self.initial_fields = Some(form.fields.clone());
                 }
                 form.set_texts(&loaded.type_key, self.texts(&loaded.type_key));
             }
@@ -135,7 +145,6 @@ impl PluginUi {
         self.adding = false;
         self.source_edited = true;
         self.dependency_credentials = None;
-        self.log = None;
         self.resources.clear();
         self.manifest_pending = None;
         self.manifest_invalidated = false;
@@ -223,6 +232,11 @@ impl PluginUi {
             .as_array()?
             .iter()
             .find(|v| v["id"] == self.selected)
+    }
+    pub(super) fn version_for_log(&self) -> Option<&Value> {
+        self.selected_item()
+            .filter(|item| item["diagnostic"] != "incompatible_plugin")
+            .map(|item| &item["selected"])
     }
     fn next_admin_request(&mut self, operation: &'static str) -> Option<crate::Request> {
         if matches!(operation, "update" | "reinstall")
@@ -578,62 +592,73 @@ fn plugin_more(
     look: &Look,
     plugins: &mut PluginUi,
     idle: bool,
-    es: impl Into<crate::preferences::Language> + Copy,
+    es: crate::preferences::Language,
+    copied_key: &mut Option<String>,
 ) {
     let Some(item) = plugins.selected_item().cloned() else {
         return;
     };
     let id = string(&item["id"]);
     ui.add_space(8.);
-    egui::CollapsingHeader::new(tr(es, "View details"))
-        .id_salt(("plugin-details", &id))
-        .show(ui, |ui| {
-            ui.label(look.muted_text(&id).small());
-            ui.label(format!(
-                "{} {} · {} {} · {}",
-                tr(es, "Selected"),
-                version(&item["selected"]),
-                tr(es, "Previous"),
-                version(&item["previous"]),
-                item["host"].as_str().unwrap_or("absent")
-            ));
-            if let Some(source) = item["source"].as_str() {
-                ui.label(source);
-            }
-            if let Some(code) = item["diagnostic"].as_str() {
-                ui.label(code);
-            }
-            if let Some((_, resources)) = plugins.resources.get(&id) {
-                resource_details(ui, resources, es);
-            } else if idle
-                && plugins.manifest_pending.is_none()
-                && ui.button(tr(es, "Declared resources")).clicked()
-            {
-                plugins.manifest_request = Some(id.clone());
-            }
-            if !idle {
-                return;
-            }
-            ui.horizontal_wrapped(|ui| {
-                let registered = item["source"].as_str().and_then(installation_source);
-                if item["source_trusted"] == true
-                    && let Some(source) = registered
-                    && ui.button(tr(es, "Reinstall")).clicked()
-                {
-                    plugins.source = source;
-                    plugins.trusted = true;
-                    plugins.operation_request = Some("reinstall");
+    let host = item["host"].as_str().unwrap_or("absent");
+    let code = item["diagnostic"].as_str().unwrap_or_default();
+    if !code.is_empty() || matches!(host, "failed" | "residual") {
+        let detail = format!(
+            "{id}\n{} {} · {} {} · {host}\n{code}",
+            tr(es, "Selected"),
+            version(&item["selected"]),
+            tr(es, "Previous"),
+            version(&item["previous"]),
+        );
+        super::clipboard::diagnostic(ui, es, copied_key, "plugin", detail.trim_end());
+    }
+    let source = item["source"].as_str();
+    let can_request = idle && plugins.manifest_pending.is_none() && code != "incompatible_plugin";
+    if source.is_some() || plugins.resources.contains_key(&id) || can_request {
+        egui::CollapsingHeader::new(tr(es, "Plugin information"))
+            .id_salt(("plugin-information", &id))
+            .show(ui, |ui| {
+                if let Some(source) = source {
+                    ui.add(egui::Label::new(source).wrap());
                 }
-                if !item["previous"].is_null() && ui.button(tr(es, "Rollback")).clicked() {
-                    plugins.operation_request = Some("rollback");
+                if let Some((_, resources)) = plugins.resources.get(&id) {
+                    resource_details(ui, resources, es);
+                } else if can_request && ui.button(tr(es, "Declared resources")).clicked() {
+                    plugins.manifest_request = Some(id.clone());
                 }
             });
-        });
-    if idle {
-        ui.add_space(8.);
-        if ui.add(look.dangerous(tr(es, "Remove"))).clicked() {
-            plugins.operation_request = Some("uninstall");
-        }
+    }
+    if !idle || plugins.pending_confirmation().is_some() {
+        return;
+    }
+    let trusted = source
+        .filter(|_| item["source_trusted"] == true)
+        .and_then(installation_source);
+    let previous = !item["previous"].is_null();
+    if trusted.is_some() || previous {
+        egui::CollapsingHeader::new(tr(es, "Maintenance"))
+            .id_salt(("plugin-maintenance", &id))
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    if let Some(source) = trusted
+                        && ui.button(tr(es, "Reinstall")).clicked()
+                    {
+                        plugins.source = source;
+                        plugins.trusted = true;
+                        plugins.operation_request = Some("reinstall");
+                    }
+                    if previous {
+                        if ui.button(tr(es, "Rollback")).clicked() {
+                            plugins.operation_request = Some("rollback");
+                        }
+                        ui.label(look.muted_text(version(&item["previous"])));
+                    }
+                });
+            });
+    }
+    ui.add_space(8.);
+    if ui.add(look.dangerous(tr(es, "Remove"))).clicked() {
+        plugins.operation_request = Some("uninstall");
     }
 }
 fn add_plugin(
@@ -943,6 +968,143 @@ impl App {
         true
     }
 
+    pub(super) fn indicator_slot_ready(&self, slot: &IndicatorSlot) -> bool {
+        self.selected_slot == Some(slot.position)
+            && self.control.selected().is_none()
+            && self
+                .board
+                .as_ref()
+                .is_some_and(|board| board.folder["id"] == slot.folder)
+            && self.empty_slot(slot.position)
+    }
+    pub(super) fn local_indicator_draft(&self) -> bool {
+        (!self.connected || self.selected_slot.is_none())
+            && (self.plugins.new_indicator_slot().is_some() || self.has_new_name())
+    }
+    fn begin_indicator(&mut self, pending: PendingIndicator) {
+        self.selected_at = std::time::Instant::now();
+        self.pending_indicator = Some(pending);
+    }
+    pub(super) fn indicator_progress(&self, ui: &mut egui::Ui, look: &Look) {
+        let (name, message) = match &self.pending_indicator {
+            Some(PendingIndicator::LoadingForm(name)) => (name, "Loading…"),
+            Some(PendingIndicator::Creating(slot)) => {
+                (&slot.name, "Saving — awaiting durable confirmation")
+            }
+            Some(PendingIndicator::AwaitingBoard { slot, .. }) => {
+                (&slot.name, "Checking what changed…")
+            }
+            None => return,
+        };
+        if self.selected_slot.is_some() {
+            ui.label(name);
+        }
+        if self.can_retry_board() {
+            return;
+        }
+        let waited = self.selected_at.elapsed();
+        if waited >= super::LOADING_DELAY {
+            ui.label(look.muted_text(tr(self.es, message)));
+        } else {
+            ui.ctx()
+                .request_repaint_after(super::LOADING_DELAY - waited);
+        }
+    }
+    fn request_empty_slot(&self, ui: &mut egui::Ui, look: &Look) {
+        if self.awaiting_board() {
+            if !self.can_retry_board() {
+                ui.label(look.muted_text(tr(self.es, "Checking what changed…")));
+            }
+            return;
+        }
+        let available = self.board.as_ref().is_some_and(|board| {
+            (0..board.grid.key_count()).any(|position| self.empty_slot(position))
+        });
+        let prompt = if available {
+            "Choose an empty key on the deck to use these settings."
+        } else {
+            "No empty keys in this folder. Go back to discard these settings."
+        };
+        ui.colored_label(look.warn, tr(self.es, prompt));
+    }
+    pub(super) fn choose_indicator_slot(&mut self, position: usize) -> bool {
+        if !self.connected
+            || !self.local_indicator_draft()
+            || self.pending_indicator.is_some()
+            || self.plugins.form_pending
+            || self.awaiting_board()
+            || !self.empty_slot(position)
+        {
+            return false;
+        }
+        let Some(folder) = self.folder() else {
+            return false;
+        };
+        if let Some((FormTarget::NewIndicator(slot), _)) = &mut self.plugins.form {
+            slot.folder = folder;
+            slot.position = position;
+        }
+        self.selected_slot = Some(position);
+        self.form_leave.reset();
+        true
+    }
+    pub(super) fn place_indicator(&mut self, position: usize, key: &str) {
+        if !self.connected
+            || self.plugins.form_pending
+            || self.plugins.form_loading
+            || self.pending_indicator.is_some()
+        {
+            return;
+        }
+        let Some(entry) = self
+            .plugins
+            .catalog
+            .iter()
+            .find(|e| e.type_key == key && e.ready && e.is_indicator())
+        else {
+            return self.warn(tr(
+                self.es,
+                "Plugin unavailable. Original configuration retained.",
+            ));
+        };
+        if let Some(id) = self.slot_id(position) {
+            let current = self
+                .board
+                .as_ref()
+                .and_then(|board| super::visual_type(board, &id));
+            if current.is_none_or(|current| current != key) && self.can_leave_key() {
+                self.open_plugin_form(key, None, FormTarget::Visual(id));
+            }
+            return;
+        }
+        if !self.empty_slot(position) {
+            return;
+        }
+        let Some(folder) = self.folder() else { return };
+        let slot = IndicatorSlot {
+            folder,
+            position,
+            name: self
+                .typed_name(position)
+                .unwrap_or_else(|| entry.shown(self.es))
+                .to_owned(),
+        };
+        if let Some(source) = entry.initial_indicator() {
+            if self.command(Job::CreateIndicator {
+                slot: slot.clone(),
+                source,
+            }) {
+                self.begin_indicator(PendingIndicator::Creating(slot));
+                self.plugins.form_pending = true;
+            }
+        } else {
+            let name = slot.name.clone();
+            self.open_plugin_form(key, None, FormTarget::NewIndicator(slot));
+            if self.plugins.form_loading {
+                self.begin_indicator(PendingIndicator::LoadingForm(name));
+            }
+        }
+    }
     pub(super) fn open_plugin_form(
         &mut self,
         key: &str,
@@ -971,6 +1133,7 @@ impl App {
         }
     }
     pub(super) fn discard_plugin_page(&mut self) {
+        self.recent_log.dismiss();
         if !self.key_form_open()
             && (self.plugins.settings_asked.is_some() || self.plugins.form.is_some())
         {
@@ -1003,11 +1166,7 @@ impl App {
         }
         if let Some(code) = self.plugins.status["error"].as_str() {
             ui.label(crate::status::describe_error(code, self.es));
-            egui::CollapsingHeader::new(tr(self.es, "View details"))
-                .id_salt(("plugin-error", code))
-                .show(ui, |ui| {
-                    ui.label(code);
-                });
+            super::clipboard::diagnostic(ui, self.es, &mut self.copied_key, "plugin-error", code);
         }
         if self.plugins.page_id().is_some() {
             let title = if self.plugins.adding {
@@ -1061,8 +1220,13 @@ impl App {
         }
         if self.plugins.dependency_credentials.as_ref() == Some(&id) {
             ui.add_space(8.);
-            self.credentials
-                .show(ui, &mut self.credential_worker, self.connected, self.es);
+            self.credentials.show(
+                ui,
+                &mut self.credential_worker,
+                self.connected,
+                self.es,
+                &mut self.copied_key,
+            );
             if ui.button(tr(self.es, "Close credentials")).clicked()
                 && self.form_leave.request(self.credentials.editing())
             {
@@ -1087,10 +1251,20 @@ impl App {
                 .is_some_and(|item| item["has_settings"] == true)
         {
             self.open_plugin_form(&id, None, FormTarget::Settings(id.clone()));
-            self.plugins.settings_asked = self.plugins.form_loading.then_some(id);
+            self.plugins.settings_asked = self.plugins.form_loading.then(|| id.clone());
+        }
+        if self.plugins.version_for_log().is_some() {
+            self.show_recent_log(ui, look, Some(&id));
         }
         let can_change = idle && !self.plugin_settings_unapplied();
-        plugin_more(ui, look, &mut self.plugins, can_change, self.es);
+        plugin_more(
+            ui,
+            look,
+            &mut self.plugins,
+            can_change,
+            self.es,
+            &mut self.copied_key,
+        );
     }
     fn plugin_intents(&mut self) {
         if let Some(plugin_id) = self.plugins.manifest_request.take()
@@ -1136,6 +1310,7 @@ impl App {
     }
     fn send_admin(&mut self, operation: &'static str, request: crate::Request) {
         if self.command(Job::Request(request)) {
+            self.recent_log.dismiss_plugin();
             self.plugins.admin_pending = true;
             self.plugins.trusted = false;
             self.plugins.submitted = Some(operation);
@@ -1148,7 +1323,13 @@ impl App {
             .iter()
             .find(|entry| entry.type_key == type_key)
             .map(|entry| entry.shown(self.es).to_owned())
-            .unwrap_or_else(|| type_key.to_owned())
+            .unwrap_or_else(|| {
+                if type_key.contains('#') {
+                    tr(self.es, "Unavailable").to_owned()
+                } else {
+                    tr(self.es, "Plugin").to_owned()
+                }
+            })
     }
     pub(super) fn current_visual(&self) -> Option<String> {
         self.inspection
@@ -1165,17 +1346,24 @@ impl App {
                     .plugins
                     .catalog
                     .iter()
-                    .any(|entry| entry.visual && entry.ready && !entry.linked_visual()))
+                    .any(|entry| entry.ready && entry.is_indicator()))
     }
-    pub(super) fn appearance_control(&mut self, ui: &mut egui::Ui, look: &Look, id: &str) {
+    pub(super) fn appearance_control(
+        &mut self,
+        ui: &mut egui::Ui,
+        look: &Look,
+        id: &str,
+        inline: bool,
+    ) {
         let current = self.current_visual();
-        let configure = current.as_ref().is_some_and(|key| {
-            !self
-                .plugins
-                .catalog
-                .iter()
-                .any(|e| &e.type_key == key && e.linked_visual())
-        });
+        let configure = !inline
+            && current.as_ref().is_some_and(|key| {
+                !self
+                    .plugins
+                    .catalog
+                    .iter()
+                    .any(|e| &e.type_key == key && e.linked_visual())
+            });
         let manual = tr(self.es, "Manual");
         let shown = current
             .as_deref()
@@ -1211,10 +1399,10 @@ impl App {
                         .catalog
                         .clone()
                         .into_iter()
-                        .filter(|entry| entry.visual && entry.ready && !entry.linked_visual())
+                        .filter(|entry| entry.ready && entry.is_indicator())
                     {
                         let chosen = current.as_deref() == Some(entry.type_key.as_str());
-                        if ui.selectable_label(chosen, entry.shown(self.es)).clicked() {
+                        if ui.selectable_label(chosen, entry.shown(self.es)).clicked() && !chosen {
                             self.open_plugin_form(
                                 &entry.type_key,
                                 None,
@@ -1243,8 +1431,12 @@ impl App {
             return;
         };
         if let Some(form) = &loaded.form {
+            let context = match &target {
+                FormTarget::NewIndicator(_) => format!("indicator:{}", loaded.type_key),
+                _ => format!("{target:?}:{}", loaded.type_key),
+            };
             self.credentials.bind(
-                &format!("{target:?}:{}", loaded.type_key),
+                &context,
                 &loaded.type_key,
                 &form.definition.credential_slots,
             );
@@ -1252,7 +1444,12 @@ impl App {
             self.credentials.clear();
         }
         let mut request = None;
+        let mut form_errors = Vec::new();
         if !self.plugins.form_pending && self.connected {
+            let needs_slot = matches!(&target, FormTarget::NewIndicator(slot) if !self.indicator_slot_ready(slot));
+            if needs_slot {
+                self.request_empty_slot(ui, look);
+            }
             if let Some(form) = loaded.form.as_mut() {
                 if matches!(target, FormTarget::Action(_))
                     && self.current_visual().is_none()
@@ -1261,14 +1458,15 @@ impl App {
                     form.dirty = true;
                 }
                 if form.compatible() {
-                    form_ui(ui, look, form, self.es);
+                    form_ui(ui, look, form, self.es, None);
+                    form_errors = super::options::list_errors(form);
                 } else {
                     ui.colored_label(look.warn, tr(self.es, "Incompatible parameters preserved; no migration. Remove explicitly if needed."));
                 }
                 ui.add_space(4.);
                 match form.publish() {
                     Ok(Some(value)) => {
-                        if ui.add(look.primary(tr(self.es, "Apply"))).clicked() {
+                        if !needs_slot && ui.add(look.primary(tr(self.es, "Apply"))).clicked() {
                             let linked = form.texts.binds_visual(&loaded.type_key);
                             let destination = match &target {
                                 FormTarget::AddAction(button) => Some((
@@ -1296,6 +1494,17 @@ impl App {
                                         texts: form.texts.clone(),
                                         mutation,
                                     })
+                                } else if let FormTarget::NewIndicator(slot) = &target {
+                                    Job::CreateIndicator {
+                                        slot: slot.clone(),
+                                        source: rad_api::VisualSource {
+                                            type_key: loaded.type_key.clone(),
+                                            parameters: Some(
+                                                serde_json::from_value(value)
+                                                    .expect("validated plugin draft"),
+                                            ),
+                                        },
+                                    }
                                 } else {
                                     Job::PluginApply(target.request(&loaded.type_key, value))
                                 },
@@ -1305,7 +1514,8 @@ impl App {
                     Ok(None) => {
                         ui.label(look.muted_text(tr(self.es, "Unchanged — nothing to publish")));
                     }
-                    Err(_) => {
+                    Err(code) => {
+                        form_errors.push(code.to_owned());
                         ui.colored_label(
                             look.warn,
                             tr(
@@ -1325,12 +1535,18 @@ impl App {
                 );
             }
         }
-        self.credentials
-            .show(ui, &mut self.credential_worker, self.connected, self.es);
+        self.credentials.show(
+            ui,
+            &mut self.credential_worker,
+            self.connected,
+            self.es,
+            &mut self.copied_key,
+        );
         if self.plugins.form_pending {
             ui.label(look.muted_text(tr(self.es, "Saving — awaiting durable confirmation")));
         }
-        if loaded.form.as_ref().is_none_or(|form| !form.compatible()) {
+        let preserved = loaded.form.as_ref().is_none_or(|form| !form.compatible());
+        if preserved {
             egui::CollapsingHeader::new(tr(self.es, "Preserved configuration (read only)")).show(
                 ui,
                 |ui| {
@@ -1348,39 +1564,49 @@ impl App {
                 },
             );
         }
-        if !matches!(target, FormTarget::Settings(_)) {
-            ui.collapsing(tr(self.es, "View details"), |ui| {
-                ui.label(look.muted_text(&loaded.type_key).small());
-            });
+        if preserved || !form_errors.is_empty() {
+            form_errors.insert(0, loaded.type_key.clone());
+            super::clipboard::diagnostic(
+                ui,
+                self.es,
+                &mut self.copied_key,
+                "plugin-form",
+                &form_errors.join("\n"),
+            );
         }
         if let Some(request) = request
             && self.command(request)
         {
+            if let FormTarget::NewIndicator(slot) = &target {
+                self.begin_indicator(PendingIndicator::Creating(slot.clone()));
+            }
             self.plugins.form_pending = true;
         }
         self.plugins.form = Some((target, loaded));
     }
     pub(super) fn key_form_open(&self) -> bool {
-        self.plugins
-            .form
-            .as_ref()
-            .is_some_and(|(target, _)| !matches!(target, FormTarget::Settings(_)))
+        match &self.plugins.form {
+            Some((target, _)) => !matches!(target, FormTarget::Settings(_)),
+            None => self.local_indicator_draft(),
+        }
     }
-    fn key_form_unapplied(&self) -> bool {
-        self.plugins
-            .form
-            .as_ref()
-            .is_some_and(|(_, loaded)| loaded.form.as_ref().is_some_and(|f| f.dirty))
+    pub(super) fn form_unapplied(&self) -> bool {
+        self.plugins.form_edited()
             || self.credentials.editing()
+            || (self.local_indicator_draft() && self.has_new_name())
     }
     pub(super) fn leave_key_form(&mut self) {
-        if self.form_leave.request(self.key_form_unapplied()) {
+        if self.form_leave.request(self.form_unapplied()) {
             self.close_form();
         }
     }
     fn close_form(&mut self) {
-        self.plugins.clear_form();
-        self.credentials.clear();
+        if self.local_indicator_draft() {
+            self.deselect();
+        } else {
+            self.plugins.clear_form();
+            self.credentials.clear();
+        }
         self.form_leave.reset();
     }
     pub(super) fn key_form(&mut self, ui: &mut egui::Ui, look: &Look) {
@@ -1390,7 +1616,7 @@ impl App {
             .form
             .as_ref()
             .map(|(_, loaded)| self.plugin_label(&loaded.type_key))
-            .unwrap_or_default();
+            .unwrap_or_else(|| self.new_name.clone());
         let pad = padding(ui);
         egui::Frame::new()
             .inner_margin(egui::Margin::symmetric(pad, 0))
@@ -1410,7 +1636,7 @@ impl App {
                         single_line(ui.painter(), &title, ui.available_width(), 18., look.text);
                     look.heading_label(ui, label).on_hover_text(&title);
                 });
-                if self.form_leave.asking(self.key_form_unapplied()) {
+                if self.form_leave.asking(self.form_unapplied()) {
                     ui.colored_label(look.warn, tr(self.es, "Some changes are not applied"));
                     ui.horizontal_wrapped(|ui| {
                         if ui.button(tr(self.es, "Keep editing")).clicked() {
@@ -1425,7 +1651,22 @@ impl App {
                     .auto_shrink(false)
                     .id_salt(("key-form", self.selection, &title))
                     .show(ui, |ui| {
-                        self.plugin_form_ui(ui, look);
+                        if self.plugins.new_indicator_slot().is_some()
+                            && self.has_new_name()
+                            && (self.plugins.form_pending || !self.connected)
+                        {
+                            ui.label(&self.new_name);
+                        }
+                        if !self.connected && self.local_indicator_draft() {
+                            return;
+                        }
+                        if self.plugins.form.is_some() {
+                            self.plugin_form_ui(ui, look);
+                        } else if self.pending_indicator.is_some() {
+                            self.indicator_progress(ui, look);
+                        } else if self.local_indicator_draft() {
+                            self.request_empty_slot(ui, look);
+                        }
                         ui.add_space(10.);
                     });
             });
@@ -1585,11 +1826,12 @@ pub(super) fn form_ui(
     look: &Look,
     form: &mut FormDraft,
     es: impl Into<crate::preferences::Language> + Copy,
+    inline_label_width: Option<f32>,
 ) {
     use rad_plugin_contract::FieldKind;
     let language = es.into();
-    const LABEL: f32 = 120.;
-    let stacked = ui.available_width() < 500.;
+    let label_width = inline_label_width.unwrap_or(120.);
+    let stacked = inline_label_width.is_none() && ui.available_width() < 500.;
     for (index, field) in form.definition.schema.fields.clone().iter().enumerate() {
         if form.settings && matches!(field.kind, FieldKind::DynamicChoice { .. }) {
             ui.label(format!(
@@ -1611,10 +1853,10 @@ pub(super) fn form_ui(
             ui.horizontal(|ui| {
                 if !stacked {
                     ui.allocate_ui_with_layout(
-                        egui::vec2(LABEL, ui.spacing().interact_size.y),
+                        egui::vec2(label_width, ui.spacing().interact_size.y),
                         egui::Layout::left_to_right(egui::Align::Center),
                         |ui| {
-                            ui.set_width(LABEL);
+                            ui.set_width(label_width);
                             ui.add(egui::Label::new(look.muted_text(&label)).wrap());
                         },
                     );
@@ -1712,7 +1954,7 @@ pub(super) fn form_ui(
                 let indent = if stacked {
                     0.
                 } else {
-                    LABEL + ui.spacing().item_spacing.x
+                    label_width + ui.spacing().item_spacing.x
                 };
                 super::options::list_status(ui, look, form, index, es, indent);
             }

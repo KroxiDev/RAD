@@ -16,11 +16,17 @@ detalle.
 
 - **S1 · Funcionamiento, no mecanismo.** En el uso normal no aparecen IDs,
   revisiones, generaciones, códigos, rutas, bytes ni nombres de procesos.
-- **S2 · Detalles técnicos.** En una tecla, «Avanzado» reúne los IDs para
-  copiar y los permisos de la tecla y sus acciones. En Ajustes, «Automatización»
-  controla los permisos globales y «Avanzado» reúne los registros de RAD y
-  de los plugins. La versión actual se muestra directamente en Actualizaciones.
-  Cada error tiene «Ver detalles».
+- **S2 · Detalles técnicos.** En Ajustes, «Automatización» reúne los permisos
+  y los identificadores para scripts. «Ver registro» abre el registro de RAD en
+  Aplicación y el de cada plugin compatible en su ficha. La versión actual se
+  muestra directamente en Actualizaciones.
+  «Ver detalles» se reserva para errores con diagnóstico. «Copiar diagnóstico»
+  copia el detalle mostrado solo al pulsarlo, sin incluir contraseñas, datos
+  de formularios ni registros. En fallos del servicio, del inicio automático
+  o de una actualización, el detalle combina un código de error con la unidad
+  del servicio o la versión de RAD. Excluye rutas y salidas de comandos.
+  Los formularios sin fallos y las operaciones satisfactorias, incluidas
+  «Probar» y las actualizaciones, omiten estos controles.
 - **S3 · Mensajes llanos con una acción.** Cada error dice qué pasó y ofrece qué
   hacer; siempre hay una salida.
 - **S4 · El sistema decide lo que puede decidir solo.** Conserva los IDs al restaurar
@@ -70,7 +76,7 @@ Referencia en español; el catálogo inglés usa sus equivalentes.
 | Carpeta de datos insegura | «RAD no puede usar su carpeta de datos» | Ver detalles |
 | El runtime no arranca | «RAD no pudo arrancar» | Reintentar · Ver detalles |
 | Tope de reinicios alcanzado | «RAD se detuvo por un error» | Reintentar · Ver detalles |
-| Instalar un plugin | Qué se instala y de dónde, con «Instala solo plugins de fuentes en las que confíes» | Instalar · Ver detalles |
+| Instalar un plugin | Qué se instala y de dónde, con «Instala solo plugins de fuentes en las que confíes» | Instalar |
 | Actualización desde otro origen | Ambos orígenes, en lenguaje llano | Confirmar |
 
 ## Distribución del editor
@@ -89,12 +95,20 @@ el estado del dispositivo y el acceso a Ajustes o la vuelta a las teclas.
   de Acciones. La rejilla conserva el tamaño y la posición para que se pueda
   pasar de una tecla a otra sin perder la referencia. Cerrar la edición devuelve
   la paleta. «Añadir» permite elegir una acción para la tecla actual y volver.
-- **Edición.** En una ventana de escritorio, la vista previa, el texto, la
+- **Edición.** El título de la tecla permite editar su nombre. El número de
+  tecla sigue visible y el nombre se guarda o descarta junto con el resto
+  del borrador. El nombre pendiente se conserva al cambiar el visual, incluso
+  al añadir o quitar una acción vinculada. Si también se editaron la apariencia,
+  las opciones del indicador o las acciones, se guardan o descartan esos cambios
+  antes de elegir otro visual. Las caras y las imágenes se toman de la nueva
+  lectura de la tecla.
+  El texto que aparece en la tecla se edita junto a la vista previa.
+  En una ventana de escritorio, la vista previa, el texto, la
   imagen, el gesto y una secuencia habitual de hasta tres acciones deben caber
   sin desplazar el panel. Para planes largos o ventanas pequeñas, se desplaza
   el contenido y las acciones del pie siguen al alcance.
 - **Ajustes.** El menú lateral separa Stream Deck, Aplicación, Plugins, Copias,
-  Automatización, Actualizaciones y Avanzado. El contenido muestra una sección
+  Automatización y Actualizaciones. El contenido muestra una sección
   por vez. En ventanas estrechas, un selector ofrece las mismas secciones.
 - **Transiciones.** Al entrar en la edición se desliza solo el contenido del
   panel, de derecha a izquierda. Al entrar en Ajustes se desliza la pantalla
@@ -106,34 +120,63 @@ el estado del dispositivo y el acceso a Ajustes o la vuelta a las teclas.
 - **Resolver antes de preguntar.** Ante un resultado desconocido, el editor vuelve a
   leer el estado y muestra lo que ocurrió; solo si no puede saberlo lo dice en
   lenguaje llano. La acción se repite solo si el usuario la pide.
+- **Automatización.** En Ajustes, «Consultar», «Modificar» y «Ejecutar»
+  definen los permisos globales. «Excepciones e identificadores» permite
+  recorrer carpetas sin cambiar la carpeta activa del deck. Parte de la
+  tecla seleccionada, si la hay. Las posiciones distinguen a las teclas con
+  el mismo nombre. Se pueden copiar los identificadores de la carpeta, la
+  tecla y cada acción del plan.
+  La tecla hereda los permisos globales y cada acción hereda los de la
+  tecla. Al desactivar la herencia, los permisos propios empiezan con los valores
+  efectivos publicados. Cada «Aplicar permisos» guarda solo el cambio de su
+  fila. Los permisos globales se aplican por separado. Tras enviarlos,
+  el editor espera a leer los permisos publicados antes de admitir otro
+  cambio. Si falla esa lectura, «Volver a leer los permisos» recupera los
+  permisos globales y después el tablero si falta para las excepciones.
+  Si las revisiones difieren, el editor vuelve a leer ambas vistas una vez.
+  «Reintentar» permite recuperar las excepciones sin repetir el envío ni
+  perder los borradores. Modificar o ejecutar activa la consulta y
+  desactivar la consulta quita también los otros dos permisos.
 - **Copias.** En Ajustes → Copias, «Export Backup» («Exportar copia» en español)
   guarda con un clic la configuración publicada en `~/RAD Backups`, fuera de los
   datos de RAD, con un nombre nuevo sin sobrescribir otras copias. No exporta al
   abrir la sección. Ambas opciones de exportación piden guardar los borradores
-  antes de iniciar. La exportación usa el worker cliente, muestra la ubicación bajo
-  «Ver detalles» al terminar y la deja seleccionada para la restauración manual.
+  antes de iniciar. Al terminar, el editor deja la copia seleccionada para la
+  restauración manual y muestra solo el nombre del archivo. «Copiar ruta» en el
+  aviso de éxito copia la ruta del archivo guardado aunque se escriba otro destino.
   La copia excluye las contraseñas y los ejecutables de plugins.
 - **Restaurar.** Se confirma en Copias y se puede deshacer. Al pasar a otra
   sección de Ajustes con una restauración pendiente, se ofrece volver a
   revisarla o cancelarla.
-- **Plugins.** Los oficiales se instalan desde una lista, con un botón; uno de
-  terceros, pegando su enlace de GitHub. Actualizar usa el origen registrado. Mientras
-  un plugin funcione, no se muestran mensajes.
+- **Plugins.** Los oficiales se instalan desde una lista, con un botón. Para
+  instalar uno de terceros se pega su enlace de GitHub. Actualizar usa el origen
+  registrado. «Información del plugin» muestra el origen y permite consultar los
+  recursos declarados. «Mantenimiento» agrupa «Reinstalar» y «Volver a anterior»
+  cuando están disponibles. Mientras un plugin funcione, no se muestran mensajes.
+- **Registros.** Solo al pulsar «Ver registro» se solicitan los mensajes recientes.
+  El editor indica si no hay mensajes y cuántos descartó RAD, si corresponde.
+  Al salir de la sección, cerrar la ficha o perder la conexión, el editor oculta
+  el registro e ignora las respuestas pendientes. Una operación que cambia la
+  selección de un plugin o un aviso de plugins invalida solo el registro del
+  plugin. Los paquetes incompatibles conservan su diagnóstico sin ofrecer
+  «Ver registro».
 - **Paleta de acciones.** «RAD» reúne Carpeta, Esperar, Suspender, Brillo y
   Abrir aplicación. «Aplicaciones» conserva los accesos directos y empieza
-  colapsado. Cada plugin tiene su propio grupo con sus acciones y visuales.
-  Arrastrar un visual configura la apariencia sin agregar un paso al plan. La
-  búsqueda general dice «Buscar acciones» y filtra la paleta. Además de arrastrar,
-  se puede elegir una acción y luego pulsar la tecla de destino. Esc cancela la
-  elección. Desde «Añadir», el destino es la tecla abierta. Al elegir Esperar
+  colapsado. Cada plugin agrupa sus acciones. «Indicadores» reúne los visuales
+  independientes de todos los plugins. La búsqueda filtra por el nombre del
+  indicador, el plugin o la categoría. Se puede arrastrar una acción o indicador
+  o elegirlo y pulsar la tecla de destino. Esc cancela la elección. Desde
+  «Añadir», el destino es la tecla abierta. Al elegir Esperar
   o Brillo por clic, se puede ajustar el valor antes de añadir la acción.
   Cancelar deja libre una posición que estaba vacía.
 - **Abrir aplicación.** El buscador del inspector permite elegir la aplicación.
   La acción se guarda al elegir, sin selección predeterminada. En una posición
   vacía, la tecla se crea en ese momento. Conserva el nombre escrito por el
   usuario o toma el de la aplicación y usa su icono cuando está disponible.
-  Los cambios de aplicación de un lanzador existente se guardan con «Guardar»,
-  también desde «Avanzado».
+  Si la posición deja de estar disponible antes de elegir la aplicación, el
+  buscador se cierra. El nombre escrito se puede recuperar en otra posición vacía.
+  En un lanzador existente se elige otra aplicación desde la acción y se
+  confirma el cambio de la tecla con «Guardar».
 - **Iconos de Aplicaciones.** Solo la lista de la paleta muestra el icono propio
   de cada aplicación. Las filas comparten un recuadro de 29×29 px y radio de
   7 px, que baja a 26×26 px en la vista compacta. El icono cabe centrado en
@@ -201,9 +244,21 @@ el estado del dispositivo y el acceso a Ajustes o la vuelta a las teclas.
   cuya primera lectura todavía no llegó.
   Una actualización de otra parte de la configuración conserva el borrador de la
   tecla seleccionada y actualiza sus campos intactos contra la nueva lectura.
+  Si se sigue editando la tecla mientras se guarda, el editor conserva los
+  cambios posteriores aunque se vuelva al valor anterior. «Descartar» recupera
+  el último guardado confirmado. Si se pulsa «Descartar» mientras se desconoce
+  el resultado de un guardado, el editor debe volver a leer la tecla antes de
+  permitir otro guardado. Si se conserva el borrador y falla la actualización
+  del tablero, se puede volver a pulsar «Guardar» mientras la tecla siga
+  editable. El editor nunca reenvía un guardado automáticamente.
   Los campos editados localmente se conservan aunque también cambien fuera del
-  editor; los parámetros de cada acción se comparan por separado. Deshacer o
-  rehacer confirmado reemplaza el borrador con el resultado del historial.
+  editor. Los parámetros de cada acción se comparan por separado. Si falla la
+  lectura de la tecla, su nombre sigue visible y salir con cambios pendientes
+  requiere confirmación. «Reintentar» recupera la lectura para seguir editando.
+  Al confirmar el runtime una operación de deshacer, rehacer o restaurar una
+  copia, el editor descarta el borrador que había al pedirla. Conserva las
+  ediciones posteriores de la misma tecla. Si al guardar cambió la revisión,
+  vuelve a leer la tecla y deja esos cambios pendientes de guardar.
 - **Borrar.** La papelera del panel o Supr borran la tecla seleccionada, o la
   carpeta a la que entra, sin confirmación. Supr solo actúa en la vista
   principal de la tecla, con las mismas restricciones que copiar y pegar.
@@ -227,6 +282,23 @@ el estado del dispositivo y el acceso a Ajustes o la vuelta a las teclas.
   de la paleta se arrastran con su nombre. Si la tecla seleccionada cambia de
   posición en el tablero, sigue seleccionada. Si desaparece, queda seleccionada
   la posición, que puede recibir otra tecla.
+- **Mover una carpeta.** Sin cambios pendientes, el editor de su tecla de
+  entrada ofrece «Mover carpeta». Se elige la carpeta de destino por nombre
+  y una posición libre en su rejilla. La posición de la entrada distingue
+  nombres iguales. Recorrer las carpetas mantiene la navegación del deck y
+  excluye la carpeta que se mueve y sus descendientes. «Volver» permanece
+  en su carpeta. Al cambiar de destino se vuelve a elegir la posición.
+  Si fallan las lecturas del tablero y de la carpeta de destino, basta
+  pulsar «Reintentar» una vez para volver a solicitar ambas lecturas.
+  «Mover» comprueba de nuevo la carpeta, la revisión y el hueco antes de
+  enviar la petición. Si la vista cambió se vuelve a elegir el destino.
+  Esta comprobación y `MoveFolder` son dos peticiones. Si otra edición ocupa
+  el hueco entre ambas, el runtime puede intercambiar las teclas y conserva
+  las dos. Ctrl+Z permite deshacer el movimiento.
+  Desde el envío hasta la siguiente lectura del tablero, el inspector de
+  la tecla de entrada queda en modo de solo lectura. Se puede seleccionar
+  otra tecla. Si falla la lectura, «Reintentar» consulta el tablero sin
+  repetir el movimiento.
 - **Progreso.** Las transferencias muestran una barra.
 - **Puesta en marcha.** El editor arranca RAD y ofrece «Iniciar RAD con el equipo»;
   el usuario nunca usa la terminal ([ADR 0012](adr/0012-servicio-gestionado-por-el-editor.md)).
@@ -238,26 +310,71 @@ el estado del dispositivo y el acceso a Ajustes o la vuelta a las teclas.
   «Ver detalles». Al cerrar el aviso, esa sesión del editor solo vuelve a mostrarlo
   si el runtime comunica otra salida.
 
+## Indicadores
+
+Un indicador cambia la apariencia sin añadir un paso al plan. En una posición
+vacía, si el esquema admite los valores iniciales sin campos obligatorios ni
+contraseñas, se crea la tecla y se asigna el indicador sin pedir «Aplicar».
+Si falta información, se abre el formulario del plugin antes de crear la tecla.
+Cancelar en ese momento conserva la posición vacía.
+
+El nombre escrito para la tecla se muestra sin editar mientras llega el
+formulario o se crea la tecla y se actualiza el tablero. Si otra tecla ocupa
+esa posición o cambia la carpeta, el editor conserva el nombre y los campos
+pendientes sin seleccionar al nuevo ocupante. Elegir una posición vacía
+recupera el borrador sin enviar nada. Si hay un formulario, se completan los
+campos obligatorios y se pulsa «Aplicar». Si solo queda el nombre, se puede
+editar y volver a elegir el indicador. También se puede volver atrás y
+descartar el borrador, incluso sin conexión o sin posiciones libres.
+
+La creación y la asignación son dos ediciones que se deshacen por separado.
+El editor comprueba la carpeta, la posición y el contenido de la tecla recién
+creada. También comprueba que la configuración siga en la revisión guardada al
+crear la tecla. Así detecta incluso el intercambio de dos teclas idénticas sin
+añadir pasos al historial. La asignación usa la misma revisión de la vista que
+la comprobación. Si el editor no puede confirmar el destino, avisa y evita
+repetir la operación o borrar contenido. La tecla puede quedar sin indicador.
+Después de crear la tecla o perder una respuesta, el editor espera a leer el
+tablero antes de aceptar otro destino para el borrador. Si falla la lectura,
+Teclas muestra un único botón «Reintentar», incluso sin borrador. Sigue
+disponible al cerrar el panel o elegir otra tecla. Recupera el tablero y,
+si falta, la lectura de la tecla seleccionada. La creación y la asignación
+del indicador no se repiten.
+Al releer el tablero después de guardar, el editor selecciona la tecla creada
+aunque se haya movido dentro de la misma carpeta. Si ya no está, conserva
+el nombre escrito y deja la selección vacía aunque otra tecla se vea igual.
+Si el usuario eligió otra tecla durante el guardado, se respeta su elección.
+
+El panel de la tecla muestra la vista previa del indicador y permite elegir
+otro o volver a Manual. Los visuales independientes de opciones fijas muestran
+sus campos junto a la vista previa, con los textos del plugin. Métricas ofrece
+Estilo («Texto» o «Barra de uso») y Nombre («Visible» u «Oculto»). En RAM y
+VRAM, Valor ofrece «Actual y total», «Solo actual» y «Porcentaje». «Guardar»
+publica los cambios y la vista previa se actualiza cuando el plugin entrega la
+nueva lectura. Volver a elegir el mismo indicador conserva sus opciones.
+Los visuales con opciones dinámicas o contraseñas conservan «Configurar…».
+
+Si solo hay un indicador, «Añadir acción» abre la paleta de acciones. Cuando la
+tecla también tiene acciones, conserva el plan y sus controles de edición.
+
 ## Teclas con dos estados observados
 
 Al guardar una acción con visual vinculado, la tecla muestra su estado sin elegir
 otro visual. Cambiar sus parámetros sincroniza el visual; retirarla vuelve a
 Manual si era el visual vinculado. Un visual externo ajeno se conserva. Los
-visuales vinculados no se ofrecen en paleta ni combo; Multimedia y Métricas siguen
-ofreciendo sus visuales independientes. Las teclas antiguas ganan el vínculo al
-guardar su acción, no mediante una migración automática.
-
-En «Configurar…», cada tecla de Métricas permite elegir el Estilo («Texto» o
-«Barra de uso») y mostrar u ocultar el Nombre. En RAM y VRAM, Valor ofrece
-«Actual y total», «Solo actual» y «Porcentaje».
+visuales vinculados quedan fuera de «Indicadores» y del selector de apariencia.
+Las teclas antiguas ganan el vínculo al guardar su acción, sin migración
+automática.
 
 Cambiar el visual a otro plugin o tipo, o pasar a Manual, borra el texto y la
 imagen propios de cada estado; Ctrl+Z los recupera. Cambiar solo el dispositivo,
 la escena u otro parámetro los conserva.
 
-Solo para esos visuales, junto a la vista previa aparecen dos pestañas con los
-textos traducidos del manifest. Abren en el estado observado disponible. El texto,
-la imagen importada, la biblioteca de iconos y el estilo editan la cara elegida.
+Los visuales de dos estados, tanto independientes como vinculados, muestran dos
+pestañas junto a la vista previa con los textos traducidos del manifest. En un
+indicador independiente, las opciones fijas son comunes a ambas caras. Al abrir
+el panel se selecciona el estado observado si está disponible. El texto, la
+imagen importada, la biblioteca de iconos y el estilo editan la cara elegida.
 Cada cara tiene un estilo independiente y una cara nueva empieza con el
 predeterminado. Cambiar de pestaña conserva el borrador de texto, estilo y
 medios de ambas caras; invalida la elección local aún no guardada de la biblioteca,
@@ -339,7 +456,8 @@ confianza en GitHub oficial y sus límites están en
 
 - [ ] En el uso normal no aparecen IDs, códigos, rutas, bytes, nombres de procesos
       ni estados internos (S1).
-- [ ] El detalle técnico está en «Avanzado» o en «Ver detalles» (S2).
+- [ ] Los permisos e identificadores están en «Automatización» y los demás
+      detalles en «Ver registro» o «Ver detalles» (S2).
 - [ ] Cada error dice qué pasó en lenguaje llano y ofrece una acción (S3).
 - [ ] Al usuario solo se le pide lo que el sistema no puede decidir (S4).
 - [ ] Cada control aparece solo cuando se puede usar (S5).

@@ -1,4 +1,4 @@
-use super::{App, ahead, launcher};
+use super::{App, FolderMove, ahead, launcher};
 use crate::{Request, native::Job};
 use std::time::Instant;
 
@@ -19,6 +19,16 @@ enum Read {
 }
 
 impl App {
+    pub(super) fn retry_board(&mut self) {
+        self.force = true;
+        self.inspect_needed |= self.control.selected().is_some_and(|key| {
+            self.board
+                .as_ref()
+                .is_none_or(|board| self.ahead.inspection(board, key).is_none())
+        });
+        self.ahead.retry_missing();
+    }
+
     pub(super) fn pump_reads(&mut self) {
         if !self.worker.busy() && self.connected {
             if (self.image_cleanup_disconnect || !self.discarded_imports.is_empty())
@@ -33,6 +43,13 @@ impl App {
                     },
                 });
                 return;
+            }
+            if let Some(board) = &self.board {
+                let folder = match self.navigation.screen() {
+                    crate::screens::Screen::Keys => self.key_panel.move_destination(),
+                    screen => self.exceptions.browsing(screen),
+                };
+                self.ahead.browse(board, folder);
             }
             let now = self.now_ms();
             let pictures = match &self.board {
@@ -88,6 +105,11 @@ impl App {
             match self.schedule.choose(ready) {
                 Some(Read::Refresh) => {
                     let force = std::mem::take(&mut self.force);
+                    if force {
+                        for movement in self.moving_keys.values_mut() {
+                            *movement = FolderMove::Checking;
+                        }
+                    }
                     let overview = std::mem::take(&mut self.overview_due)
                         || self.status.is_null()
                         || self.resolving_unknown;
