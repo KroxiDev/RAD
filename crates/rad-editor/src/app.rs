@@ -71,6 +71,16 @@ enum Drag {
     Folder,
     Reorder(usize),
 }
+enum FolderMove {
+    Submitted,
+    Checking,
+}
+struct SaveSnapshot {
+    key: (u64, Draft),
+    indicator: bool,
+    visual_changed: bool,
+    actions_changed: bool,
+}
 #[derive(Clone, Default)]
 struct Draft {
     source: Option<Inspection>,
@@ -97,6 +107,55 @@ struct Draft {
     action_ids: Vec<String>,
 }
 impl Draft {
+    fn snapshot(&self) -> Self {
+        let mut snapshot = self.clone();
+        snapshot.states = self.state_faces();
+        snapshot
+    }
+    fn edits_after(&self, before: &Self, published: &Self) -> Self {
+        let mut next = published.clone();
+        if self.name != before.name {
+            next.name.clone_from(&self.name);
+        }
+        if self.visual_type == before.visual_type && self.visual_type == next.visual_type {
+            next.retain_appearance_edits(before, self);
+        }
+        next
+    }
+    fn ordered_ids(&self) -> impl ExactSizeIterator<Item = &String> + Clone {
+        self.order.iter().map(|&i| &self.action_ids[i])
+    }
+    fn order_against<'a>(
+        &self,
+        ids: impl ExactSizeIterator<Item = &'a String> + Clone,
+    ) -> Option<Vec<usize>> {
+        if ids.len() != self.order.len() {
+            return None;
+        }
+        self.ordered_ids()
+            .map(|id| ids.clone().position(|other| other == id))
+            .collect()
+    }
+    fn base_style(&self) -> rad_api::TextStyle {
+        if self.state.is_some() {
+            text_style::from_face(&self.base_face)
+        } else {
+            self.style
+        }
+    }
+    fn appearance_or_actions_changed(&self, before: &Self) -> bool {
+        self.state_faces() != before.states
+            || (self.state.is_none()
+                && (self.text != before.text
+                    || self.image != before.image
+                    || self.style != before.style))
+            || self.mode != before.mode
+            || self.gesture != before.gesture
+            || self.order != before.order
+            || self.waits != before.waits
+            || self.entries != before.entries
+            || self.brightness_directions != before.brightness_directions
+    }
     fn initial_state(&mut self, observed: Option<&str>, resting: &str, protect: bool) {
         let published = self.state.as_ref().and_then(|id| self.states.get(id));
         let edited = self.text != published.map(|face| face.text.as_str()).unwrap_or_default()
@@ -141,11 +200,6 @@ impl Draft {
             .and_then(|face| face.image.clone())
             .unwrap_or_default();
         self.state = Some(id);
-    }
-    fn indicator_changes(&self) -> bool {
-        self.source
-            .as_ref()
-            .is_some_and(|view| view.visual_parameters() != self.visual_parameters)
     }
     fn retain_appearance_edits(&mut self, before: &Self, edited: &Self) {
         if let (Some(fresh), Some(previous), Some(local)) = (
@@ -209,11 +263,12 @@ impl Draft {
                 *fresh = edited.clone();
             }
         }
-        retain(&mut self.name, &before.name, &edited.name);
         retain(&mut self.mode, &before.mode, &edited.mode);
         retain(&mut self.gesture, &before.gesture, &edited.gesture);
-        if self.action_ids == before.action_ids {
-            retain(&mut self.order, &before.order, &edited.order);
+        if edited.ordered_ids().ne(before.ordered_ids())
+            && let Some(order) = edited.order_against(self.action_ids.iter())
+        {
+            self.order = order;
         }
         for (index, id) in self.action_ids.iter().enumerate() {
             let Some(previous) = before.action_ids.iter().position(|old| old == id) else {
@@ -342,11 +397,14 @@ pub struct App {
     draft: Draft,
     save_ticket: u64,
     permission_save: settings::automation::PermissionSave,
-    saves: std::collections::BTreeMap<u64, (u64, Draft)>,
-    saved_draft: Option<(u64, Draft)>,
-    unknown_saves: Vec<(u64, Draft)>,
+    saves: std::collections::BTreeMap<u64, SaveSnapshot>,
+    pending_history: std::collections::BTreeMap<u64, inspector::PendingHistory>,
+    readback_base: Option<Draft>,
+    saved_draft: Option<SaveSnapshot>,
+    unknown_saves: Vec<SaveSnapshot>,
     icon_library: icon_library::Library,
     key_panel: inspector::KeyPanel,
+    moving_keys: std::collections::BTreeMap<String, FolderMove>,
     palette_search_focused: bool,
     selected_slot: Option<usize>,
     last_key_click: Option<(usize, u64)>,
@@ -365,8 +423,6 @@ pub struct App {
     settings: Value,
     custom_sleep: bool,
     new_name: String,
-    move_folder: String,
-    move_position: usize,
     transfer_active: bool,
     image_target: Option<(String, Option<String>)>,
     appearance_retry: Option<Inspection>,
@@ -481,10 +537,13 @@ impl App {
             save_ticket: 0,
             permission_save: Default::default(),
             saves: Default::default(),
+            pending_history: Default::default(),
+            readback_base: None,
             saved_draft: None,
             unknown_saves: Vec::new(),
             icon_library: Default::default(),
             key_panel: Default::default(),
+            moving_keys: Default::default(),
             palette_search_focused: false,
             selected_slot: None,
             last_key_click: None,
@@ -503,8 +562,6 @@ impl App {
             settings: Value::Null,
             custom_sleep: false,
             new_name: String::new(),
-            move_folder: String::new(),
-            move_position: 0,
             transfer_active: false,
             image_target: None,
             appearance_retry: None,
@@ -627,6 +684,9 @@ impl App {
         self.command(Job::Connect);
     }
     fn worker_lost(&mut self, ctx: &egui::Context, in_flight: bool, unsent: bool) {
+        for pending in std::mem::take(&mut self.pending_history).into_values() {
+            self.history_unknown(pending);
+        }
         self.unknown_saves
             .extend(std::mem::take(&mut self.saves).into_values());
         self.machine_request_failed();
@@ -672,7 +732,19 @@ impl App {
             .worker_respawn
             .replace(&mut self.worker, move || wake.request_repaint());
     }
+    fn queue_edit(&mut self, request: Request) -> Option<u64> {
+        let ticket = self.save_ticket;
+        self.save_ticket = self.save_ticket.wrapping_add(1);
+        self.command(Job::Save { ticket, request })
+            .then_some(ticket)
+    }
     fn send(&mut self, request: Request) {
+        if matches!(
+            request,
+            Request::Undo {} | Request::Redo {} | Request::RestoreCommit { .. }
+        ) {
+            return self.queue_history(request);
+        }
         if matches!(request, Request::Navigate { .. }) {
             self.pending_paste = None;
         }
@@ -680,6 +752,93 @@ impl App {
     }
     fn selected(&self) -> Option<String> {
         self.control.selected().map(str::to_owned)
+    }
+    fn current_save<'a>(&self, (selection, sent): &'a (u64, Draft)) -> Option<&'a Draft> {
+        (*selection == self.selection && sent.id == self.draft.id).then_some(sent)
+    }
+    fn rebase_pending_history(&mut self, previous: &Draft, published: &Draft) {
+        for pending in self.pending_history.values_mut() {
+            let (selection, draft) = &mut pending.key;
+            if *selection == self.selection && draft.id == published.id {
+                *draft = draft.edits_after(previous, published);
+            }
+        }
+    }
+    fn rebase_after_read(&mut self, fresh: &Draft) {
+        if self.pending_history.is_empty() && self.saves.is_empty() {
+            return;
+        }
+        let previous = self.draft.snapshot();
+        self.rebase_pending_history(&previous, fresh);
+        for save in self.saves.values_mut() {
+            let (selection, sent) = &mut save.key;
+            if *selection == self.selection && sent.id == fresh.id {
+                save.visual_changed |= sent.visual_type != fresh.visual_type;
+                save.actions_changed |= sent.action_ids != fresh.action_ids;
+                *sent = sent.edits_after(&previous, fresh);
+            }
+        }
+    }
+    fn awaiting_previous_selection(&self, view: &Inspection) -> bool {
+        self.saves
+            .values()
+            .map(|save| &save.key)
+            .any(|(selection, draft)| *selection != self.selection && view.button["id"] == draft.id)
+    }
+    fn confirmed_save(&self) -> Option<&Draft> {
+        self.saved_draft
+            .as_ref()
+            .and_then(|saved| self.current_save(&saved.key))
+    }
+    fn current_saves(&self) -> impl Iterator<Item = &SaveSnapshot> {
+        self.saves
+            .values()
+            .chain(&self.saved_draft)
+            .chain(&self.unknown_saves)
+            .filter(|save| self.current_save(&save.key).is_some())
+    }
+    fn uncertain_saves(&self) -> impl Iterator<Item = &Draft> {
+        self.saves
+            .values()
+            .chain(&self.unknown_saves)
+            .filter_map(|saved| self.current_save(&saved.key))
+    }
+    fn save_baselines<'a>(
+        &'a self,
+        published: &'a Draft,
+    ) -> impl Iterator<Item = (&'a str, &'a Draft)> {
+        std::iter::once(self.confirmed_save().unwrap_or(published))
+            .chain(self.uncertain_saves())
+            .chain(
+                self.pending_history
+                    .values()
+                    .filter_map(|prior| self.current_save(&prior.key)),
+            )
+            .chain(&self.readback_base)
+            .map(move |sent| {
+                let appearance = if sent.visual_type == self.draft.visual_type {
+                    sent
+                } else {
+                    published
+                };
+                (sent.name.as_str(), appearance)
+            })
+    }
+    fn save_order(&self, published: &Draft) -> Option<Vec<usize>> {
+        let before = self.confirmed_save().unwrap_or(published);
+        if self.current_saves().any(|save| save.actions_changed)
+            || self
+                .uncertain_saves()
+                .any(|sent| sent.ordered_ids().ne(before.ordered_ids()))
+        {
+            return None;
+        }
+        self.draft.order_against(before.ordered_ids())
+    }
+    fn clear_save_results(&mut self) {
+        self.readback_base = None;
+        self.saved_draft = None;
+        self.unknown_saves.clear();
     }
     /// Runs the selected key now, through the same admission as a physical press.
     fn try_selected(&mut self) {

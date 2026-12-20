@@ -54,15 +54,23 @@ pub(super) struct Library {
     bad_thumbnails: BTreeSet<usize>,
 }
 impl Library {
+    pub(super) fn generation(&self) -> u64 {
+        self.generation
+    }
     pub fn reset(&mut self) {
-        self.open = false;
-        self.owner.clear();
+        self.pending_save = None;
+        self.discard_choice();
+    }
+    pub(super) fn discard_choice(&mut self) {
+        if !self.pending() {
+            self.open = false;
+            self.owner.clear();
+        }
         self.choice = None;
         self.recalled = None;
         self.reveal = false;
         self.prepared = None;
         self.before = None;
-        self.pending_save = None;
         self.error = None;
         self.failed = false;
         self.invalidate();
@@ -161,7 +169,7 @@ impl Library {
             return false;
         }
         self.pending_save = None;
-        if applied || unknown {
+        if applied || unknown || self.choice.is_none() {
             self.reset();
         }
         true
@@ -563,12 +571,19 @@ pub(super) fn color_row(
 }
 impl App {
     pub(super) fn abandon_appearance(&mut self) {
-        self.discard_imports();
-        self.image_target = None;
-        self.appearance_retry = None;
+        if self.confirmed_save().is_some() || self.uncertain_saves().next().is_some() {
+            self.ahead.forget_inspection(&self.draft.id);
+        }
+        self.clear_save_results();
+        self.discard_image_draft();
         self.icon_library.reset();
         self.draft = super::Draft::default();
         self.inspection = None;
+    }
+    pub(super) fn discard_image_draft(&mut self) {
+        self.discard_imports();
+        self.image_target = None;
+        self.appearance_retry = None;
     }
     pub(super) fn queue_image_cleanup(&mut self, tokens: impl IntoIterator<Item = String>) {
         if self.discarded_imports.is_empty() {
@@ -663,32 +678,13 @@ impl App {
                 && old.appearance == view.appearance
                 && old.actions == view.actions
         }) {
+            self.clear_save_results();
             self.appearance_retry = None;
             return;
         }
         let mut fresh = super::Draft::load(&view);
-        let saved = self
-            .saved_draft
-            .take()
-            .filter(|(selection, draft)| *selection == self.selection && draft.id == fresh.id);
-        let unknown: Vec<_> = std::mem::take(&mut self.unknown_saves)
-            .into_iter()
-            .filter(|(selection, draft)| *selection == self.selection && draft.id == fresh.id)
-            .map(|(_, draft)| draft)
-            .collect();
-        let rebase = |fresh: &mut super::Draft,
-                      published: &crate::session::Inspection,
-                      edited: &super::Draft| {
-            let before = saved
-                .as_ref()
-                .map(|(_, draft)| draft.clone())
-                .unwrap_or_else(|| super::Draft::load(published));
-            fresh.retain_appearance_edits(&before, edited);
-            for sent in &unknown {
-                fresh.retain_appearance_edits(sent, edited);
-            }
-        };
-        let same_visual = fresh.id == self.draft.id && fresh.visual_type == self.draft.visual_type;
+        let same_key = fresh.id == self.draft.id;
+        let same_visual = same_key && fresh.visual_type == self.draft.visual_type;
         if !same_visual {
             self.discard_imports();
             self.icon_library.reset();
@@ -702,9 +698,21 @@ impl App {
             fresh.state_initialized = self.draft.state_initialized;
         }
         let retry = self.appearance_retry.take();
-        if let Some(before) = &retry {
+        if same_key && let Some(source) = retry.as_ref().or(self.draft.source.as_ref()) {
+            let published = super::Draft::load(source);
+            for (name, before) in self.save_baselines(&published) {
+                if self.draft.name != name {
+                    fresh.name.clone_from(&self.draft.name);
+                }
+                if same_visual {
+                    fresh.retain_appearance_edits(before, &self.draft);
+                }
+            }
+            self.rebase_after_read(&fresh);
+        }
+        self.clear_save_results();
+        if retry.is_some() {
             if same_visual {
-                rebase(&mut fresh, before, &self.draft);
                 self.warn(tr(
                     self.es,
                     "The key changed. Your appearance changes are still here. Save again.",
@@ -712,12 +720,6 @@ impl App {
             } else {
                 self.warn(tr(self.es, "The appearance changed and your edit was not saved. Check the key and try again."));
             }
-        }
-        if retry.is_none()
-            && same_visual
-            && let Some(before) = &self.draft.source
-        {
-            rebase(&mut fresh, before, &self.draft);
         }
         if retry.is_none()
             && (!self.icon_library.owns_draft(&fresh.id)
@@ -828,7 +830,11 @@ impl App {
                     return;
                 }
                 if matched && error.code == "cursor_expired" && !error.unknown {
-                    self.reread_appearance();
+                    if self.icon_library.ready() {
+                        self.reread_appearance();
+                    } else {
+                        self.warn(tr(self.es, "The appearance changed and your edit was not saved. Check the key and try again."));
+                    }
                 } else {
                     self.warn(crate::status::describe_failure(&error, self.es));
                 }
@@ -918,41 +924,62 @@ mod tests {
         );
     }
     #[test]
-    fn confirmed_undo_and_redo_discard_the_library_draft_and_late_render() {
+    fn confirmed_history_and_restore_discard_the_key_draft_and_late_render() {
         use crate::{
             Request,
             native::{Job, Reply},
         };
-        for request in [Request::Undo {}, Request::Redo {}] {
+        for (request, save_icon) in [
+            (Request::Undo {}, false),
+            (Request::Undo {}, true),
+            (Request::Redo {}, false),
+            (
+                Request::RestoreCommit {
+                    transfer_id: "backup".into(),
+                    confirm_replace: true,
+                },
+                false,
+            ),
+        ] {
             let ctx = egui::Context::default();
             let mut app = app();
             app.connected = true;
+            app.draft.name = "Local title".into();
             app.icon_library.begin("b7", None);
             prepare(&mut app.icon_library, &ctx, Choice::default());
             let generation = app.icon_library.generation;
             assert!(app.unsaved());
             let mut fresh = app.inspection.clone().unwrap();
             fresh.button["view_revision"] = json!("2");
+            fresh.button["fields"]["name"] = json!("Historical name");
             fresh.appearance["text"] = json!("Historical text");
             let (sent, received) = std::sync::mpsc::channel();
+            let operation = request.operation();
             app.worker = super::super::reload_tests::worker(move |job| {
                 super::super::reload_tests::event(Ok(match job {
-                    Job::Request(request @ (Request::Undo {} | Request::Redo {})) => {
-                        Reply::Response {
-                            operation: request.operation().as_str().into(),
-                            response: rad_api::Response {
-                                v: 1,
-                                id: None,
-                                session_id: None,
-                                status: rad_api::Status::Applied,
-                                data: rad_api::ResponseData::Applied(rad_api::Applied {
-                                    changed: true,
-                                    revision: "2".into(),
-                                }),
-                                error: None,
-                            },
-                        }
-                    }
+                    Job::Request(request) if request.operation() == operation => Reply::Response {
+                        operation: request.operation().as_str().into(),
+                        response: rad_api::Response {
+                            v: 1,
+                            id: None,
+                            session_id: None,
+                            status: rad_api::Status::Applied,
+                            data: rad_api::ResponseData::Applied(rad_api::Applied {
+                                changed: true,
+                                revision: "2".into(),
+                            }),
+                            error: None,
+                        },
+                    },
+                    Job::SaveIcon { button, ticket, .. } if save_icon => Reply::IconSaved {
+                        button,
+                        ticket,
+                        result: Err(crate::session::Error {
+                            code: "cursor_expired".into(),
+                            ..crate::session::Error::protocol()
+                        }),
+                        cleanup: Default::default(),
+                    },
                     job => {
                         sent.send(job).unwrap();
                         Reply::Theme
@@ -960,6 +987,10 @@ mod tests {
                 }))
             });
             app.send(request);
+            if save_icon {
+                app.save();
+                assert!(app.icon_library.pending());
+            }
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
             while app.worker.busy() {
                 assert!(std::time::Instant::now() < deadline);
@@ -973,6 +1004,7 @@ mod tests {
                 Choice::default(),
                 Renderer::default().render(Choice::default()),
             );
+            assert_eq!(app.draft.name, "Historical name");
             assert_eq!(app.draft.text, "Historical text");
             assert!(
                 !app.unsaved(),

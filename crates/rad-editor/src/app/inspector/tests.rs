@@ -139,11 +139,66 @@ fn native_action_editor_keeps_local_changes_and_reloads_untouched_fields() {
     assert!(rendered.iter().any(|(label, _)| label == "Increase (+10)"));
 }
 
-fn permissions_applied() -> crate::native::Event {
+#[test]
+fn a_queued_folder_move_waits_for_a_new_board_after_an_unknown_result() {
+    use crate::app::reload_tests::{board, event, inspection, worker};
+    use crate::native::{Job, Reply};
+    use crate::session::{Error, Refresh};
+
+    let ctx = egui::Context::default();
+    let mut app = brightness_key();
+    app.connected = true;
+    let root = board(7);
+    let view = inspection(
+        7,
+        vec![json!({"id":"a2","fields":{"type":"enter_folder","folder_id":"f2"}})],
+    );
+    app.ahead.follow(&root);
+    app.ahead.keep_inspection(&root, &view);
+    app.board = Some(root.clone());
+    app.select(1, Some("b2".into()));
+    let (sent, received) = std::sync::mpsc::channel();
+    app.worker = worker(move |job| match job {
+        Job::Refresh { board: true, .. } => event(Ok(Reply::Refresh(Refresh {
+            status: Value::Null,
+            board: Some(root.clone()),
+            inspection: None,
+        }))),
+        Job::MoveFolder { .. } => {
+            sent.send(()).unwrap();
+            event(Err(Error {
+                code: "io_error".into(),
+                unknown: true,
+                ..Error::protocol()
+            }))
+        }
+        other => panic!("unexpected {other:?}"),
+    });
+    click(&ctx, &mut app, "Move folder");
+    click(&ctx, &mut app, "1");
+    assert!(app.command(Job::Refresh {
+        board: true,
+        overview: false,
+        selected: None
+    }));
+    click(&ctx, &mut app, "Move");
+    click(&ctx, &mut app, "Key");
+    assert!(!ctx.text_edit_focused(), "the move is in flight");
+    finish_job(&ctx, &mut app);
+    click(&ctx, &mut app, "Key");
+    assert!(!ctx.text_edit_focused(), "the first read predates the move");
+    app.pump_reads();
+    finish_job(&ctx, &mut app);
+    click(&ctx, &mut app, "Key");
+    assert!(ctx.text_edit_focused(), "the key is still in the folder");
+    assert_eq!(received.try_iter().count(), 1, "no replay");
+}
+
+fn applied_event(operation: &str) -> crate::native::Event {
     use crate::app::reload_tests::event;
     use crate::native::Reply;
     event(Ok(Reply::Response {
-        operation: "set_permissions".into(),
+        operation: operation.into(),
         response: rad_api::Response {
             v: 1,
             id: None,
@@ -156,6 +211,308 @@ fn permissions_applied() -> crate::native::Event {
             }),
         },
     }))
+}
+
+#[test]
+fn restoring_the_original_name_after_save_still_requires_confirming_discard() {
+    use crate::app::reload_tests::{board, event, inspection, worker};
+    use crate::native::{Job, Reply};
+    use crate::session::{Error, Refresh};
+
+    for unknown in [false, true] {
+        let ctx = egui::Context::default();
+        let mut app = brightness_key();
+        app.connected = true;
+        app.board = Some(board(7));
+        app.select(1, Some("b2".into()));
+        app.adopt_inspection(inspection(7, vec![]));
+        app.worker = worker(move |job| match job {
+            Job::Request(crate::Request::Edit { .. }) if unknown => event(Err(Error {
+                code: "io_error".into(),
+                unknown: true,
+                ..Error::protocol()
+            })),
+            Job::Request(crate::Request::Edit { .. }) => applied_event("edit"),
+            Job::Refresh { board: true, .. } => {
+                let mut published = board(8);
+                published.buttons[0].entity["fields"]["name"] = json!("Sent");
+                event(Ok(Reply::Refresh(Refresh {
+                    status: Value::Null,
+                    board: Some(published),
+                    inspection: None,
+                })))
+            }
+            other => panic!("unexpected {other:?}"),
+        });
+        app.draft.name = "Sent".into();
+        app.save();
+        app.draft.name = "Key".into();
+        assert!(app.unsaved(), "a later edit must survive while saving");
+        finish_job(&ctx, &mut app);
+        assert!(app.unsaved(), "the reply precedes the new inspection");
+        app.pump_reads();
+        finish_job(&ctx, &mut app);
+        assert!(app.inspection.is_none());
+        app.leave_inspector();
+        assert_eq!(app.selected().as_deref(), Some("b2"));
+        assert_eq!(app.draft.name, "Key");
+        click(&ctx, &mut app, "Discard");
+        assert!(app.selected().is_none());
+        assert!(!app.unsaved());
+    }
+}
+
+#[test]
+fn reverting_an_indicator_choice_during_undo_still_requires_confirming_discard() {
+    use crate::app::reload_tests::{board, event, inspection, worker};
+    use crate::native::{Job, Reply};
+    use crate::session::Refresh;
+
+    let ctx = egui::Context::default();
+    let mut app = brightness_key();
+    app.connected = true;
+    let indicator = |revision, values: Value| {
+        let mut board = board(revision);
+        board.buttons[0].appearance["visual_type"] = json!("org.rad.metrics#cpu");
+        let mut view = inspection(revision, vec![]);
+        view.appearance = board.buttons[0].appearance.clone();
+        view.appearance["visual_parameters"] = json!({"schema_version":1,"values":values});
+        (board, view)
+    };
+    let (initial, view) = indicator(7, json!({}));
+    app.board = Some(initial);
+    app.select(1, Some("b2".into()));
+    app.adopt_inspection(view);
+    app.worker = worker(move |job| match job {
+        Job::Request(crate::Request::Undo {}) => applied_event("undo"),
+        Job::Refresh { board: true, .. } => {
+            let (board, view) = indicator(8, json!({"style":"bar","label":"hidden"}));
+            event(Ok(Reply::Refresh(Refresh {
+                status: Value::Null,
+                board: Some(board),
+                inspection: Some(view),
+            })))
+        }
+        other => panic!("unexpected {other:?}"),
+    });
+    let original = app.draft.visual_parameters.clone();
+    app.draft.visual_parameters =
+        serde_json::from_value(json!({"schema_version":1,"values":{"style":"bar"}})).unwrap();
+    app.send(crate::Request::Undo {});
+    app.draft.visual_parameters = original;
+    assert!(app.unsaved());
+    finish_job(&ctx, &mut app);
+    assert!(!app.can_leave_key());
+    click(&ctx, &mut app, "Keep editing");
+    app.pump_reads();
+    finish_job(&ctx, &mut app);
+    assert_eq!(
+        serde_json::to_value(&app.draft.visual_parameters).unwrap()["values"],
+        json!({"label":"hidden"})
+    );
+    assert!(app.unsaved());
+}
+
+#[test]
+fn discarding_only_the_later_edit_keeps_the_confirmed_key_on_the_next_save() {
+    use crate::app::reload_tests::{board, inspection, worker};
+    use crate::native::Job;
+
+    let ctx = egui::Context::default();
+    let mut app = brightness_key();
+    app.connected = true;
+    app.board = Some(board(7));
+    app.select(1, Some("b2".into()));
+    app.adopt_inspection(inspection(7, vec![]));
+    let (sent, received) = std::sync::mpsc::channel();
+    app.worker = worker(move |job| match job {
+        Job::Request(request @ crate::Request::Edit { .. }) => {
+            sent.send(request.arguments()).unwrap();
+            applied_event("edit")
+        }
+        other => panic!("unexpected {other:?}"),
+    });
+    app.draft.name = "Sent".into();
+    app.draft.text = "Caption".into();
+    app.save();
+    finish_job(&ctx, &mut app);
+    assert!(!app.unsaved());
+    app.draft.text = "Key".into();
+    app.leave_inspector();
+    click(&ctx, &mut app, "Keep editing");
+    app.draft.name = "Discard this".into();
+    click(&ctx, &mut app, "Discard");
+    assert!(!app.unsaved());
+    assert_eq!(app.draft.text, "Caption");
+    app.draft.text = "New caption".into();
+    click(&ctx, &mut app, "Save");
+    finish_job(&ctx, &mut app);
+    for text in ["Caption", "New caption"] {
+        let request = received.try_recv().unwrap();
+        let changes = request["changes"].as_array().unwrap();
+        assert!(
+            changes
+                .iter()
+                .any(|c| c["field"] == "name" && c["value"] == "Sent")
+        );
+        assert!(
+            changes
+                .iter()
+                .any(|c| c["field"] == "appearance" && c["value"]["text"] == text)
+        );
+    }
+}
+
+#[test]
+fn confirming_history_keeps_the_save_queued_after_it_and_the_next_local_edit() {
+    use crate::Request;
+    use crate::app::reload_tests::{board, inspection, worker};
+    use crate::native::Job;
+
+    let ctx = egui::Context::default();
+    let mut app = brightness_key();
+    app.connected = true;
+    app.board = Some(board(7));
+    app.select(1, Some("b2".into()));
+    app.adopt_inspection(inspection(7, vec![]));
+    let (sent, received) = std::sync::mpsc::channel();
+    app.worker = worker(move |job| match job {
+        Job::Request(Request::Undo {}) => applied_event("undo"),
+        Job::Request(request @ Request::Edit { .. }) => {
+            sent.send(request.arguments()).unwrap();
+            applied_event("edit")
+        }
+        other => panic!("unexpected {other:?}"),
+    });
+    app.send(Request::Undo {});
+    app.draft.name = "Later name".into();
+    app.save();
+    app.draft.text = "Later text".into();
+    finish_job(&ctx, &mut app);
+    assert_eq!(app.draft.name, "Later name");
+    assert_eq!(app.draft.text, "Later text");
+    assert!(app.unsaved());
+    click(&ctx, &mut app, "Save");
+    finish_job(&ctx, &mut app);
+    assert!(!app.unsaved());
+    for text in ["Key", "Later text"] {
+        let request = received.try_recv().unwrap();
+        let changes = request["changes"].as_array().unwrap();
+        assert!(
+            changes
+                .iter()
+                .any(|c| c["field"] == "name" && c["value"] == "Later name")
+        );
+        assert!(
+            changes
+                .iter()
+                .any(|c| c["field"] == "appearance" && c["value"]["text"] == text)
+        );
+    }
+}
+
+#[test]
+fn a_stale_save_after_undo_preserves_the_later_edit_to_the_original_caption() {
+    use crate::app::reload_tests::{board, event, inspection, worker};
+    use crate::native::{Job, Reply};
+    use crate::session::{Error, Refresh};
+
+    let ctx = egui::Context::default();
+    let mut app = brightness_key();
+    app.connected = true;
+    app.board = Some(board(7));
+    app.select(1, Some("b2".into()));
+    app.adopt_inspection(inspection(7, vec![]));
+    app.worker = worker(|job| match job {
+        Job::Request(crate::Request::Undo {}) => applied_event("undo"),
+        Job::Request(crate::Request::Edit { .. }) => event(Err(Error {
+            code: "cursor_expired".into(),
+            ..Error::protocol()
+        })),
+        Job::Refresh { board: true, .. } => {
+            let mut restored = board(8);
+            restored.buttons[0].entity["fields"]["name"] = json!("From history");
+            restored.buttons[0].appearance["text"] = json!("Restored");
+            let mut view = inspection(8, vec![]);
+            view.button = restored.buttons[0].entity.clone();
+            view.appearance = restored.buttons[0].appearance.clone();
+            event(Ok(Reply::Refresh(Refresh {
+                status: Value::Null,
+                board: Some(restored),
+                inspection: Some(view),
+            })))
+        }
+        other => panic!("unexpected {other:?}"),
+    });
+    app.send(crate::Request::Undo {});
+    app.draft.text = "Sent".into();
+    app.save();
+    app.draft.text = "Key".into();
+    finish_job(&ctx, &mut app);
+    assert!(!app.can_leave_key());
+    click(&ctx, &mut app, "Keep editing");
+    app.pump_reads();
+    finish_job(&ctx, &mut app);
+    assert_eq!(app.draft.name, "From history");
+    assert_eq!(app.draft.text, "Key");
+    assert!(app.unsaved());
+}
+
+#[test]
+fn retrying_a_stale_save_keeps_the_latest_name_and_wait_duration() {
+    use crate::app::reload_tests::{board, event, inspection, worker};
+    use crate::native::Job;
+    use crate::session::Error;
+
+    let view = |revision, name: &str, duration| {
+        let wait =
+            json!({"id":"a3","fields":{"type":"wait","parameters":{"milliseconds":duration}}});
+        let mut view = inspection(revision, vec![wait]);
+        view.button["fields"]["name"] = json!(name);
+        view.appearance["visual_type"] = json!("org.rad.audio#microphone");
+        view.appearance["states"] = json!({"muted":{"text":"Quiet"}});
+        view
+    };
+    let ctx = egui::Context::default();
+    let mut app = brightness_key();
+    app.connected = true;
+    app.board = Some(board(7));
+    app.select(1, Some("b2".into()));
+    app.adopt_inspection(view(7, "Original", 100));
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.worker = worker(move |job| match job {
+        Job::Request(request @ crate::Request::Edit { .. }) => {
+            tx.send(request.arguments()).unwrap();
+            event(Err(Error {
+                code: "cursor_expired".into(),
+                ..Error::protocol()
+            }))
+        }
+        other => panic!("unexpected {other:?}"),
+    });
+    app.draft.select_state("muted".into());
+    app.draft.text = "Edited".into();
+    app.save();
+    app.adopt_inspection(view(8, "First", 200));
+    finish_job(&ctx, &mut app);
+    assert_eq!(rx.try_recv().unwrap()["expected_revision"], "7");
+    app.adopt_inspection(view(9, "Latest", 300));
+    app.save();
+    finish_job(&ctx, &mut app);
+    let retry = rx.try_recv().unwrap();
+    assert_eq!(retry["expected_revision"], "9");
+    let changes = retry["changes"].as_array().unwrap();
+    assert!(
+        changes
+            .iter()
+            .any(|c| c["field"] == "name" && c["value"] == "Latest")
+    );
+    assert!(changes.iter().any(|c| c["id"] == "a3" && c["value"] == 300));
+    assert!(
+        changes
+            .iter()
+            .any(|c| c["value"]["states"]["muted"]["text"] == "Edited")
+    );
 }
 
 #[test]
@@ -177,7 +534,7 @@ fn global_permissions_need_a_fresh_overview_before_another_submission() {
         app.worker = worker(move |job| match job {
             Job::Request(crate::Request::SetPermissions { target, .. }) if target == "global" => {
                 if confirmed {
-                    permissions_applied()
+                    applied_event("set_permissions")
                 } else {
                     let mut lost = event(Err(Error {
                         code: "runtime_unavailable".into(),
@@ -243,7 +600,7 @@ fn unapplied_permissions_survive_other_edits_but_do_not_use_key_save() {
         let applied = target == "b2";
         sent.send((target, json!(value))).unwrap();
         if applied {
-            permissions_applied()
+            applied_event("set_permissions")
         } else {
             event(Err(crate::session::Error {
                 code: "busy".into(),
@@ -280,7 +637,6 @@ fn unapplied_permissions_survive_other_edits_but_do_not_use_key_save() {
     app.board = Some(board);
     app.select(1, Some("b2".into()));
     let ctx = egui::Context::default();
-    click(&ctx, &mut app, "Advanced");
     let fields = render(&ctx, &mut app, vec![]);
     assert!(
         !fields
@@ -289,7 +645,7 @@ fn unapplied_permissions_survive_other_edits_but_do_not_use_key_save() {
     );
     assert!(
         !app.unsaved(),
-        "opening Advanced created a permissions edit"
+        "opening the key editor created a permissions edit"
     );
 
     app.open_settings(Section::Automation);

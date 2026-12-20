@@ -198,7 +198,11 @@ impl App {
             ui.horizontal_wrapped(|ui| {
                 ui.colored_label(look.warn, tr(self.es, "Could not read this folder."));
                 if ui.button(tr(self.es, "Retry")).clicked() {
-                    self.force = true;
+                    if self.key_panel.move_destination().is_some() {
+                        self.retry_board();
+                    } else {
+                        self.force = true;
+                    }
                 }
             });
         }

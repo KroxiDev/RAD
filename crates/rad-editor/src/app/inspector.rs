@@ -1,9 +1,9 @@
-mod advanced;
 mod appearance;
+mod move_folder;
 mod steps;
 
 use super::{
-    App, Draft, Drag,
+    App, Draft, Drag, SaveSnapshot,
     look::{Icon, Look, icon_button, paint_icon, single_line},
     string, tr,
 };
@@ -19,6 +19,38 @@ pub(super) struct KeyPanel {
     leave: crate::screens::Leave,
     pub(super) pick: Option<Drag>,
 }
+pub(super) struct PendingHistory {
+    pub(super) key: (u64, Draft),
+    action: Option<(ActionSource, ActionFields)>,
+    image_generation: u64,
+}
+
+#[derive(Default)]
+struct KeyChanges {
+    name: bool,
+    indicator: bool,
+    appearance_or_actions: bool,
+}
+impl KeyChanges {
+    fn any(&self) -> bool {
+        self.name || self.indicator || self.appearance_or_actions
+    }
+    fn can_switch_visual(&self) -> bool {
+        !self.indicator && !self.appearance_or_actions
+    }
+}
+
+impl KeyPanel {
+    fn action_edit(&self) -> Option<(ActionSource, ActionFields)> {
+        match &self.page {
+            Page::Action {
+                source,
+                change: Some(change),
+            } => Some((source.clone(), change.clone())),
+            _ => None,
+        }
+    }
+}
 
 #[derive(Default, PartialEq, Eq)]
 enum Page {
@@ -27,7 +59,12 @@ enum Page {
     Adding,
     Image,
     Style,
-    Advanced,
+    MoveFolder {
+        revision: String,
+        path: super::folder_picker::MovePath,
+        destination: String,
+        position: Option<usize>,
+    },
     Action {
         source: ActionSource,
         change: Option<ActionFields>,
@@ -84,6 +121,7 @@ pub(super) fn title_bar(ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui))
 impl App {
     pub(super) fn key_shortcuts_available(&self) -> bool {
         self.key_panel.page == Page::Key
+            && !self.moving_selected()
             && self.key_panel.pick.is_none()
             && !self.key_panel.leave.asking(true)
             && !self.key_form_open()
@@ -116,7 +154,7 @@ impl App {
             self.icon_library.cancel();
         }
         let dirty = self.unsaved();
-        if dirty && !self.editing_action() && self.key_panel.page != Page::Advanced {
+        if dirty && !self.editing_action() {
             self.key_panel.page = Page::Key;
         }
         self.key_panel.leave.request(dirty)
@@ -152,26 +190,34 @@ impl App {
                     return;
                 };
                 let number = format!("{} {}", tr(self.es, "Key"), position + 1);
-                let name = self
-                    .inspection
-                    .as_ref()
-                    .map(|_| self.draft.name.as_str())
-                    .filter(|s| !s.is_empty());
                 let mut close = false;
                 title_bar(ui, |ui| {
-                    let title = name.unwrap_or(&number);
-                    look.heading_label(
-                        ui,
-                        single_line(
-                            ui.painter(),
-                            title,
-                            ui.available_width() - 124.,
-                            18.,
-                            look.text,
-                        ),
-                    );
-                    if name.is_some() {
+                    if self.editable_inspection().is_some()
+                        && self.key_panel.page == Page::Key
+                        && !self.app_picker.open()
+                    {
+                        ui.add(
+                            look.field(&mut self.draft.name, tr(self.es, "Name"))
+                                .id_salt(("key-name", self.selection))
+                                .font(egui::TextStyle::Heading)
+                                .desired_width(ui.available_width() - 112.),
+                        )
+                        .on_hover_text(tr(self.es, "Name"));
                         ui.label(look.muted_text(&number).size(12.5));
+                    } else if self.draft_baseline().is_some() && !self.draft.name.is_empty() {
+                        look.heading_label(
+                            ui,
+                            single_line(
+                                ui.painter(),
+                                &self.draft.name,
+                                ui.available_width() - 124.,
+                                18.,
+                                look.text,
+                            ),
+                        );
+                        ui.label(look.muted_text(&number).size(12.5));
+                    } else {
+                        look.heading(ui, &number, 18.);
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         close =
@@ -287,43 +333,46 @@ impl App {
                     ..
                 }
             )
-            || self.key_changes()
+            || self.key_changes().any()
     }
-    fn key_changes(&self) -> bool {
-        self.draft.indicator_changes() || self.other_key_changes()
-    }
-    fn other_key_changes(&self) -> bool {
-        self.icon_library.dirty_for(&self.draft.id)
-            || self.inspection.as_ref().is_some_and(|published| {
-                let mut published = Draft::load(published);
-                if let Some(state) = &self.draft.state {
-                    published.select_state(state.clone());
-                }
-                let draft = &self.draft;
-                published.states != draft.state_faces()
-                    || published.name != draft.name
-                    || published.text != draft.text
-                    || published.image != draft.image
-                    || published.style != draft.style
-                    || published.mode != draft.mode
-                    || published.gesture != draft.gesture
-                    || published.order != draft.order
-                    || published.waits != draft.waits
-                    || published.entries != draft.entries
-                    || published.brightness_directions != draft.brightness_directions
+    fn draft_baseline(&self) -> Option<&crate::session::Inspection> {
+        self.inspection.as_ref().or_else(|| {
+            self.draft.source.as_ref().filter(|source| {
+                self.control.selected() == Some(self.draft.id.as_str())
+                    && source.button["id"] == self.draft.id
             })
+        })
+    }
+    fn editable_inspection(&self) -> Option<&crate::session::Inspection> {
+        self.inspection
+            .as_ref()
+            .filter(|view| view.button["id"] == self.draft.id && !self.moving_selected())
+    }
+    fn key_changes(&self) -> KeyChanges {
+        let mut changes = KeyChanges {
+            appearance_or_actions: self.icon_library.dirty_for(&self.draft.id),
+            ..Default::default()
+        };
+        if let Some(source) = self.draft_baseline() {
+            let published = Draft::load(source);
+            for (name, before) in self.save_baselines(&published) {
+                changes.name |= self.draft.name != name;
+                changes.indicator |= self.draft.visual_parameters != before.visual_parameters;
+                changes.appearance_or_actions |= self.draft.appearance_or_actions_changed(before);
+            }
+        }
+        changes
     }
     pub(super) fn save(&mut self) {
-        if self.icon_library.dirty_for(&self.draft.id)
-            && self
-                .inspection
-                .as_ref()
-                .is_none_or(|view| view.button["id"].as_str() != Some(self.draft.id.as_str()))
-        {
+        if self.icon_library.pending() {
             return;
         }
-        let actions = self.inspection.iter().flat_map(|i| &i.actions);
-        let waits: Option<Vec<_>> = actions
+        let Some(view) = self.editable_inspection() else {
+            return;
+        };
+        let waits: Option<Vec<_>> = view
+            .actions
+            .iter()
             .zip(&self.draft.waits)
             .filter(|(action, _)| action["fields"]["type"] == "wait")
             .map(|(action, typed)| Some((string(&action["id"]), milliseconds(typed)?)))
@@ -334,30 +383,29 @@ impl App {
                 "A wait is a number of milliseconds, up to 600000 (10 minutes)",
             ));
         };
-        let published_style = self
-            .inspection
-            .as_ref()
-            .map(|i| super::text_style::from_view(&i.appearance))
-            .unwrap_or_default();
-        let base_style = if self.draft.state.is_some() {
-            super::text_style::from_face(&self.draft.base_face)
-        } else {
-            self.draft.style
+        let published = Draft::load(view);
+        let Some(order) = self.save_order(&published) else {
+            self.retry_board();
+            return self.warn(tr(self.es, "Checking what changed…"));
         };
-        let text_position = (base_style.position != published_style.position)
+        let prior_styles = || {
+            self.save_baselines(&published)
+                .map(|(_, before)| before.base_style())
+        };
+        let base_style = self.draft.base_style();
+        let text_position = prior_styles()
+            .any(|style| base_style.position != style.position)
             .then_some(super::text_style::position_name(base_style.position));
-        let launchers: Vec<_> = self
-            .inspection
+        let launchers: Vec<_> = view
+            .actions
             .iter()
-            .flat_map(|i| &i.actions)
             .zip(&self.draft.entries)
             .filter(|(action, _)| action["fields"]["type"] == "launcher")
             .map(|(action, entry)| (string(&action["id"]), entry.clone()))
             .collect();
-        let brightness: Vec<_> = self
-            .inspection
+        let brightness: Vec<_> = view
+            .actions
             .iter()
-            .flat_map(|i| &i.actions)
             .zip(&self.draft.brightness_directions)
             .filter(|(action, _)| action["fields"]["type"] == "brightness")
             .map(|(action, direction)| (string(&action["id"]), *direction))
@@ -370,31 +418,29 @@ impl App {
             text_position,
             mode: &self.draft.mode,
             gesture: &self.draft.gesture,
-            order: &self.draft.order,
+            order: &order,
             waits: &waits,
             launchers: &launchers,
             brightness: &brightness,
         });
+        let dirty = self.key_changes();
         if let crate::Request::Edit {
             changes,
             expected_revision,
         } = &mut request
         {
-            let indicator = self.draft.indicator_changes();
-            if indicator
+            if dirty.indicator
                 || self.draft.state.is_some()
                 || self.icon_library.dirty_for(&self.draft.id)
+                || !self.pending_history.is_empty()
+                || self.readback_base.is_some()
             {
-                let Some(revision) = self
-                    .inspection
-                    .as_ref()
-                    .and_then(|view| view.button["view_revision"].as_str())
-                else {
+                let Some(revision) = view.button["view_revision"].as_str() else {
                     return;
                 };
                 *expected_revision = Some(revision.to_owned());
             }
-            if indicator {
+            if dirty.indicator {
                 let parameters = self.draft.visual_parameters.as_ref();
                 let Some(entry) = self
                     .indicator_entry()
@@ -402,7 +448,7 @@ impl App {
                 else {
                     return self.warn(tr(self.es, "Incompatible plugin — configuration preserved"));
                 };
-                if !self.other_key_changes() {
+                if !dirty.name && !dirty.appearance_or_actions {
                     changes.clear();
                 }
                 changes.push(rad_api::Change::Set {
@@ -419,12 +465,15 @@ impl App {
                     ..
                 } = change
                 {
-                    a.text_size =
-                        (base_style.size != published_style.size).then_some(Some(base_style.size));
-                    a.text_color = (base_style.color != published_style.color)
+                    a.text_size = prior_styles()
+                        .any(|style| style.size != base_style.size)
+                        .then_some(Some(base_style.size));
+                    a.text_color = prior_styles()
+                        .any(|style| style.color != base_style.color)
                         .then(|| Some(super::text_style::color_string(base_style.color)));
-                    a.text_band =
-                        (base_style.band != published_style.band).then_some(Some(base_style.band));
+                    a.text_band = prior_styles()
+                        .any(|style| style.band != base_style.band)
+                        .then_some(Some(base_style.band));
                     a.states = Some(self.draft.state_faces());
                     if self.draft.state.is_some() {
                         a.text = self.draft.base_face.text.clone();
@@ -442,26 +491,42 @@ impl App {
                     self.icon_library.saving();
                 }
             }
-        } else {
-            let ticket = self.save_ticket;
-            self.save_ticket = self.save_ticket.wrapping_add(1);
-            if self.command(Job::Save { ticket, request }) {
-                let mut draft = self.draft.clone();
-                draft.states = draft.state_faces();
-                self.saves.insert(ticket, (self.selection, draft));
-            }
+        } else if let Some(ticket) = self.queue_edit(request) {
+            self.saves.insert(
+                ticket,
+                SaveSnapshot {
+                    key: (self.selection, self.draft.snapshot()),
+                    indicator: dirty.indicator,
+                    visual_changed: false,
+                    actions_changed: false,
+                },
+            );
         }
     }
     fn key_editor(&mut self, ui: &mut egui::Ui, look: &Look, id: &str) {
         self.prepare_state_tab(ui);
+        let view = self.editable_inspection();
         let reveal = ui.ctx().animate_bool_with_time(
             egui::Id::new(("key-reveal", self.selection)),
-            self.inspection.is_some(),
+            view.is_some(),
             REVEAL_SECONDS,
         );
-        let Some(view) = &self.inspection else {
+        let Some(view) = view else {
             let (preview, _) = ui.allocate_exact_size(egui::Vec2::splat(80.), egui::Sense::hover());
             self.paint_preview(ui, look, id, preview);
+            if self.can_retry_board() {
+                return;
+            }
+            if self.connected && !self.inspect_needed && !self.force && !self.worker.busy() {
+                if ui.button(tr(self.es, "Retry")).clicked() {
+                    self.retry_board();
+                }
+                return;
+            }
+            if self.moving_selected() {
+                ui.label(look.muted_text(tr(self.es, "Checking what changed…")));
+                return;
+            }
             let waited = self.selected_at.elapsed();
             if waited >= super::LOADING_DELAY {
                 ui.spinner();
@@ -476,7 +541,7 @@ impl App {
         ui.multiply_opacity(reveal);
         let space = ui.available_height();
         let footer = match self.key_panel.page {
-            Page::Key | Page::Advanced if !self.app_picker.open() => {
+            Page::Key if !self.app_picker.open() => {
                 if space < 560. {
                     56.
                 } else {
@@ -502,10 +567,7 @@ impl App {
                 ui.spacing_mut().item_spacing.y = if space < 560. { 8. } else { 12. };
                 match &self.key_panel.page {
                     Page::Key => self.key_body(ui, look, id, &actions, space),
-                    Page::Advanced => {
-                        self.tool_title(ui, look, tr(self.es, "Advanced"));
-                        self.advanced(ui, look, id, &actions);
-                    }
+                    Page::MoveFolder { .. } => self.move_folder_panel(ui, look, &actions),
                     Page::Image | Page::Style => {
                         let image = self.key_panel.page == Page::Image;
                         ui.vertical_centered(|ui| {
@@ -652,7 +714,7 @@ impl App {
     }
 
     fn key_footer(&mut self, ui: &mut egui::Ui, look: &Look, actions: &[Value], height: f32) {
-        let dirty = self.key_changes();
+        let dirty = self.key_changes().any();
         let kind = actions.first().and_then(|a| a["fields"]["type"].as_str());
         let top = ui.next_widget_position();
         ui.painter().hline(
@@ -678,18 +740,8 @@ impl App {
                 {
                     self.delete_selected();
                 }
-                if self.key_panel.page == Page::Key
-                    && labeled_button(
-                        ui,
-                        Icon::Phosphor("faders-horizontal"),
-                        tr(self.es, "Advanced"),
-                        look.sub,
-                        false,
-                        0.,
-                    )
-                    .clicked()
-                {
-                    self.key_panel.page = Page::Advanced;
+                if !dirty && let Some(source) = commands::folder_destination(actions) {
+                    self.move_folder_button(ui, look, source);
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if dirty {
@@ -710,7 +762,7 @@ impl App {
                                 )
                                 .clicked()
                         {
-                            self.reset_key_draft();
+                            self.discard_key_changes();
                         }
                     } else if let Some(kind) = kind {
                         let (icon, label) = match kind {
@@ -737,19 +789,100 @@ impl App {
         );
     }
 
-    fn reset_key_draft(&mut self) {
-        let Some(view) = self.inspection.take() else {
+    pub(super) fn queue_history(&mut self, request: crate::Request) {
+        if let Some(ticket) = self.queue_edit(request) {
+            self.pending_history.insert(
+                ticket,
+                PendingHistory {
+                    key: (self.selection, self.draft.snapshot()),
+                    action: self.key_panel.action_edit(),
+                    image_generation: self.icon_library.generation(),
+                },
+            );
+        }
+    }
+    pub(super) fn history_unknown(&mut self, pending: PendingHistory) {
+        let (selection, previous) = pending.key;
+        self.ahead.forget_inspections();
+        self.readback_base = if selection == self.selection && previous.id == self.draft.id {
+            Some(previous)
+        } else {
+            self.draft_baseline().map(Draft::load)
+        };
+    }
+    pub(super) fn retain_rejected_save(&mut self, sent: Draft) {
+        self.readback_base = Some(match (&self.readback_base, self.draft_baseline()) {
+            (Some(base), Some(source)) => {
+                let published = Draft::load(source);
+                sent.edits_after(self.confirmed_save().unwrap_or(&published), base)
+            }
+            _ => sent,
+        });
+    }
+    pub(super) fn apply_history(&mut self, pending: PendingHistory) {
+        let (selection, previous) = pending.key;
+        self.ahead.forget_inspections();
+        self.clear_save_results();
+        let Some(published) = self.draft_baseline().map(Draft::load) else {
             return;
         };
+        if self.selection != selection || previous.id != self.draft.id {
+            self.readback_base = Some(published);
+            return;
+        }
+        let current = self.draft.snapshot();
+        self.rebase_pending_history(&previous, &published);
+        self.draft = current.edits_after(&previous, &published);
+        for (selection, sent) in self.saves.values_mut().map(|save| &mut save.key) {
+            if *selection == self.selection && sent.id == current.id {
+                self.draft = current.edits_after(sent, &self.draft);
+                *sent = sent.edits_after(&previous, &published);
+            }
+        }
+        self.readback_base = Some(previous.edits_after(&current, &published));
+        if self.key_panel.action_edit() == pending.action {
+            self.key_panel = KeyPanel::default();
+        }
+        if pending.image_generation == self.icon_library.generation() {
+            self.discard_image_draft();
+            self.icon_library.discard_choice();
+        } else {
+            self.appearance_retry = None;
+            self.discard_unused_imports();
+        }
+    }
+    fn discard_key_changes(&mut self) {
+        if self.readback_base.is_some()
+            || self.uncertain_saves().next().is_some()
+            || self
+                .current_saves()
+                .any(|save| save.visual_changed || save.actions_changed)
+        {
+            self.change_selection(self.selected_slot, self.selected());
+            self.force = true;
+            return;
+        }
         let state = self.draft.state.clone();
-        self.abandon_appearance();
-        self.draft = Draft::load(&view);
-        if let Some(state) = state {
+        self.key_panel = KeyPanel::default();
+        self.discard_image_draft();
+        self.icon_library.reset();
+        self.draft = self
+            .confirmed_save()
+            .cloned()
+            .or_else(|| self.inspection.as_ref().map(Draft::load))
+            .unwrap_or_default();
+        if let Some(state) = state
+            && self.draft.visual_type.is_some()
+        {
             self.draft.select_state(state);
             self.draft.state_initialized = true;
         }
-        self.inspection = Some(view);
-        self.key_panel = KeyPanel::default();
+        for pending in self.pending_history.values_mut() {
+            let (selection, previous) = &mut pending.key;
+            if *selection == self.selection && previous.id == self.draft.id {
+                *previous = self.draft.snapshot();
+            }
+        }
     }
 }
 #[cfg(test)]

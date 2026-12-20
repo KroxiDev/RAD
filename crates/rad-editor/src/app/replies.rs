@@ -1,4 +1,4 @@
-use super::{App, PendingIndicator, string, tr, visual_type};
+use super::{App, FolderMove, PendingIndicator, string, tr, visual_type};
 use crate::{
     native::{Job, Reply, TransferKind},
     worker::Polled,
@@ -19,19 +19,35 @@ impl App {
             let mut indicator_save = false;
             if let Ok(Reply::Saved { ticket, result }) = event.result {
                 self.permission_result(ticket, &result);
-                if let Some((selection, draft)) = self.saves.remove(&ticket)
-                    && selection == self.selection
-                    && draft.id == self.draft.id
-                {
-                    indicator_save = draft.indicator_changes();
+                if let Some(pending) = self.pending_history.remove(&ticket) {
                     match &*result {
                         Ok(Reply::Response { response, .. })
                             if response.status == rad_api::Status::Applied =>
                         {
-                            self.saved_draft = Some((selection, draft));
+                            self.apply_history(pending);
+                        }
+                        Err(error) if error.unknown => self.history_unknown(pending),
+                        _ => {}
+                    }
+                }
+                if let Some(save) = self.saves.remove(&ticket)
+                    && self.current_save(&save.key).is_some()
+                {
+                    indicator_save = save.indicator;
+                    match &*result {
+                        Ok(Reply::Response { response, .. })
+                            if response.status == rad_api::Status::Applied =>
+                        {
+                            self.readback_base = None;
+                            self.saved_draft = Some(save);
                             self.unknown_saves.clear();
                         }
-                        Err(error) if error.unknown => self.unknown_saves.push((selection, draft)),
+                        Err(error) if error.unknown => self.unknown_saves.push(save),
+                        Err(error)
+                            if error.code == "cursor_expired" || self.readback_base.is_some() =>
+                        {
+                            self.retain_rejected_save(save.key.1);
+                        }
                         _ => {}
                     }
                 }
@@ -66,6 +82,9 @@ impl App {
                 || matches!(event.result, Ok(Reply::Connected | Reply::RecoveryRequired))
             {
                 self.recent_log = Default::default();
+                if self.key_panel.move_destination().is_some() {
+                    self.key_panel = Default::default();
+                }
             } else if abandoned_log_error {
                 return ControlFlow::Break(());
             }
@@ -241,6 +260,9 @@ impl App {
                         && (indicator_save || self.draft.state.is_some())
                     {
                         self.reread_appearance();
+                    } else if e.code == "cursor_expired" && self.readback_base.is_some() {
+                        self.retry_board();
+                        self.warn(tr(self.es, "Not confirmed — draft retained"));
                     } else if e.code == "runtime_unavailable" {
                         self.say("");
                     } else {
@@ -301,6 +323,9 @@ impl App {
                         self.status = r.status;
                     }
                     if let Some(board) = r.board {
+                        let recovering_board = self.awaiting_board();
+                        self.moving_keys
+                            .retain(|_, movement| matches!(movement, FolderMove::Submitted));
                         self.board_after_creation = false;
                         if self.resolving_unknown {
                             self.resolving_unknown = false;
@@ -327,7 +352,11 @@ impl App {
                             });
                         }
                         self.ahead.follow(&board);
+                        let board_only = r.inspection.is_none();
                         let fresh = r.inspection.filter(|inspection| {
+                            if self.awaiting_previous_selection(inspection) {
+                                return false;
+                            }
                             self.ahead.keep_inspection(&board, inspection);
                             crate::session::coherent(&board, inspection)
                                 && inspection.button["id"].as_str() == self.control.selected()
@@ -337,10 +366,14 @@ impl App {
                         } else if self
                             .inspection
                             .as_ref()
-                            .is_some_and(|inspection| !crate::session::coherent(&board, inspection))
+                            .map_or(recovering_board, |inspection| {
+                                !crate::session::coherent(&board, inspection)
+                            })
                         {
                             self.inspection = None;
-                            self.inspect_needed = self.selected().is_some();
+                            self.inspect_needed = self.control.selected().is_some();
+                        } else if board_only && self.inspection.is_some() {
+                            self.clear_save_results();
                         }
                         self.board = Some(board);
                         self.follow_selection(changed_folder);
@@ -353,6 +386,8 @@ impl App {
                         }
                     }
                 }
+                Ok(Reply::Inspection(v) | Reply::InspectedAhead(v))
+                    if self.awaiting_previous_selection(&v) => {}
                 Ok(Reply::Inspection(v)) => {
                     let Some(board) = self.board.as_ref() else {
                         return ControlFlow::Break(());
@@ -379,6 +414,13 @@ impl App {
                     }
                 }
                 Ok(Reply::FolderBoard(folder)) => self.ahead.keep_folder(folder),
+                Ok(Reply::MoveDestinationChanged) => {
+                    self.force = true;
+                    self.warn(tr(
+                        self.es,
+                        "The deck changed. Choose the destination again.",
+                    ));
+                }
                 Ok(Reply::Response { operation, .. }) if operation == "launcher_catalog" => {}
                 Ok(Reply::Response {
                     operation,
@@ -482,14 +524,6 @@ impl App {
                     match r.status {
                         rad_client::response::Status::Admitted => self.say(tr(self.es, "Running…")),
                         rad_client::response::Status::Applied => {
-                            if matches!(operation.as_str(), "undo" | "redo") {
-                                self.key_panel = Default::default();
-                                self.draft.source = None;
-                                self.saved_draft = None;
-                                self.unknown_saves.clear();
-                                self.appearance_retry = None;
-                                self.icon_library.reset();
-                            }
                             if operation == "set_permissions" {
                                 self.overview_due = true;
                                 self.ahead.forget_inspections();

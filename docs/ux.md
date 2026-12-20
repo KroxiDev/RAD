@@ -95,7 +95,15 @@ el estado del dispositivo y el acceso a Ajustes o la vuelta a las teclas.
   de Acciones. La rejilla conserva el tamaño y la posición para que se pueda
   pasar de una tecla a otra sin perder la referencia. Cerrar la edición devuelve
   la paleta. «Añadir» permite elegir una acción para la tecla actual y volver.
-- **Edición.** En una ventana de escritorio, la vista previa, el texto, la
+- **Edición.** El título de la tecla permite editar su nombre. El número de
+  tecla sigue visible y el nombre se guarda o descarta junto con el resto
+  del borrador. El nombre pendiente se conserva al cambiar el visual, incluso
+  al añadir o quitar una acción vinculada. Si también se editaron la apariencia,
+  las opciones del indicador o las acciones, se guardan o descartan esos cambios
+  antes de elegir otro visual. Las caras y las imágenes se toman de la nueva
+  lectura de la tecla.
+  El texto que aparece en la tecla se edita junto a la vista previa.
+  En una ventana de escritorio, la vista previa, el texto, la
   imagen, el gesto y una secuencia habitual de hasta tres acciones deben caber
   sin desplazar el panel. Para planes largos o ventanas pequeñas, se desplaza
   el contenido y las acciones del pie siguen al alcance.
@@ -167,8 +175,8 @@ el estado del dispositivo y el acceso a Ajustes o la vuelta a las teclas.
   usuario o toma el de la aplicación y usa su icono cuando está disponible.
   Si la posición deja de estar disponible antes de elegir la aplicación, el
   buscador se cierra. El nombre escrito se puede recuperar en otra posición vacía.
-  Los cambios de aplicación de un lanzador existente se guardan con «Guardar»,
-  también desde «Avanzado».
+  En un lanzador existente se elige otra aplicación desde la acción y se
+  confirma el cambio de la tecla con «Guardar».
 - **Iconos de Aplicaciones.** Solo la lista de la paleta muestra el icono propio
   de cada aplicación. Las filas comparten un recuadro de 29×29 px y radio de
   7 px, que baja a 26×26 px en la vista compacta. El icono cabe centrado en
@@ -236,9 +244,21 @@ el estado del dispositivo y el acceso a Ajustes o la vuelta a las teclas.
   cuya primera lectura todavía no llegó.
   Una actualización de otra parte de la configuración conserva el borrador de la
   tecla seleccionada y actualiza sus campos intactos contra la nueva lectura.
+  Si se sigue editando la tecla mientras se guarda, el editor conserva los
+  cambios posteriores aunque se vuelva al valor anterior. «Descartar» recupera
+  el último guardado confirmado. Si se pulsa «Descartar» mientras se desconoce
+  el resultado de un guardado, el editor debe volver a leer la tecla antes de
+  permitir otro guardado. Si se conserva el borrador y falla la actualización
+  del tablero, se puede volver a pulsar «Guardar» mientras la tecla siga
+  editable. El editor nunca reenvía un guardado automáticamente.
   Los campos editados localmente se conservan aunque también cambien fuera del
-  editor; los parámetros de cada acción se comparan por separado. Deshacer o
-  rehacer confirmado reemplaza el borrador con el resultado del historial.
+  editor. Los parámetros de cada acción se comparan por separado. Si falla la
+  lectura de la tecla, su nombre sigue visible y salir con cambios pendientes
+  requiere confirmación. «Reintentar» recupera la lectura para seguir editando.
+  Al confirmar el runtime una operación de deshacer, rehacer o restaurar una
+  copia, el editor descarta el borrador que había al pedirla. Conserva las
+  ediciones posteriores de la misma tecla. Si al guardar cambió la revisión,
+  vuelve a leer la tecla y deja esos cambios pendientes de guardar.
 - **Borrar.** La papelera del panel o Supr borran la tecla seleccionada, o la
   carpeta a la que entra, sin confirmación. Supr solo actúa en la vista
   principal de la tecla, con las mismas restricciones que copiar y pegar.
@@ -262,6 +282,23 @@ el estado del dispositivo y el acceso a Ajustes o la vuelta a las teclas.
   de la paleta se arrastran con su nombre. Si la tecla seleccionada cambia de
   posición en el tablero, sigue seleccionada. Si desaparece, queda seleccionada
   la posición, que puede recibir otra tecla.
+- **Mover una carpeta.** Sin cambios pendientes, el editor de su tecla de
+  entrada ofrece «Mover carpeta». Se elige la carpeta de destino por nombre
+  y una posición libre en su rejilla. La posición de la entrada distingue
+  nombres iguales. Recorrer las carpetas mantiene la navegación del deck y
+  excluye la carpeta que se mueve y sus descendientes. «Volver» permanece
+  en su carpeta. Al cambiar de destino se vuelve a elegir la posición.
+  Si fallan las lecturas del tablero y de la carpeta de destino, basta
+  pulsar «Reintentar» una vez para volver a solicitar ambas lecturas.
+  «Mover» comprueba de nuevo la carpeta, la revisión y el hueco antes de
+  enviar la petición. Si la vista cambió se vuelve a elegir el destino.
+  Esta comprobación y `MoveFolder` son dos peticiones. Si otra edición ocupa
+  el hueco entre ambas, el runtime puede intercambiar las teclas y conserva
+  las dos. Ctrl+Z permite deshacer el movimiento.
+  Desde el envío hasta la siguiente lectura del tablero, el inspector de
+  la tecla de entrada queda en modo de solo lectura. Se puede seleccionar
+  otra tecla. Si falla la lectura, «Reintentar» consulta el tablero sin
+  repetir el movimiento.
 - **Progreso.** Las transferencias muestran una barra.
 - **Puesta en marcha.** El editor arranca RAD y ofrece «Iniciar RAD con el equipo»;
   el usuario nunca usa la terminal ([ADR 0012](adr/0012-servicio-gestionado-por-el-editor.md)).
@@ -299,8 +336,10 @@ la comprobación. Si el editor no puede confirmar el destino, avisa y evita
 repetir la operación o borrar contenido. La tecla puede quedar sin indicador.
 Después de crear la tecla o perder una respuesta, el editor espera a leer el
 tablero antes de aceptar otro destino para el borrador. Si falla la lectura,
-«Reintentar» aparece en Teclas incluso sin borrador. Sigue disponible al
-cerrar el panel o elegir otra tecla y solo repite la lectura del tablero.
+Teclas muestra un único botón «Reintentar», incluso sin borrador. Sigue
+disponible al cerrar el panel o elegir otra tecla. Recupera el tablero y,
+si falta, la lectura de la tecla seleccionada. La creación y la asignación
+del indicador no se repiten.
 Al releer el tablero después de guardar, el editor selecciona la tecla creada
 aunque se haya movido dentro de la misma carpeta. Si ya no está, conserva
 el nombre escrito y deja la selección vacía aunque otra tecla se vea igual.
@@ -418,7 +457,7 @@ confianza en GitHub oficial y sus límites están en
 - [ ] En el uso normal no aparecen IDs, códigos, rutas, bytes, nombres de procesos
       ni estados internos (S1).
 - [ ] Los permisos e identificadores están en «Automatización» y los demás
-      detalles en «Avanzado» de la tecla, «Ver registro» o «Ver detalles» (S2).
+      detalles en «Ver registro» o «Ver detalles» (S2).
 - [ ] Cada error dice qué pasó en lenguaje llano y ofrece una acción (S3).
 - [ ] Al usuario solo se le pide lo que el sistema no puede decidir (S4).
 - [ ] Cada control aparece solo cuando se puede usar (S5).

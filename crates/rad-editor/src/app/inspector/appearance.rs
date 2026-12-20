@@ -90,7 +90,7 @@ impl App {
                     ));
                 }
             }
-            if self.draft.indicator_changes() {
+            if self.key_changes().indicator {
                 ui.label(
                     look.muted_text(tr(self.es, "The preview updates when you save."))
                         .small(),
@@ -119,9 +119,12 @@ impl App {
                 ui.add_space(4.);
                 ui.label(look.muted_text(tr(self.es, "Indicator")));
                 ui.horizontal(|ui| {
-                    ui.add_enabled_ui(self.appearance_visible() && !self.unsaved(), |ui| {
-                        self.appearance_control(ui, look, id, inline);
-                    });
+                    ui.add_enabled_ui(
+                        self.appearance_visible() && self.key_changes().can_switch_visual(),
+                        |ui| {
+                            self.appearance_control(ui, look, id, inline);
+                        },
+                    );
                 });
             });
         });
@@ -200,7 +203,7 @@ impl App {
                 self.key_panel.page = Page::Image;
             }
             if self.appearance_visible() {
-                ui.add_enabled_ui(!self.unsaved(), |ui| {
+                ui.add_enabled_ui(self.key_changes().can_switch_visual(), |ui| {
                     self.appearance_control(ui, look, id, inline);
                 });
             } else {

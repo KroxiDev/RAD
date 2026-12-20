@@ -88,7 +88,7 @@ impl Exceptions {
                 board.folder["id"].as_str().unwrap_or_default(),
             );
             ui.add_enabled_ui(enabled, |ui| {
-                next = folder_picker::choose(ui, look, es, board, ahead);
+                next = folder_picker::choose(ui, look, es, board, ahead, None);
             });
         };
         let mut key = |ui: &mut egui::Ui| {
@@ -317,7 +317,7 @@ impl App {
                     .as_ref()
                     .is_none_or(|board| !self.ahead.follows(board))
             {
-                self.retry_automation_board();
+                self.retry_board();
             }
         }
     }
@@ -339,17 +339,7 @@ impl App {
 
     fn retry_automation(&mut self) {
         self.overview_due = true;
-        self.retry_automation_board();
-    }
-
-    fn retry_automation_board(&mut self) {
-        self.force = true;
-        self.inspect_needed |= self.control.selected().is_some_and(|key| {
-            self.board
-                .as_ref()
-                .is_none_or(|board| self.ahead.inspection(board, key).is_none())
-        });
-        self.ahead.retry_missing();
+        self.retry_board();
     }
 
     fn automation_views_ready(&mut self, ui: &mut egui::Ui, look: &Look) -> bool {

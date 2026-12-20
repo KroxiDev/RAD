@@ -36,7 +36,7 @@ pub(super) fn worker(mut run: impl FnMut(Job) -> Event + Send + 'static) -> Work
         event
     })
 }
-fn board(revision: u64) -> Board {
+pub(super) fn board(revision: u64) -> Board {
     let revision = revision.to_string();
     let mut slots = vec![Value::Null; 32];
     slots[1] = json!({"visibility":"visible","id":"b2"});
@@ -49,7 +49,7 @@ fn board(revision: u64) -> Board {
         }],
     }
 }
-fn inspection(revision: u64, actions: Vec<Value>) -> Inspection {
+pub(super) fn inspection(revision: u64, actions: Vec<Value>) -> Inspection {
     Inspection {
         button: json!({"id":"b2","view_revision":revision.to_string(),"fields":{"name":"Key","mode":"sequential","gesture":"press"}}),
         appearance: json!({"text":"Key","image":null,"text_position":"bottom","visual_type":null}),
@@ -629,6 +629,9 @@ fn an_incomplete_refresh_retains_the_draft_until_a_coherent_inspector_arrives() 
             std::thread::yield_now();
         }
         assert!(app.inspection.is_none());
+        assert!(app.unsaved(), "leaving must still protect the draft");
+        app.save();
+        assert!(!app.worker.busy(), "a stale draft cannot be published");
         app.worker.submit(Job::Inspect("b2".into())).unwrap();
         while app.worker.busy() {
             let _ = app.pump_replies(&ctx);
@@ -814,6 +817,9 @@ fn manual_inspection_after_removing_a_linked_action_saves_the_visible_base_face(
             std::thread::yield_now();
         }
         app.draft.select_state("muted".into());
+        app.draft.name = "Pending title".into();
+        app.draft.text = "Old state text".into();
+        app.draft.image = "old-state-image".into();
         if route == 2 {
             let mut input = egui::RawInput::default();
             input.events.push(egui::Event::Key {
@@ -848,6 +854,10 @@ fn manual_inspection_after_removing_a_linked_action_saves_the_visible_base_face(
             let _ = app.pump_replies(&ctx);
             std::thread::yield_now();
         }
+        let expected_name = if route == 2 { "Key" } else { "Pending title" };
+        assert_eq!(app.draft.name, expected_name);
+        assert_eq!(app.draft.text, "Key");
+        assert!(app.draft.image.is_empty());
         app.draft.text = "Visible manual text".into();
         app.draft.image = "visible-manual-image".into();
         assert!(
@@ -883,6 +893,9 @@ fn manual_inspection_after_removing_a_linked_action_saves_the_visible_base_face(
             .iter()
             .find(|change| change["field"] == "appearance")
             .unwrap();
+        assert!(request["changes"].as_array().unwrap().iter().any(|change| {
+            change["id"] == "b2" && change["field"] == "name" && change["value"] == expected_name
+        }));
         assert_eq!(appearance["value"]["text"], "Visible manual text");
         assert_eq!(appearance["value"]["image"], "visible-manual-image");
         assert!(app.draft.state.is_none(), "Manual has no hidden state tab");
