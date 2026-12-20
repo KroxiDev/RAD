@@ -38,11 +38,16 @@ impl App {
                         Ok(Reply::Response { response, .. })
                             if response.status == rad_api::Status::Applied =>
                         {
-                            self.history_base = None;
+                            self.readback_base = None;
                             self.saved_draft = Some(save.key);
                             self.unknown_saves.clear();
                         }
                         Err(error) if error.unknown => self.unknown_saves.push(save.key),
+                        Err(error)
+                            if error.code == "cursor_expired" || self.readback_base.is_some() =>
+                        {
+                            self.retain_rejected_save(save.key.1);
+                        }
                         _ => {}
                     }
                 }
@@ -255,7 +260,7 @@ impl App {
                         && (indicator_save || self.draft.state.is_some())
                     {
                         self.reread_appearance();
-                    } else if e.code == "cursor_expired" && self.history_base.is_some() {
+                    } else if e.code == "cursor_expired" && self.readback_base.is_some() {
                         self.retry_board();
                         self.warn(tr(self.es, "Not confirmed — draft retained"));
                     } else if e.code == "runtime_unavailable" {

@@ -55,6 +55,7 @@ impl App {
     pub(super) fn move_folder_panel(&mut self, ui: &mut egui::Ui, look: &Look, actions: &[Value]) {
         let es = self.es;
         self.tool_title(ui, look, tr(es, "Move folder"));
+        let retry_here = !self.awaiting_board() && !self.worker.busy() && !self.force;
         let Page::MoveFolder {
             revision,
             path,
@@ -77,7 +78,7 @@ impl App {
             return;
         };
         let Some(board) = self.ahead.folder(active, destination) else {
-            if !self.worker.busy() && self.ahead.attempted_folder(destination) {
+            if retry_here && self.ahead.attempted_folder(destination) {
                 ui.colored_label(look.warn, tr(es, "Could not read this folder."));
                 if ui.button(tr(es, "Retry")).clicked() {
                     self.retry_board();
@@ -92,7 +93,7 @@ impl App {
             ui.ctx().request_repaint();
             return;
         }
-        if !self.worker.busy() && self.ahead.incomplete(board) {
+        if retry_here && self.ahead.incomplete(board) {
             ui.colored_label(look.warn, tr(es, "Some keys could not be read."));
             if ui.button(tr(es, "Retry")).clicked() {
                 self.retry_board();

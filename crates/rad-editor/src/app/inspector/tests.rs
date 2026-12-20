@@ -412,6 +412,53 @@ fn confirming_history_keeps_the_save_queued_after_it_and_the_next_local_edit() {
 }
 
 #[test]
+fn a_stale_save_after_undo_preserves_the_later_edit_to_the_original_caption() {
+    use crate::app::reload_tests::{board, event, inspection, worker};
+    use crate::native::{Job, Reply};
+    use crate::session::{Error, Refresh};
+
+    let ctx = egui::Context::default();
+    let mut app = brightness_key();
+    app.connected = true;
+    app.board = Some(board(7));
+    app.select(1, Some("b2".into()));
+    app.adopt_inspection(inspection(7, vec![]));
+    app.worker = worker(|job| match job {
+        Job::Request(crate::Request::Undo {}) => applied_event("undo"),
+        Job::Request(crate::Request::Edit { .. }) => event(Err(Error {
+            code: "cursor_expired".into(),
+            ..Error::protocol()
+        })),
+        Job::Refresh { board: true, .. } => {
+            let mut restored = board(8);
+            restored.buttons[0].entity["fields"]["name"] = json!("From history");
+            restored.buttons[0].appearance["text"] = json!("Restored");
+            let mut view = inspection(8, vec![]);
+            view.button = restored.buttons[0].entity.clone();
+            view.appearance = restored.buttons[0].appearance.clone();
+            event(Ok(Reply::Refresh(Refresh {
+                status: Value::Null,
+                board: Some(restored),
+                inspection: Some(view),
+            })))
+        }
+        other => panic!("unexpected {other:?}"),
+    });
+    app.send(crate::Request::Undo {});
+    app.draft.text = "Sent".into();
+    app.save();
+    app.draft.text = "Key".into();
+    finish_job(&ctx, &mut app);
+    assert!(!app.can_leave_key());
+    click(&ctx, &mut app, "Keep editing");
+    app.pump_reads();
+    finish_job(&ctx, &mut app);
+    assert_eq!(app.draft.name, "From history");
+    assert_eq!(app.draft.text, "Key");
+    assert!(app.unsaved());
+}
+
+#[test]
 fn global_permissions_need_a_fresh_overview_before_another_submission() {
     use crate::app::reload_tests::{event, worker};
     use crate::native::{Job, Reply};

@@ -430,7 +430,7 @@ impl App {
                 || self.draft.state.is_some()
                 || self.icon_library.dirty_for(&self.draft.id)
                 || !self.pending_history.is_empty()
-                || self.history_base.is_some()
+                || self.readback_base.is_some()
             {
                 let Some(revision) = view.button["view_revision"].as_str() else {
                     return;
@@ -799,11 +799,20 @@ impl App {
     pub(super) fn history_unknown(&mut self, pending: PendingHistory) {
         let (selection, previous) = pending.key;
         self.ahead.forget_inspections();
-        self.history_base = if selection == self.selection && previous.id == self.draft.id {
+        self.readback_base = if selection == self.selection && previous.id == self.draft.id {
             Some(previous)
         } else {
             self.draft_baseline().map(Draft::load)
         };
+    }
+    pub(super) fn retain_rejected_save(&mut self, sent: Draft) {
+        self.readback_base = Some(match (&self.readback_base, self.draft_baseline()) {
+            (Some(base), Some(source)) => {
+                let published = Draft::load(source);
+                sent.edits_after(self.confirmed_save().unwrap_or(&published), base)
+            }
+            _ => sent,
+        });
     }
     pub(super) fn apply_history(&mut self, pending: PendingHistory) {
         let (selection, previous) = pending.key;
@@ -816,7 +825,7 @@ impl App {
             || previous.id != self.draft.id
             || self.icon_library.pending()
         {
-            self.history_base = Some(published);
+            self.readback_base = Some(published);
             return;
         }
         let current = self.draft.snapshot();
@@ -828,7 +837,7 @@ impl App {
                 *sent = sent.edits_after(&previous, &published);
             }
         }
-        self.history_base = Some(previous.edits_after(&current, &published));
+        self.readback_base = Some(previous.edits_after(&current, &published));
         if self.key_panel.action_edit() == pending.action {
             self.key_panel = KeyPanel::default();
         }
@@ -840,7 +849,7 @@ impl App {
         }
     }
     fn discard_key_changes(&mut self) {
-        if self.history_base.is_some()
+        if self.readback_base.is_some()
             || self.uncertain_saves().next().is_some()
             || self.confirmed_save().is_some_and(|saved| {
                 saved.visual_type != self.draft.visual_type

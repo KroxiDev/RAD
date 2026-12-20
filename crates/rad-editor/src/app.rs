@@ -397,7 +397,7 @@ pub struct App {
     permission_save: settings::automation::PermissionSave,
     saves: std::collections::BTreeMap<u64, PendingSave>,
     pending_history: std::collections::BTreeMap<u64, inspector::PendingHistory>,
-    history_base: Option<Draft>,
+    readback_base: Option<Draft>,
     saved_draft: Option<(u64, Draft)>,
     unknown_saves: Vec<(u64, Draft)>,
     icon_library: icon_library::Library,
@@ -536,7 +536,7 @@ impl App {
             permission_save: Default::default(),
             saves: Default::default(),
             pending_history: Default::default(),
-            history_base: None,
+            readback_base: None,
             saved_draft: None,
             unknown_saves: Vec::new(),
             icon_library: Default::default(),
@@ -794,7 +794,7 @@ impl App {
                     .values()
                     .filter_map(|prior| self.current_save(&prior.key)),
             )
-            .chain(&self.history_base)
+            .chain(&self.readback_base)
             .map(move |sent| {
                 let appearance = if sent.visual_type == self.draft.visual_type {
                     sent
@@ -815,7 +815,7 @@ impl App {
         self.draft.order_against(before.ordered_ids())
     }
     fn clear_save_results(&mut self) {
-        self.history_base = None;
+        self.readback_base = None;
         self.saved_draft = None;
         self.unknown_saves.clear();
     }

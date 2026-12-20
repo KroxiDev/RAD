@@ -246,8 +246,11 @@ el estado del dispositivo y el acceso a Ajustes o la vuelta a las teclas.
   tecla seleccionada y actualiza sus campos intactos contra la nueva lectura.
   Si se sigue editando la tecla mientras se guarda, el editor conserva los
   cambios posteriores aunque se vuelva al valor anterior. «Descartar» recupera
-  el último guardado confirmado. Si aún se desconoce el resultado, el editor
-  vuelve a leer la tecla antes de permitir otro guardado.
+  el último guardado confirmado. Si se pulsa «Descartar» mientras se desconoce
+  el resultado de un guardado, el editor debe volver a leer la tecla antes de
+  permitir otro guardado. Si se conserva el borrador y falla la actualización
+  del tablero, se puede volver a pulsar «Guardar» mientras la tecla siga
+  editable. El editor nunca reenvía un guardado automáticamente.
   Los campos editados localmente se conservan aunque también cambien fuera del
   editor. Los parámetros de cada acción se comparan por separado. Si falla la
   lectura de la tecla, su nombre sigue visible y salir con cambios pendientes
@@ -285,6 +288,8 @@ el estado del dispositivo y el acceso a Ajustes o la vuelta a las teclas.
   nombres iguales. Recorrer las carpetas mantiene la navegación del deck y
   excluye la carpeta que se mueve y sus descendientes. «Volver» permanece
   en su carpeta. Al cambiar de destino se vuelve a elegir la posición.
+  Si fallan las lecturas del tablero y de la carpeta de destino, basta
+  pulsar «Reintentar» una vez para volver a solicitar ambas lecturas.
   «Mover» comprueba de nuevo la carpeta, la revisión y el hueco antes de
   enviar la petición. Si la vista cambió se vuelve a elegir el destino.
   Esta comprobación y `MoveFolder` son dos peticiones. Si otra edición ocupa
