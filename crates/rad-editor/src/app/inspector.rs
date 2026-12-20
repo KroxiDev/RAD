@@ -88,6 +88,7 @@ impl App {
             && !self.key_panel.leave.asking(true)
             && !self.key_form_open()
             && !self.plugins.form_loading
+            && self.pending_indicator.is_none()
             && !self.app_picker.open()
             && !self.icon_library.open
             && !self.icon_library.pending()
@@ -213,6 +214,10 @@ impl App {
     }
 
     fn empty_key(&mut self, ui: &mut egui::Ui, look: &Look, position: usize) {
+        if self.pending_indicator.is_some() {
+            self.indicator_progress(ui, look);
+            return;
+        }
         if self.pending_application_row(ui, look) {
             return;
         }
@@ -274,9 +279,7 @@ impl App {
             });
     }
     pub(super) fn unsaved(&self) -> bool {
-        (self.selected_slot.is_some()
-            && self.control.selected().is_none()
-            && !self.new_name.is_empty())
+        self.has_new_name()
             || matches!(
                 self.key_panel.page,
                 Page::Action {

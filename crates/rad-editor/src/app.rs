@@ -46,6 +46,12 @@ const DEFAULT_WAIT_MS: u64 = 1000;
 
 const LOADING_DELAY: std::time::Duration = std::time::Duration::from_millis(400);
 
+enum PendingIndicator {
+    LoadingForm(String),
+    Creating(crate::plugins::IndicatorSlot, String),
+    AwaitingBoard(crate::plugins::IndicatorSlot, String),
+}
+
 #[derive(Clone)]
 enum NewAction {
     OpenApp,
@@ -379,6 +385,7 @@ pub struct App {
     app_picker: launcher::ApplicationPicker,
     /// Action dropped on an empty key: added once the new key is published.
     pending_action: Option<(usize, NewAction)>,
+    pending_indicator: Option<PendingIndicator>,
     copied_key: Option<String>,
     pending_paste: Option<clipboard::PendingPaste>,
     /// Key that was just sent an application, and that application's desktop entry: the
@@ -514,6 +521,7 @@ impl App {
             catalog_read: None,
             app_picker: Default::default(),
             pending_action: None,
+            pending_indicator: None,
             copied_key: None,
             pending_paste: None,
             icon_candidate: None,
@@ -625,6 +633,14 @@ impl App {
         self.attempted = true;
         self.transfer_active = false;
         self.pending_action = None;
+        match self.pending_indicator {
+            Some(PendingIndicator::Creating(..)) => {
+                self.selected_slot = None;
+                self.pending_indicator = None;
+            }
+            Some(PendingIndicator::LoadingForm(_)) => self.pending_indicator = None,
+            Some(PendingIndicator::AwaitingBoard(..)) | None => {}
+        }
         self.pending_paste = None;
         self.catalog_read = None;
         self.app_picker = Default::default();
@@ -713,6 +729,7 @@ impl App {
     }
     fn clear_key_editor(&mut self) {
         self.key_panel = Default::default();
+        self.pending_indicator = None;
         self.new_name.clear();
         self.abandon_appearance();
         self.app_picker.cancel();
@@ -761,8 +778,36 @@ impl App {
         if changed_folder {
             self.pending_paste = None;
         }
+        if let Some(PendingIndicator::AwaitingBoard(slot, key)) = &self.pending_indicator {
+            let saved = self.board.as_ref().is_some_and(|board| {
+                board.folder["id"] == slot.folder
+                    && self.slot_id(slot.position).is_some_and(|id| {
+                        board.buttons.iter().any(|button| {
+                            button.entity["id"] == id
+                                && button.entity["fields"]["name"] == slot.name
+                                && button.appearance["visual_type"] == key.as_str()
+                        })
+                    })
+            });
+            self.pending_indicator = None;
+            if !saved {
+                self.selected_slot = None;
+                return;
+            }
+            self.new_name.clear();
+        }
         if let Some(slot) = self.plugins.new_indicator_slot() {
             if !self.indicator_slot_ready(slot) {
+                self.selected_slot = None;
+            }
+            return;
+        }
+        if self.pending_indicator.is_some() || self.has_new_name() {
+            if changed_folder
+                || self
+                    .selected_slot
+                    .is_some_and(|position| !self.empty_slot(position))
+            {
                 self.selected_slot = None;
             }
             return;
@@ -792,6 +837,9 @@ impl App {
                 }
             }
         }
+    }
+    fn has_new_name(&self) -> bool {
+        self.control.selected().is_none() && !self.new_name.is_empty()
     }
     fn typed_name(&self, position: usize) -> Option<&str> {
         let typed = self.new_name.trim();
@@ -1068,7 +1116,11 @@ impl App {
                     slide::Region::Panel,
                     self.selected_slot.is_some(),
                     |ui| {
-                        ui.add_enabled_ui(editable, |ui| {
+                        let local_form = !self.connected
+                            && !self.transfer_active
+                            && self.selected_slot.is_none()
+                            && self.key_form_open();
+                        ui.add_enabled_ui(editable || local_form, |ui| {
                             if self.selected_slot.is_some()
                                 || self.icon_library.open
                                 || self.key_form_open()

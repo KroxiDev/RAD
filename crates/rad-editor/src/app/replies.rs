@@ -1,4 +1,4 @@
-use super::{App, string, tr, visual_type};
+use super::{App, PendingIndicator, string, tr, visual_type};
 use crate::{
     native::{Job, Reply, TransferKind},
     worker::Polled,
@@ -38,6 +38,14 @@ impl App {
                 event.result = *result;
             }
             let key_created = matches!(event.result, Ok(Reply::IndicatorAssignment(_)));
+            if event.plugin_form
+                && matches!(
+                    self.pending_indicator,
+                    Some(PendingIndicator::LoadingForm(_))
+                )
+            {
+                self.pending_indicator = None;
+            }
             if let Ok(Reply::IndicatorAssignment(result)) = event.result {
                 self.force = true;
                 event.result = result.map(Reply::PluginApplied);
@@ -63,6 +71,13 @@ impl App {
                 Ok(Reply::IndicatorAssignment(_)) => unreachable!(),
                 Ok(Reply::PluginApplied(r)) => {
                     self.plugins.form_pending = false;
+                    if key_created
+                        && let Some(PendingIndicator::Creating(slot, key)) =
+                            self.pending_indicator.take()
+                        && r.status == rad_client::response::Status::Applied
+                    {
+                        self.pending_indicator = Some(PendingIndicator::AwaitingBoard(slot, key));
+                    }
                     if r.status == rad_client::response::Status::Applied {
                         self.plugins.form = None;
                         self.plugins.settings_asked = None;
@@ -154,7 +169,13 @@ impl App {
                     }
                     if event.plugin_apply {
                         self.plugins.form_pending = false;
-                        if (key_created || e.unknown) && self.plugins.new_indicator_slot().is_some()
+                        let indicator = self
+                            .pending_indicator
+                            .take_if(|pending| matches!(pending, PendingIndicator::Creating(..)))
+                            .is_some();
+                        self.force |= indicator;
+                        if (key_created || e.unknown)
+                            && (indicator || self.plugins.new_indicator_slot().is_some())
                         {
                             self.selected_slot = None;
                         }

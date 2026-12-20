@@ -1,5 +1,5 @@
 use super::{
-    App, Job,
+    App, Job, PendingIndicator,
     look::{Icon, Look, icon_button, paint_icon, single_line},
     settings::layout,
     string, tr,
@@ -978,10 +978,65 @@ impl App {
             && self.empty_slot(slot.position)
     }
     fn displaced_indicator(&self) -> bool {
-        self.selected_slot.is_none() && self.plugins.new_indicator_slot().is_some()
+        self.selected_slot.is_none()
+            && (self.plugins.new_indicator_slot().is_some() || self.has_new_name())
+    }
+    fn begin_indicator(&mut self, pending: PendingIndicator) {
+        self.selected_at = std::time::Instant::now();
+        self.pending_indicator = Some(pending);
+    }
+    pub(super) fn indicator_progress(&mut self, ui: &mut egui::Ui, look: &Look) {
+        let (name, message) = match &self.pending_indicator {
+            Some(PendingIndicator::LoadingForm(name)) => (name, "Loading…"),
+            Some(PendingIndicator::Creating(slot, _)) => {
+                (&slot.name, "Saving — awaiting durable confirmation")
+            }
+            Some(PendingIndicator::AwaitingBoard(slot, _)) => {
+                (&slot.name, "Checking what changed…")
+            }
+            None => return,
+        };
+        if self.selected_slot.is_some() {
+            ui.label(name);
+        }
+        if matches!(
+            self.pending_indicator,
+            Some(PendingIndicator::AwaitingBoard(..))
+        ) && !self.force
+            && !self.worker.busy()
+            && self.connected
+        {
+            if ui.button(tr(self.es, "Retry")).clicked() {
+                self.force = true;
+            }
+            return;
+        }
+        let waited = self.selected_at.elapsed();
+        if waited >= super::LOADING_DELAY {
+            ui.label(look.muted_text(tr(self.es, message)));
+        } else {
+            ui.ctx()
+                .request_repaint_after(super::LOADING_DELAY - waited);
+        }
+    }
+    fn request_empty_slot(&self, ui: &mut egui::Ui, look: &Look) {
+        if self.resolving_unknown {
+            ui.label(look.muted_text(tr(self.es, "Checking what changed…")));
+            return;
+        }
+        let available = self.board.as_ref().is_some_and(|board| {
+            (0..board.grid.key_count()).any(|position| self.empty_slot(position))
+        });
+        let prompt = if available {
+            "Choose an empty key on the deck to use these settings."
+        } else {
+            "No empty keys in this folder. Go back to discard these settings."
+        };
+        ui.colored_label(look.warn, tr(self.es, prompt));
     }
     pub(super) fn choose_indicator_slot(&mut self, position: usize) -> bool {
         if !self.displaced_indicator()
+            || self.pending_indicator.is_some()
             || self.plugins.form_pending
             || self.resolving_unknown
             || !self.empty_slot(position)
@@ -991,17 +1046,20 @@ impl App {
         let Some(folder) = self.folder() else {
             return false;
         };
-        let Some((FormTarget::NewIndicator(slot), _)) = &mut self.plugins.form else {
-            return false;
-        };
-        slot.folder = folder;
-        slot.position = position;
+        if let Some((FormTarget::NewIndicator(slot), _)) = &mut self.plugins.form {
+            slot.folder = folder;
+            slot.position = position;
+        }
         self.selected_slot = Some(position);
         self.form_leave.reset();
         true
     }
     pub(super) fn place_indicator(&mut self, position: usize, key: &str) {
-        if !self.connected || self.plugins.form_pending || self.plugins.form_loading {
+        if !self.connected
+            || self.plugins.form_pending
+            || self.plugins.form_loading
+            || self.pending_indicator.is_some()
+        {
             return;
         }
         let Some(entry) = self
@@ -1038,11 +1096,19 @@ impl App {
                 .to_owned(),
         };
         if let Some(source) = entry.initial_indicator() {
-            if self.command(Job::CreateIndicator { slot, source }) {
+            if self.command(Job::CreateIndicator {
+                slot: slot.clone(),
+                source,
+            }) {
+                self.begin_indicator(PendingIndicator::Creating(slot, key.to_owned()));
                 self.plugins.form_pending = true;
             }
         } else {
+            let name = slot.name.clone();
             self.open_plugin_form(key, None, FormTarget::NewIndicator(slot));
+            if self.plugins.form_loading {
+                self.begin_indicator(PendingIndicator::LoadingForm(name));
+            }
         }
     }
     pub(super) fn open_plugin_form(
@@ -1388,15 +1454,7 @@ impl App {
         if !self.plugins.form_pending && self.connected {
             let needs_slot = matches!(&target, FormTarget::NewIndicator(slot) if !self.indicator_slot_ready(slot));
             if needs_slot {
-                let available = self.board.as_ref().is_some_and(|board| {
-                    (0..board.grid.key_count()).any(|position| self.empty_slot(position))
-                });
-                let prompt = if available {
-                    "Choose an empty key on the deck to use these settings."
-                } else {
-                    "No empty keys in this folder. Go back to discard these settings."
-                };
-                ui.colored_label(look.warn, tr(self.es, prompt));
+                self.request_empty_slot(ui, look);
             }
             if let Some(form) = loaded.form.as_mut() {
                 if matches!(target, FormTarget::Action(_))
@@ -1525,29 +1583,36 @@ impl App {
         if let Some(request) = request
             && self.command(request)
         {
+            if let FormTarget::NewIndicator(slot) = &target {
+                self.begin_indicator(PendingIndicator::Creating(
+                    slot.clone(),
+                    loaded.type_key.clone(),
+                ));
+            }
             self.plugins.form_pending = true;
         }
         self.plugins.form = Some((target, loaded));
     }
     pub(super) fn key_form_open(&self) -> bool {
-        self.plugins
-            .form
-            .as_ref()
-            .is_some_and(|(target, _)| !matches!(target, FormTarget::Settings(_)))
+        match &self.plugins.form {
+            Some((target, _)) => !matches!(target, FormTarget::Settings(_)),
+            None => self.displaced_indicator(),
+        }
     }
-    fn key_form_unapplied(&self) -> bool {
+    pub(super) fn form_unapplied(&self) -> bool {
         self.plugins.form_edited()
             || self.credentials.editing()
-            || (self.displaced_indicator() && !self.new_name.is_empty())
+            || (self.selected_slot.is_none() && self.has_new_name())
     }
     pub(super) fn leave_key_form(&mut self) {
-        if self.form_leave.request(self.key_form_unapplied()) {
+        if self.form_leave.request(self.form_unapplied()) {
             self.close_form();
         }
     }
     fn close_form(&mut self) {
         if self.displaced_indicator() {
             self.new_name.clear();
+            self.pending_indicator = None;
         }
         self.plugins.clear_form();
         self.credentials.clear();
@@ -1560,7 +1625,7 @@ impl App {
             .form
             .as_ref()
             .map(|(_, loaded)| self.plugin_label(&loaded.type_key))
-            .unwrap_or_default();
+            .unwrap_or_else(|| self.new_name.clone());
         let pad = padding(ui);
         egui::Frame::new()
             .inner_margin(egui::Margin::symmetric(pad, 0))
@@ -1580,7 +1645,7 @@ impl App {
                         single_line(ui.painter(), &title, ui.available_width(), 18., look.text);
                     look.heading_label(ui, label).on_hover_text(&title);
                 });
-                if self.form_leave.asking(self.key_form_unapplied()) {
+                if self.form_leave.asking(self.form_unapplied()) {
                     ui.colored_label(look.warn, tr(self.es, "Some changes are not applied"));
                     ui.horizontal_wrapped(|ui| {
                         if ui.button(tr(self.es, "Keep editing")).clicked() {
@@ -1595,7 +1660,13 @@ impl App {
                     .auto_shrink(false)
                     .id_salt(("key-form", self.selection, &title))
                     .show(ui, |ui| {
-                        self.plugin_form_ui(ui, look);
+                        if self.plugins.form.is_some() {
+                            self.plugin_form_ui(ui, look);
+                        } else if self.pending_indicator.is_some() {
+                            self.indicator_progress(ui, look);
+                        } else if self.displaced_indicator() {
+                            self.request_empty_slot(ui, look);
+                        }
                         ui.add_space(10.);
                     });
             });

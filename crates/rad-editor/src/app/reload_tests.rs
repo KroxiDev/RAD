@@ -890,6 +890,30 @@ fn manual_inspection_after_removing_a_linked_action_saves_the_visible_base_face(
 }
 
 #[test]
+fn a_displaced_key_name_is_recovered_only_on_an_explicit_empty_selection() {
+    let mut app = app();
+    app.board = Some(board(1));
+    app.select(0, None);
+    app.new_name = "My indicator".into();
+
+    let mut changed = board(2);
+    changed.folder["fields"]["slots"]
+        .as_array_mut()
+        .unwrap()
+        .swap(0, 1);
+    app.board = Some(changed);
+    app.follow_selection(false);
+
+    assert!(app.selected().is_none());
+    assert!(app.update_drafts() && !app.can_leave_key());
+    assert!(!app.choose_indicator_slot(0));
+    assert!(app.choose_indicator_slot(1));
+    assert_eq!(app.typed_name(1), Some("My indicator"));
+    assert_eq!(app.slot_id(0).as_deref(), Some("b2"));
+    assert!(app.update_drafts());
+}
+
+#[test]
 fn a_late_indicator_failure_preserves_the_new_selection_and_never_replays() {
     for (unknown, code) in [(true, "io_error"), (false, "cursor_expired")] {
         let mut app = app();

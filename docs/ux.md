@@ -279,11 +279,14 @@ contraseñas, se crea la tecla y se asigna el indicador sin pedir «Aplicar».
 Si falta información, se abre el formulario del plugin antes de crear la tecla.
 Cancelar en ese momento conserva la posición vacía.
 
-Si otra tecla ocupa esa posición o cambia la carpeta, el formulario conserva lo
-escrito y deja de señalar el destino anterior. Para guardar, hay que elegir una
-posición vacía en el tablero, completar los campos obligatorios y pulsar
-«Aplicar». Se puede volver atrás y descartar los cambios incluso si ya no
-quedan posiciones vacías.
+El nombre escrito para la tecla se muestra sin editar mientras llega el
+formulario o se crea la tecla y se actualiza el tablero. Si otra tecla ocupa
+esa posición o cambia la carpeta, el editor conserva el nombre y los campos
+pendientes sin seleccionar al nuevo ocupante. Elegir una posición vacía
+recupera el borrador sin enviar nada. Si hay un formulario, se completan los
+campos obligatorios y se pulsa «Aplicar». Si solo queda el nombre, se puede
+editar y volver a elegir el indicador. También se puede volver atrás y
+descartar el borrador, incluso sin conexión o sin posiciones libres.
 
 La creación y la asignación son dos ediciones que se deshacen por separado.
 El editor comprueba la carpeta, la posición y el contenido de la tecla recién
@@ -292,8 +295,9 @@ crear la tecla. Así detecta incluso el intercambio de dos teclas idénticas sin
 añadir pasos al historial. La asignación usa la misma revisión de la vista que
 la comprobación. Si el editor no puede confirmar el destino, avisa y evita
 repetir la operación o borrar contenido. La tecla puede quedar sin indicador.
-Si se pierde una respuesta, vuelve a leer el estado. Cambiar de selección
-durante el guardado conserva la nueva selección.
+Si se pierde una respuesta, vuelve a leer el estado. Si falla la lectura del
+tablero tras confirmar el guardado, «Reintentar» repite solo esa lectura.
+Cambiar de selección durante el guardado conserva la nueva selección.
 
 El panel de la tecla muestra la vista previa del indicador y permite elegir
 otro o volver a Manual. Los visuales independientes de opciones fijas muestran
