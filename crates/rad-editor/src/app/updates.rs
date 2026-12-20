@@ -15,8 +15,7 @@ impl App {
         self.unsaved()
             || self.general_unapplied()
             || self.permissions_unapplied()
-            || self.plugins.form_edited()
-            || self.credentials.editing()
+            || self.form_unapplied()
     }
     pub(super) fn update_pending(&self) -> bool {
         self.worker.busy()
@@ -32,6 +31,7 @@ impl App {
                     && (pending != super::machine::Pending::Reading || self.can_read_machine())
             })
             || self.pending_action.is_some()
+            || self.pending_indicator.is_some()
             || self.restore_token.is_some()
     }
     fn resolve_update_drafts(&mut self) {

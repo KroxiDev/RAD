@@ -1,4 +1,4 @@
-use super::{App, string, tr, visual_type};
+use super::{App, PendingIndicator, string, tr, visual_type};
 use crate::{
     native::{Job, Reply, TransferKind},
     worker::Polled,
@@ -16,12 +16,14 @@ impl App {
             Polled::Ready(_) | Polled::Pending => {}
         }
         if let Polled::Ready(mut event) = polled {
+            let mut indicator_save = false;
             if let Ok(Reply::Saved { ticket, result }) = event.result {
                 self.permission_result(ticket, &result);
                 if let Some((selection, draft)) = self.saves.remove(&ticket)
                     && selection == self.selection
                     && draft.id == self.draft.id
                 {
+                    indicator_save = draft.indicator_changes();
                     match &*result {
                         Ok(Reply::Response { response, .. })
                             if response.status == rad_api::Status::Applied =>
@@ -34,6 +36,26 @@ impl App {
                     }
                 }
                 event.result = *result;
+            }
+            let key_created = matches!(event.result, Ok(Reply::IndicatorAssignment(_)));
+            if event.plugin_form
+                && matches!(
+                    self.pending_indicator,
+                    Some(PendingIndicator::LoadingForm(_))
+                )
+            {
+                self.pending_indicator = None;
+            }
+            if let Ok(Reply::IndicatorAssignment(result)) = event.result {
+                self.board_after_creation = true;
+                self.force = true;
+                event.result = result.map(|(button, response)| {
+                    if let Some(PendingIndicator::Creating(slot)) = self.pending_indicator.take() {
+                        self.pending_indicator =
+                            Some(PendingIndicator::AwaitingBoard { slot, button });
+                    }
+                    Reply::PluginApplied(response)
+                });
             }
             let machine_failed = matches!(&event.result, Ok(Reply::MachineFailed(_)));
             self.finish_application_catalog(&event.result);
@@ -53,6 +75,7 @@ impl App {
             self.connected = event.connected;
             match event.result {
                 Ok(Reply::Saved { .. }) => unreachable!("Save result unwrapped above"),
+                Ok(Reply::IndicatorAssignment(_)) => unreachable!(),
                 Ok(Reply::PluginApplied(r)) => {
                     self.plugins.form_pending = false;
                     if r.status == rad_client::response::Status::Applied {
@@ -146,6 +169,16 @@ impl App {
                     }
                     if event.plugin_apply {
                         self.plugins.form_pending = false;
+                        let indicator = self
+                            .pending_indicator
+                            .take_if(|pending| matches!(pending, PendingIndicator::Creating(..)))
+                            .is_some();
+                        self.force |= indicator;
+                        if (key_created || e.unknown)
+                            && (indicator || self.plugins.new_indicator_slot().is_some())
+                        {
+                            self.selected_slot = None;
+                        }
                         if e.unknown
                             && let Some((crate::plugins::FormTarget::Settings(id), _)) =
                                 self.plugins.form.as_ref()
@@ -196,6 +229,8 @@ impl App {
                             "{}: {reason}",
                             tr(self.es, "Checking what changed…")
                         ));
+                    } else if key_created {
+                        self.warn(tr(self.es, "The key was created, but the indicator was not saved. Check the key and try again."));
                     } else if event.plugin_apply && e.code == "cursor_expired" {
                         self.warn(tr(
                             self.es,
@@ -203,7 +238,7 @@ impl App {
                         ));
                     } else if e.code == "cursor_expired"
                         && !event.background
-                        && self.draft.state.is_some()
+                        && (indicator_save || self.draft.state.is_some())
                     {
                         self.reread_appearance();
                     } else if e.code == "runtime_unavailable" {
@@ -265,14 +300,15 @@ impl App {
                         }
                         self.status = r.status;
                     }
-                    if self.resolving_unknown {
-                        self.resolving_unknown = false;
-                        self.say(tr(
-                            self.es,
-                            "State refreshed — check your change before trying again",
-                        ));
-                    }
                     if let Some(board) = r.board {
+                        self.board_after_creation = false;
+                        if self.resolving_unknown {
+                            self.resolving_unknown = false;
+                            self.say(tr(
+                                self.es,
+                                "State refreshed — check your change before trying again",
+                            ));
+                        }
                         let changed_folder = self
                             .board
                             .as_ref()
@@ -307,14 +343,7 @@ impl App {
                             self.inspect_needed = self.selected().is_some();
                         }
                         self.board = Some(board);
-                        if changed_folder {
-                            self.pending_paste = None;
-                            self.clear_key_editor();
-                            self.control.select(None);
-                            self.selected_slot = None;
-                        } else {
-                            self.follow_selection();
-                        }
+                        self.follow_selection(changed_folder);
                         self.follow_paste();
                         if let Some((position, action)) = self.pending_action.take()
                             && let Some(id) = self.slot_id(position)

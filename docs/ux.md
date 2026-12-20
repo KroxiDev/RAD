@@ -154,17 +154,19 @@ el estado del dispositivo y el acceso a Ajustes o la vuelta a las teclas.
   «Ver registro».
 - **Paleta de acciones.** «RAD» reúne Carpeta, Esperar, Suspender, Brillo y
   Abrir aplicación. «Aplicaciones» conserva los accesos directos y empieza
-  colapsado. Cada plugin tiene su propio grupo con sus acciones y visuales.
-  Arrastrar un visual configura la apariencia sin agregar un paso al plan. La
-  búsqueda general dice «Buscar acciones» y filtra la paleta. Además de arrastrar,
-  se puede elegir una acción y luego pulsar la tecla de destino. Esc cancela la
-  elección. Desde «Añadir», el destino es la tecla abierta. Al elegir Esperar
+  colapsado. Cada plugin agrupa sus acciones. «Indicadores» reúne los visuales
+  independientes de todos los plugins. La búsqueda filtra por el nombre del
+  indicador, el plugin o la categoría. Se puede arrastrar una acción o indicador
+  o elegirlo y pulsar la tecla de destino. Esc cancela la elección. Desde
+  «Añadir», el destino es la tecla abierta. Al elegir Esperar
   o Brillo por clic, se puede ajustar el valor antes de añadir la acción.
   Cancelar deja libre una posición que estaba vacía.
 - **Abrir aplicación.** El buscador del inspector permite elegir la aplicación.
   La acción se guarda al elegir, sin selección predeterminada. En una posición
   vacía, la tecla se crea en ese momento. Conserva el nombre escrito por el
   usuario o toma el de la aplicación y usa su icono cuando está disponible.
+  Si la posición deja de estar disponible antes de elegir la aplicación, el
+  buscador se cierra. El nombre escrito se puede recuperar en otra posición vacía.
   Los cambios de aplicación de un lanzador existente se guardan con «Guardar»,
   también desde «Avanzado».
 - **Iconos de Aplicaciones.** Solo la lista de la paleta muestra el icono propio
@@ -271,26 +273,69 @@ el estado del dispositivo y el acceso a Ajustes o la vuelta a las teclas.
   «Ver detalles». Al cerrar el aviso, esa sesión del editor solo vuelve a mostrarlo
   si el runtime comunica otra salida.
 
+## Indicadores
+
+Un indicador cambia la apariencia sin añadir un paso al plan. En una posición
+vacía, si el esquema admite los valores iniciales sin campos obligatorios ni
+contraseñas, se crea la tecla y se asigna el indicador sin pedir «Aplicar».
+Si falta información, se abre el formulario del plugin antes de crear la tecla.
+Cancelar en ese momento conserva la posición vacía.
+
+El nombre escrito para la tecla se muestra sin editar mientras llega el
+formulario o se crea la tecla y se actualiza el tablero. Si otra tecla ocupa
+esa posición o cambia la carpeta, el editor conserva el nombre y los campos
+pendientes sin seleccionar al nuevo ocupante. Elegir una posición vacía
+recupera el borrador sin enviar nada. Si hay un formulario, se completan los
+campos obligatorios y se pulsa «Aplicar». Si solo queda el nombre, se puede
+editar y volver a elegir el indicador. También se puede volver atrás y
+descartar el borrador, incluso sin conexión o sin posiciones libres.
+
+La creación y la asignación son dos ediciones que se deshacen por separado.
+El editor comprueba la carpeta, la posición y el contenido de la tecla recién
+creada. También comprueba que la configuración siga en la revisión guardada al
+crear la tecla. Así detecta incluso el intercambio de dos teclas idénticas sin
+añadir pasos al historial. La asignación usa la misma revisión de la vista que
+la comprobación. Si el editor no puede confirmar el destino, avisa y evita
+repetir la operación o borrar contenido. La tecla puede quedar sin indicador.
+Después de crear la tecla o perder una respuesta, el editor espera a leer el
+tablero antes de aceptar otro destino para el borrador. Si falla la lectura,
+«Reintentar» aparece en Teclas incluso sin borrador. Sigue disponible al
+cerrar el panel o elegir otra tecla y solo repite la lectura del tablero.
+Al releer el tablero después de guardar, el editor selecciona la tecla creada
+aunque se haya movido dentro de la misma carpeta. Si ya no está, conserva
+el nombre escrito y deja la selección vacía aunque otra tecla se vea igual.
+Si el usuario eligió otra tecla durante el guardado, se respeta su elección.
+
+El panel de la tecla muestra la vista previa del indicador y permite elegir
+otro o volver a Manual. Los visuales independientes de opciones fijas muestran
+sus campos junto a la vista previa, con los textos del plugin. Métricas ofrece
+Estilo («Texto» o «Barra de uso») y Nombre («Visible» u «Oculto»). En RAM y
+VRAM, Valor ofrece «Actual y total», «Solo actual» y «Porcentaje». «Guardar»
+publica los cambios y la vista previa se actualiza cuando el plugin entrega la
+nueva lectura. Volver a elegir el mismo indicador conserva sus opciones.
+Los visuales con opciones dinámicas o contraseñas conservan «Configurar…».
+
+Si solo hay un indicador, «Añadir acción» abre la paleta de acciones. Cuando la
+tecla también tiene acciones, conserva el plan y sus controles de edición.
+
 ## Teclas con dos estados observados
 
 Al guardar una acción con visual vinculado, la tecla muestra su estado sin elegir
 otro visual. Cambiar sus parámetros sincroniza el visual; retirarla vuelve a
 Manual si era el visual vinculado. Un visual externo ajeno se conserva. Los
-visuales vinculados no se ofrecen en paleta ni combo; Multimedia y Métricas siguen
-ofreciendo sus visuales independientes. Las teclas antiguas ganan el vínculo al
-guardar su acción, no mediante una migración automática.
-
-En «Configurar…», cada tecla de Métricas permite elegir el Estilo («Texto» o
-«Barra de uso») y mostrar u ocultar el Nombre. En RAM y VRAM, Valor ofrece
-«Actual y total», «Solo actual» y «Porcentaje».
+visuales vinculados quedan fuera de «Indicadores» y del selector de apariencia.
+Las teclas antiguas ganan el vínculo al guardar su acción, sin migración
+automática.
 
 Cambiar el visual a otro plugin o tipo, o pasar a Manual, borra el texto y la
 imagen propios de cada estado; Ctrl+Z los recupera. Cambiar solo el dispositivo,
 la escena u otro parámetro los conserva.
 
-Solo para esos visuales, junto a la vista previa aparecen dos pestañas con los
-textos traducidos del manifest. Abren en el estado observado disponible. El texto,
-la imagen importada, la biblioteca de iconos y el estilo editan la cara elegida.
+Los visuales de dos estados, tanto independientes como vinculados, muestran dos
+pestañas junto a la vista previa con los textos traducidos del manifest. En un
+indicador independiente, las opciones fijas son comunes a ambas caras. Al abrir
+el panel se selecciona el estado observado si está disponible. El texto, la
+imagen importada, la biblioteca de iconos y el estilo editan la cara elegida.
 Cada cara tiene un estilo independiente y una cara nueva empieza con el
 predeterminado. Cambiar de pestaña conserva el borrador de texto, estilo y
 medios de ambas caras; invalida la elección local aún no guardada de la biblioteca,
