@@ -2,6 +2,59 @@
 use super::*;
 use crate::session::{Grid, KeyView};
 
+pub(super) fn click_view(
+    ctx: &egui::Context,
+    app: &mut App,
+    label: &str,
+    draw: fn(&mut App, &mut egui::Ui, &Look),
+) -> Vec<String> {
+    let look = Look::new(&Default::default());
+    let mut copied = Vec::new();
+    let mut time = ctx.input(|input| input.time) + 1.;
+    let mut render = |events| {
+        time += 0.016;
+        let input = egui::RawInput {
+            events,
+            time: Some(time),
+            ..Default::default()
+        };
+        let output = ctx.run_ui(input, |ui| draw(app, ui, &look));
+        for command in &output.platform_output.commands {
+            if let egui::OutputCommand::CopyText(text) = command {
+                copied.push(text.clone());
+            }
+        }
+        output
+    };
+    render(vec![]);
+    let view = render(vec![]);
+    let pos = view
+        .shapes
+        .iter()
+        .rev()
+        .find_map(|shape| {
+            if let egui::Shape::Text(text) = &shape.shape
+                && text.galley.job.text == label
+            {
+                return Some(egui::Rect::from_min_size(text.pos, text.galley.size()).center());
+            }
+            None
+        })
+        .unwrap_or_else(|| panic!("missing {label}"));
+    for pressed in [true, false] {
+        render(vec![
+            egui::Event::PointerMoved(pos),
+            egui::Event::PointerButton {
+                pos,
+                pressed,
+                button: egui::PointerButton::Primary,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ]);
+    }
+    copied
+}
+
 fn app() -> App {
     let root = std::env::temp_dir().join(format!("rad-editor-clipboard-{}", std::process::id()));
     let mut app = App::with_preferences_path(root.clone(), None);

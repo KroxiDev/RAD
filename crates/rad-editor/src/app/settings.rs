@@ -515,7 +515,10 @@ impl App {
 mod tests {
     use super::*;
 
-    struct InMemoryUpdates;
+    #[derive(Default)]
+    struct InMemoryUpdates {
+        outcome: Option<rad_update::coordinator::OperationResult>,
+    }
     impl crate::updates::Backend for InMemoryUpdates {
         fn check(&self, _: &rad_update::Cancellation) -> Result<rad_update::CheckResult, String> {
             panic!("checking was not requested")
@@ -534,13 +537,17 @@ mod tests {
         fn discard(&self, _: &rad_update::Prepared) {
             panic!("no prepared update exists")
         }
+        fn outcome(&self) -> Result<Option<rad_update::coordinator::OperationResult>, String> {
+            Ok(self.outcome.clone())
+        }
     }
     fn app() -> App {
         let root = std::env::temp_dir().join(format!("rad-backup-ui-{}", std::process::id()));
         let mut app = App::with_preferences_path(root.clone(), None);
         app.connected = true;
         app.es = crate::preferences::Language::En;
-        app.updates = crate::updates::Controller::new(std::sync::Arc::new(InMemoryUpdates));
+        app.updates =
+            crate::updates::Controller::new(std::sync::Arc::new(InMemoryUpdates::default()));
         app
     }
     fn finish_job(app: &mut App) {
@@ -573,51 +580,36 @@ mod tests {
         click_in(&egui::Context::default(), app, label);
     }
     fn click_in(ctx: &egui::Context, app: &mut App, label: &str) -> Vec<String> {
-        let look = Look::new(&Default::default());
-        let mut copied = Vec::new();
-        let mut time = ctx.input(|input| input.time) + 1.;
-        let mut render = |events| {
-            time += 0.016;
-            let input = egui::RawInput {
-                events,
-                time: Some(time),
-                ..Default::default()
-            };
-            let output = ctx.run_ui(input, |ui| app.settings_screen(ui, &look));
-            for command in &output.platform_output.commands {
-                if let egui::OutputCommand::CopyText(text) = command {
-                    copied.push(text.clone());
-                }
-            }
-            output
-        };
-        render(vec![]);
-        let view = render(vec![]);
-        let pos = view
-            .shapes
-            .iter()
-            .rev()
-            .find_map(|shape| {
-                if let egui::Shape::Text(text) = &shape.shape
-                    && text.galley.job.text == label
-                {
-                    return Some(egui::Rect::from_min_size(text.pos, text.galley.size()).center());
-                }
-                None
-            })
-            .unwrap_or_else(|| panic!("missing {label}"));
-        for pressed in [true, false] {
-            render(vec![
-                egui::Event::PointerMoved(pos),
-                egui::Event::PointerButton {
-                    pos,
-                    pressed,
-                    button: egui::PointerButton::Primary,
-                    modifiers: egui::Modifiers::NONE,
-                },
-            ]);
+        super::super::clipboard_tests::click_view(ctx, app, label, App::settings_screen)
+    }
+
+    #[test]
+    fn failed_update_diagnostic_excludes_private_command_output() {
+        let mut app = app();
+        app.updates = crate::updates::Controller::new(std::sync::Arc::new(InMemoryUpdates {
+            outcome: Some(rad_update::coordinator::OperationResult {
+                success: false,
+                details: "pacman exit Some(1)\nfile /home/private/conflict".into(),
+            }),
+        }));
+        texts(&mut app, Section::Updates);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while app.updates.busy() {
+            app.updates.poll();
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::yield_now();
         }
-        copied
+        let ctx = egui::Context::default();
+        assert!(click_in(&ctx, &mut app, "View details").is_empty());
+        let copied = click_in(&ctx, &mut app, "Copy diagnostic");
+        assert_eq!(copied.len(), 1);
+        assert!(
+            !copied[0].contains("pacman") && !copied[0].contains("/home/"),
+            "{copied:?}"
+        );
+        let release = rad_update::current_release().unwrap();
+        assert!(copied[0].contains(&format!("RAD {}-{}", release.version, release.pkgrel)));
+        assert!(copied[0].contains("update"));
     }
 
     #[test]

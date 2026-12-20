@@ -227,13 +227,13 @@ impl App {
         });
     }
     fn service_bar(&mut self, ui: &mut egui::Ui, look: &Look) {
-        let Some(failure) = self.service_notice() else {
+        let Some((kind, code)) = self.service_notice() else {
             ui.colored_label(look.muted, tr(self.es, "Starting RAD…"));
             return;
         };
         ui.horizontal_wrapped(|ui| {
-            ui.colored_label(look.warn, tr(self.es, failure.kind.message()));
-            for action in failure.kind.actions() {
+            ui.colored_label(look.warn, tr(self.es, kind.message()));
+            for action in kind.actions() {
                 match action {
                     Action::Retry => {
                         if ui.add(look.primary(tr(self.es, "Retry"))).clicked() {
@@ -246,7 +246,7 @@ impl App {
                             self.es,
                             &mut self.copied_key,
                             "service",
-                            &failure.details,
+                            &super::service::service_diagnostic(code),
                         );
                     }
                 }

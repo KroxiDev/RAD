@@ -23,7 +23,10 @@ detalle.
   directamente en Actualizaciones.
   «Ver detalles» se reserva para errores con diagnóstico. «Copiar diagnóstico»
   copia el detalle mostrado solo al pulsarlo, sin incluir contraseñas, datos
-  de formularios ni registros. Los formularios sin fallos y las operaciones
+  de formularios ni registros. En fallos del servicio, del inicio automático
+  o de una actualización, el detalle combina un código de error con la unidad
+  del servicio o la versión de RAD. Excluye rutas y salidas de comandos.
+  Los formularios sin fallos y las operaciones
   satisfactorias, incluidas «Probar» y las actualizaciones, omiten estos controles.
 - **S3 · Mensajes llanos con una acción.** Cada error dice qué pasó y ofrece qué
   hacer; siempre hay una salida.
