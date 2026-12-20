@@ -22,6 +22,7 @@
   "Could not read this folder.": "Could not read this folder.",
   "Back to the active folder": "Back to the active folder",
   "Some keys could not be read.": "Some keys could not be read.",
+  "Could not read the current permissions.": "Could not read the current permissions.",
   "Read permissions again": "Read permissions again",
   "Apply global permissions": "Apply global permissions",
   "Exceptions and IDs": "Exceptions and IDs",

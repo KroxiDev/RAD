@@ -117,9 +117,12 @@ el estado del dispositivo y el acceso a Ajustes o la vuelta a las teclas.
   efectivos publicados. Cada «Aplicar permisos» guarda solo el cambio de su
   fila. Los permisos globales se aplican por separado. Tras enviarlos,
   el editor espera a leer los permisos publicados antes de admitir otro
-  cambio. Si falla esa lectura, «Volver a leer los permisos» la reintenta
-  sin repetir el envío. Modificar o ejecutar activa la consulta y desactivar
-  la consulta quita también los otros dos permisos.
+  cambio. Si falla esa lectura, «Volver a leer los permisos» recupera los
+  permisos globales y después el tablero si falta para las excepciones.
+  Si las revisiones difieren, el editor vuelve a leer ambas vistas una vez.
+  «Reintentar» permite recuperar las excepciones sin repetir el envío ni
+  perder los borradores. Modificar o ejecutar activa la consulta y
+  desactivar la consulta quita también los otros dos permisos.
 - **Copias.** En Ajustes → Copias, «Export Backup» («Exportar copia» en español)
   guarda con un clic la configuración publicada en `~/RAD Backups`, fuera de los
   datos de RAD, con un nombre nuevo sin sobrescribir otras copias. No exporta al

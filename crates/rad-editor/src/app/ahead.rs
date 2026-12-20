@@ -46,8 +46,11 @@ impl Ahead {
             self.folders.insert(string(&folder.folder["id"]), folder);
         }
     }
+    pub(super) fn follows(&self, board: &Board) -> bool {
+        board.folder["view_revision"] == self.revision
+    }
     pub(super) fn folder<'a>(&'a self, active: &'a Board, id: &str) -> Option<&'a Board> {
-        if active.folder["view_revision"] != self.revision {
+        if !self.follows(active) {
             return None;
         }
         if active.folder["id"] == id {

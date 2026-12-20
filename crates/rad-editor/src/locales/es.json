@@ -22,6 +22,7 @@
   "Could not read this folder.": "No se pudo leer esta carpeta.",
   "Back to the active folder": "Volver a la carpeta activa",
   "Some keys could not be read.": "No se pudieron leer algunas teclas.",
+  "Could not read the current permissions.": "No se pudieron leer los permisos actuales.",
   "Read permissions again": "Volver a leer los permisos",
   "Apply global permissions": "Aplicar permisos globales",
   "Exceptions and IDs": "Excepciones e identificadores",

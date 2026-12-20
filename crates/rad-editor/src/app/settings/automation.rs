@@ -34,6 +34,12 @@ impl PermissionSave {
         matches!(self, Self::ReadingGlobal { .. })
     }
 
+    pub(in crate::app) fn connected(&mut self) {
+        if !self.busy() {
+            *self = Self::ReadingGlobal { confirmed: false };
+        }
+    }
+
     pub(in crate::app) fn lost(&mut self) {
         if let Self::Sending { target, .. } = self {
             *self = if target == "global" {
@@ -48,6 +54,7 @@ impl PermissionSave {
 #[derive(Default)]
 pub(in crate::app) struct Exceptions {
     open: bool,
+    retried_mismatch: bool,
     folder: Option<String>,
     key: Option<String>,
     changes: BTreeMap<String, LocalPermissions>,
@@ -290,7 +297,7 @@ impl App {
         self.permission_save = PermissionSave::Idle;
     }
 
-    pub(in crate::app) fn refresh_permissions(&mut self, published: &Value) {
+    pub(in crate::app) fn refresh_permissions(&mut self, published: &Value, has_board: bool) {
         if !published.is_object() {
             return;
         }
@@ -303,6 +310,15 @@ impl App {
         }
         if self.permission_save.reading() {
             self.permission_save = PermissionSave::Idle;
+            if !has_board
+                && (self.exceptions.open || self.exceptions.dirty())
+                && self
+                    .board
+                    .as_ref()
+                    .is_none_or(|board| !self.ahead.follows(board))
+            {
+                self.retry_automation_board();
+            }
         }
     }
 
@@ -322,10 +338,54 @@ impl App {
     }
 
     fn retry_automation(&mut self) {
-        self.force = true;
         self.overview_due = true;
-        self.inspect_needed = self.selected().is_some();
+        self.retry_automation_board();
+    }
+
+    fn retry_automation_board(&mut self) {
+        self.force = true;
+        self.inspect_needed |= self.control.selected().is_some_and(|key| {
+            self.board
+                .as_ref()
+                .is_none_or(|board| self.ahead.inspection(board, key).is_none())
+        });
         self.ahead.retry_missing();
+    }
+
+    fn automation_views_ready(&mut self, ui: &mut egui::Ui, look: &Look) -> bool {
+        if self.permission_save.reading() {
+            return false;
+        }
+        let active = self
+            .board
+            .as_ref()
+            .filter(|board| self.ahead.follows(board));
+        if active.is_some_and(|board| self.status["view_revision"] == board.folder["view_revision"])
+        {
+            self.exceptions.retried_mismatch = false;
+            return true;
+        }
+        if self.connected
+            && !self.worker.busy()
+            && !self.force
+            && !self.overview_due
+            && !self.permission_save.busy()
+        {
+            if active.is_some() && !self.exceptions.retried_mismatch {
+                self.exceptions.retried_mismatch = true;
+                self.force = true;
+                self.overview_due = true;
+            } else {
+                ui.colored_label(
+                    look.warn,
+                    tr(self.es, "Could not read the current permissions."),
+                );
+                if ui.button(tr(self.es, "Retry")).clicked() {
+                    self.retry_automation();
+                }
+            }
+        }
+        false
     }
 
     pub(super) fn automation_exceptions(&mut self, ui: &mut egui::Ui, look: &Look) {
@@ -347,6 +407,9 @@ impl App {
             if self.exceptions.dirty() {
                 ui.colored_label(look.warn, tr(es, "Some changes are not applied"));
             }
+            return;
+        }
+        if !self.automation_views_ready(ui, look) {
             return;
         }
         if self.exceptions.folder.is_none() {
@@ -381,12 +444,6 @@ impl App {
             }
             return;
         };
-        if self.status["view_revision"] != board.folder["view_revision"] {
-            if self.connected && !self.worker.busy() {
-                self.retry_automation();
-            }
-            return;
-        }
         let Ok(global) = serde_json::from_value(self.status["global_permissions"].clone()) else {
             return;
         };

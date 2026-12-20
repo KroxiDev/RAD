@@ -392,13 +392,29 @@ fn unapplied_permissions_survive_other_edits_but_do_not_use_key_save() {
     current.actions[0]["id"] = json!("a8");
     let board = app.board.clone();
     let status = app.status.clone();
+    let mut unavailable = true;
     app.worker = worker(move |job| {
         event(Ok(match job {
             Job::Connect => Reply::Connected,
             Job::Inspect(id) if id == "b2" => Reply::Inspection(current.clone()),
-            Job::Refresh { .. } => Reply::Refresh(crate::session::Refresh {
-                board: board.clone(),
-                status: status.clone(),
+            Job::Refresh { .. } if unavailable => {
+                unavailable = false;
+                return event(Err(crate::session::Error {
+                    code: "resource_exhausted".into(),
+                    ..crate::session::Error::protocol()
+                }));
+            }
+            Job::Refresh {
+                board: read,
+                overview,
+                ..
+            } => Reply::Refresh(crate::session::Refresh {
+                board: if read { board.clone() } else { None },
+                status: if overview {
+                    status.clone()
+                } else {
+                    Value::Null
+                },
                 inspection: None,
             }),
             other => panic!("unexpected {other:?}"),
@@ -421,12 +437,13 @@ fn unapplied_permissions_survive_other_edits_but_do_not_use_key_save() {
             .iter()
             .any(|(label, _)| label == "a8")
     );
-    assert!(app.command(Job::Refresh {
-        board: true,
-        overview: true,
-        selected: None
-    }));
+    app.pump_reads();
     finish_job(&ctx, &mut app);
+    let fields = render(&ctx, &mut app, vec![]);
+    assert!(!fields.iter().any(|(label, _)| label == "a8"));
+    click(&ctx, &mut app, "Read permissions again");
+    prepare_automation_reads(&mut app);
+    settle_automation_reads(&ctx, &mut app);
     let fields = render(&ctx, &mut app, vec![]);
     assert!(
         fields.iter().any(|(label, _)| label == "a8"),
@@ -441,6 +458,24 @@ fn finish_job(ctx: &egui::Context, app: &mut App) {
         let _ = app.pump_replies(ctx);
         assert!(std::time::Instant::now() < deadline);
         std::thread::yield_now();
+    }
+}
+
+fn prepare_automation_reads(app: &mut App) {
+    app.catalog_due = None;
+    app.machine_due = false;
+    app.plugins
+        .dependencies
+        .accept(json!({"view_revision":app.status["view_revision"],"next_cursor":null,"items":[]}))
+        .unwrap();
+    app.plugins.catalog_loaded = true;
+    app.plugins.dependency_status_due = false;
+}
+
+fn settle_automation_reads(ctx: &egui::Context, app: &mut App) {
+    for _ in 0..6 {
+        app.pump_reads();
+        finish_job(ctx, app);
     }
 }
 
@@ -503,14 +538,7 @@ fn automation_browses_folders_without_navigating_or_retargeting_an_action() {
     );
     app.board = Some(main);
     app.force = false;
-    app.catalog_due = None;
     app.overview_due = false;
-    app.machine_due = false;
-    app.plugins
-        .dependencies
-        .accept(json!({"view_revision":"3","next_cursor":null,"items":[]}))
-        .unwrap();
-    app.plugins.catalog_loaded = true;
     let (sent, received) = std::sync::mpsc::channel();
     app.worker = worker(move |job| {
         event(Ok(match job {
@@ -532,12 +560,8 @@ fn automation_browses_folders_without_navigating_or_retargeting_an_action() {
             other => panic!("unexpected job while browsing: {other:?}"),
         }))
     });
-    let read = |app: &mut App| {
-        for _ in 0..6 {
-            app.pump_reads();
-            finish_job(&ctx, app);
-        }
-    };
+    prepare_automation_reads(&mut app);
+    let read = |app: &mut App| settle_automation_reads(&ctx, app);
     read(&mut app);
     assert!(
         app.ahead

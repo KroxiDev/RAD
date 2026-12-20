@@ -285,7 +285,8 @@ impl App {
                 Section::Plugins => self.plugin_settings(ui, look),
                 Section::Backup => self.backup(ui, look),
                 Section::Automation => {
-                    if self.permission_save.reading()
+                    if (self.permission_save.reading()
+                        || !self.status["global_permissions"].is_object())
                         && !self.worker.busy()
                         && !self.overview_due
                         && ui.button(tr(self.es, "Read permissions again")).clicked()

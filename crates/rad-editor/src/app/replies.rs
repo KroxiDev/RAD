@@ -221,6 +221,7 @@ impl App {
                 }
                 Ok(Reply::RecoveryRequired) => self.enter_recovery(),
                 Ok(Reply::Connected) => {
+                    self.permission_save.connected();
                     self.ahead = Default::default();
                     self.inspect_needed = self.selected().is_some();
                     self.recovery = Default::default();
@@ -256,7 +257,10 @@ impl App {
                                 }
                             }
                         }
-                        self.refresh_permissions(&r.status["global_permissions"]);
+                        self.refresh_permissions(
+                            &r.status["global_permissions"],
+                            r.board.is_some(),
+                        );
                         if self.status["view_revision"] != r.status["view_revision"] {
                             self.plugins.dependencies.reset();
                             self.plugins.dependency_status_due = true;
