@@ -34,6 +34,10 @@ impl App {
                 });
                 return;
             }
+            if let Some(board) = &self.board {
+                let folder = self.exceptions.browsing(self.navigation.screen());
+                self.ahead.browse(board, folder);
+            }
             let now = self.now_ms();
             let pictures = match &self.board {
                 Some(board) => self.pictures.next(

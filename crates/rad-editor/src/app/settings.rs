@@ -13,6 +13,7 @@ use serde_json::json;
 use std::path::PathBuf;
 
 const WIDTH: f32 = 740.;
+pub(super) mod automation;
 mod device;
 pub(super) mod layout;
 mod navigation;
@@ -59,6 +60,9 @@ impl App {
         !self.status["settings"].is_null() && self.settings != self.status["settings"]
     }
     pub(super) fn permissions_unapplied(&self) -> bool {
+        self.global_permissions_unapplied() || self.exceptions.dirty()
+    }
+    fn global_permissions_unapplied(&self) -> bool {
         !self.status["global_permissions"].is_null()
             && self.global_permissions["own"] != self.status["global_permissions"]
     }
@@ -113,6 +117,7 @@ impl App {
         self.update_outcome_asked = false;
         self.settings = self.status["settings"].clone();
         self.global_permissions = json!({"own":self.status["global_permissions"]});
+        self.exceptions = Default::default();
         self.discard_plugin_page();
     }
     pub(super) fn settings_screen(&mut self, ui: &mut egui::Ui, look: &Look) {
@@ -209,7 +214,9 @@ impl App {
     fn section_title(&mut self, ui: &mut egui::Ui, look: &Look, section: Section) {
         let save_label = match section {
             Section::General if self.general_unapplied() => Some("Save settings"),
-            Section::Automation if self.permissions_unapplied() => Some("Apply permissions"),
+            Section::Automation if self.global_permissions_unapplied() => {
+                Some("Apply global permissions")
+            }
             _ => None,
         };
         let narrow = ui.available_width() < 465.;
@@ -235,18 +242,21 @@ impl App {
     fn section_actions(&mut self, ui: &mut egui::Ui, look: &Look, section: Section, label: &str) {
         ui.spacing_mut().interact_size.y = 36.;
         let permissions = section == Section::Automation;
+        if permissions && (self.permission_ticket.is_some() || self.transfer_active) {
+            return;
+        }
         if self.connected && ui.add(look.primary(tr(self.es, label))).clicked() {
-            self.send(if permissions {
-                crate::Request::SetPermissions {
-                    target: "global".into(),
-                    value: serde_json::from_value(self.global_permissions.clone())
+            if permissions {
+                self.save_permissions(
+                    "global".into(),
+                    serde_json::from_value(self.global_permissions.clone())
                         .expect("permissions draft"),
-                }
+                );
             } else {
-                crate::Request::SetSettings {
+                self.send(crate::Request::SetSettings {
                     changes: serde_json::from_value(self.settings.clone()).expect("settings draft"),
-                }
-            });
+                });
+            }
         }
         if !self.navigation.asking(self.settings_unapplied())
             && ui
@@ -270,7 +280,12 @@ impl App {
                 Section::Application => self.application(ui, look),
                 Section::Plugins => self.plugin_settings(ui, look),
                 Section::Backup => self.backup(ui, look),
-                Section::Automation => self.automation(ui, look),
+                Section::Automation => {
+                    ui.add_enabled_ui(
+                        self.permission_ticket.is_none() && !self.transfer_active,
+                        |ui| self.automation(ui, look),
+                    );
+                }
                 Section::Updates => self.updates_view(ui, look),
                 Section::Advanced => self.logs(ui, look),
             },
@@ -329,6 +344,7 @@ impl App {
                 );
             }
         });
+        self.automation_exceptions(ui, look);
     }
     fn logs(&mut self, ui: &mut egui::Ui, look: &Look) {
         let choices: Vec<_> = self.plugins.status["items"]

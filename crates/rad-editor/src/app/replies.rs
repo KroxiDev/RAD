@@ -17,6 +17,12 @@ impl App {
         }
         if let Polled::Ready(mut event) = polled {
             if let Ok(Reply::Saved { ticket, result }) = event.result {
+                if let Some((_, target)) =
+                    self.permission_ticket.take_if(|(sent, _)| *sent == ticket)
+                    && matches!(&*result, Ok(Reply::Response { response, .. }) if response.status == rad_api::Status::Applied)
+                {
+                    self.exceptions.applied(&target);
+                }
                 if let Some((selection, draft)) = self.saves.remove(&ticket)
                     && selection == self.selection
                     && draft.id == self.draft.id
@@ -205,6 +211,8 @@ impl App {
                 }
                 Ok(Reply::RecoveryRequired) => self.enter_recovery(),
                 Ok(Reply::Connected) => {
+                    self.ahead = Default::default();
+                    self.inspect_needed = self.selected().is_some();
                     self.recovery = Default::default();
                     self.recovery_due = false;
                     self.machine = None;
@@ -456,6 +464,10 @@ impl App {
                                 self.unknown_saves.clear();
                                 self.appearance_retry = None;
                                 self.icon_library.reset();
+                            }
+                            if operation == "set_permissions" {
+                                self.overview_due = true;
+                                self.ahead.forget_inspections();
                             }
                             if operation == "edit" {
                                 self.discard_imports();
