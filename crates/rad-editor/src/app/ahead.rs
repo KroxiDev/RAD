@@ -18,8 +18,10 @@ impl Ahead {
     pub(super) fn follow(&mut self, board: &Board) {
         let revision = string(&board.folder["view_revision"]);
         if revision != self.revision {
+            self.inspections.retain(|_, view| coherent(board, view));
             *self = Self {
                 revision,
+                inspections: std::mem::take(&mut self.inspections),
                 ..Self::default()
             };
         }

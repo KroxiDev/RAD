@@ -3,13 +3,47 @@ use crate::app::{ahead::Ahead, folder_picker};
 use crate::{
     Request,
     commands::PermissionField,
+    native::Reply,
     preferences::Language,
-    session::{Board, Inspection},
+    session::{Board, Error, Inspection},
 };
 use eframe::egui;
 use rad_api::{LocalPermissions, Permissions};
 use serde_json::Value;
 use std::collections::BTreeMap;
+
+#[derive(Default)]
+pub(in crate::app) enum PermissionSave {
+    #[default]
+    Idle,
+    Sending {
+        ticket: u64,
+        target: String,
+    },
+    ReadingGlobal {
+        confirmed: bool,
+    },
+}
+
+impl PermissionSave {
+    pub(super) fn busy(&self) -> bool {
+        !matches!(self, Self::Idle)
+    }
+
+    pub(super) fn reading(&self) -> bool {
+        matches!(self, Self::ReadingGlobal { .. })
+    }
+
+    pub(in crate::app) fn lost(&mut self) {
+        if let Self::Sending { target, .. } = self {
+            *self = if target == "global" {
+                Self::ReadingGlobal { confirmed: false }
+            } else {
+                Self::Idle
+            };
+        }
+    }
+}
 
 #[derive(Default)]
 pub(in crate::app) struct Exceptions {
@@ -115,10 +149,6 @@ impl Exceptions {
 
     pub(super) fn dirty(&self) -> bool {
         !self.changes.is_empty()
-    }
-
-    pub(in crate::app) fn applied(&mut self, id: &str) {
-        self.changes.remove(id);
     }
 
     fn missing(&mut self, ui: &mut egui::Ui, look: &Look, es: Language, view: Option<&Inspection>) {
@@ -232,7 +262,54 @@ fn copy_id(ui: &mut egui::Ui, look: &Look, es: Language, title: &str, id: &str) 
 }
 
 impl App {
+    pub(in crate::app) fn permission_result(&mut self, ticket: u64, result: &Result<Reply, Error>) {
+        let PermissionSave::Sending {
+            ticket: sent,
+            target,
+        } = &self.permission_save
+        else {
+            return;
+        };
+        if ticket != *sent {
+            return;
+        }
+        if matches!(result, Err(error) if error.unknown) {
+            self.permission_save.lost();
+            self.ahead.forget_inspections();
+            self.inspect_needed = self.selected().is_some();
+            return;
+        }
+        if matches!(result, Ok(Reply::Response { response, .. }) if response.status == rad_api::Status::Applied)
+        {
+            if target == "global" {
+                self.permission_save = PermissionSave::ReadingGlobal { confirmed: true };
+                return;
+            }
+            self.exceptions.changes.remove(target);
+        }
+        self.permission_save = PermissionSave::Idle;
+    }
+
+    pub(in crate::app) fn refresh_permissions(&mut self, published: &Value) {
+        if !published.is_object() {
+            return;
+        }
+        if matches!(
+            self.permission_save,
+            PermissionSave::ReadingGlobal { confirmed: true }
+        ) || self.global_permissions["own"] == self.status["global_permissions"]
+        {
+            self.global_permissions["own"] = published.clone();
+        }
+        if self.permission_save.reading() {
+            self.permission_save = PermissionSave::Idle;
+        }
+    }
+
     pub(super) fn save_permissions(&mut self, target: String, value: LocalPermissions) {
+        if self.permission_save.busy() {
+            return;
+        }
         let request = Request::SetPermissions {
             target: target.clone(),
             value,
@@ -240,7 +317,7 @@ impl App {
         let ticket = self.save_ticket;
         self.save_ticket = self.save_ticket.wrapping_add(1);
         if self.command(crate::native::Job::Save { ticket, request }) {
-            self.permission_ticket = Some((ticket, target));
+            self.permission_save = PermissionSave::Sending { ticket, target };
         }
     }
 

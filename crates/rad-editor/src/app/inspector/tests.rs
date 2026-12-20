@@ -139,6 +139,95 @@ fn native_action_editor_keeps_local_changes_and_reloads_untouched_fields() {
     assert!(rendered.iter().any(|(label, _)| label == "Increase (+10)"));
 }
 
+fn permissions_applied() -> crate::native::Event {
+    use crate::app::reload_tests::event;
+    use crate::native::Reply;
+    event(Ok(Reply::Response {
+        operation: "set_permissions".into(),
+        response: rad_api::Response {
+            v: 1,
+            id: None,
+            session_id: None,
+            status: rad_api::Status::Applied,
+            error: None,
+            data: rad_api::ResponseData::Applied(rad_api::Applied {
+                changed: true,
+                revision: "8".into(),
+            }),
+        },
+    }))
+}
+
+#[test]
+fn global_permissions_need_a_fresh_overview_before_another_submission() {
+    use crate::app::reload_tests::{event, worker};
+    use crate::native::{Job, Reply};
+    use crate::screens::Section;
+    use crate::session::{Error, Refresh};
+
+    for confirmed in [true, false] {
+        let ctx = egui::Context::default();
+        let mut app = brightness_key();
+        app.connected = true;
+        app.status = json!({"view_revision":"7","global_permissions":{"consult":false,"modify":false,"execute":false}});
+        app.open_settings(Section::Automation);
+        app.global_permissions["own"]["consult"] = json!(true);
+        let mut overview = app.status.clone();
+        overview["view_revision"] = json!("9");
+        app.worker = worker(move |job| match job {
+            Job::Request(crate::Request::SetPermissions { target, .. }) if target == "global" => {
+                if confirmed {
+                    permissions_applied()
+                } else {
+                    let mut lost = event(Err(Error {
+                        code: "runtime_unavailable".into(),
+                        unknown: true,
+                        ..Error::protocol()
+                    }));
+                    lost.connected = false;
+                    lost
+                }
+            }
+            Job::Connect => event(Ok(Reply::Connected)),
+            Job::Refresh { overview: read, .. } => event(Ok(Reply::Refresh(Refresh {
+                board: None,
+                status: if read { overview.clone() } else { Value::Null },
+                inspection: None,
+            }))),
+            other => panic!("unexpected {other:?}"),
+        });
+        click(&ctx, &mut app, "Apply global permissions");
+        finish_job(&ctx, &mut app);
+        if !confirmed {
+            assert!(app.command(Job::Connect));
+            finish_job(&ctx, &mut app);
+        }
+        let can_apply = |app: &mut App| {
+            render(&ctx, app, vec![])
+                .iter()
+                .any(|(label, _)| label == "Apply global permissions")
+        };
+        for read in [false, true] {
+            assert!(
+                !can_apply(&mut app),
+                "a stale overview would allow a duplicate submission"
+            );
+            assert!(app.command(Job::Refresh {
+                board: false,
+                overview: read,
+                selected: None
+            }));
+            finish_job(&ctx, &mut app);
+        }
+        assert_eq!(can_apply(&mut app), !confirmed);
+        assert_eq!(app.update_drafts(), !confirmed);
+        assert_eq!(app.global_permissions["own"]["consult"], !confirmed);
+        app.global_permissions["own"]["consult"] = json!(true);
+        app.global_permissions["own"]["execute"] = json!(true);
+        assert!(can_apply(&mut app), "the overview must unlock editing");
+    }
+}
+
 #[test]
 fn unapplied_permissions_survive_other_edits_but_do_not_use_key_save() {
     use crate::app::reload_tests::{event, worker};
@@ -154,20 +243,7 @@ fn unapplied_permissions_survive_other_edits_but_do_not_use_key_save() {
         let applied = target == "b2";
         sent.send((target, json!(value))).unwrap();
         if applied {
-            event(Ok(Reply::Response {
-                operation: "set_permissions".into(),
-                response: rad_api::Response {
-                    v: 1,
-                    id: None,
-                    session_id: None,
-                    status: rad_api::Status::Applied,
-                    error: None,
-                    data: rad_api::ResponseData::Applied(rad_api::Applied {
-                        changed: true,
-                        revision: "8".into(),
-                    }),
-                },
-            }))
+            permissions_applied()
         } else {
             event(Err(crate::session::Error {
                 code: "busy".into(),
@@ -312,9 +388,21 @@ fn unapplied_permissions_survive_other_edits_but_do_not_use_key_save() {
         received.try_recv().is_err(),
         "discarding an orphan must not change a replacement action"
     );
-    app.worker = worker(|job| {
-        assert!(matches!(job, Job::Connect));
-        event(Ok(Reply::Connected))
+    let mut current = app.inspection.clone().unwrap();
+    current.actions[0]["id"] = json!("a8");
+    let board = app.board.clone();
+    let status = app.status.clone();
+    app.worker = worker(move |job| {
+        event(Ok(match job {
+            Job::Connect => Reply::Connected,
+            Job::Inspect(id) if id == "b2" => Reply::Inspection(current.clone()),
+            Job::Refresh { .. } => Reply::Refresh(crate::session::Refresh {
+                board: board.clone(),
+                status: status.clone(),
+                inspection: None,
+            }),
+            other => panic!("unexpected {other:?}"),
+        }))
     });
     assert!(app.command(Job::Connect));
     finish_job(&ctx, &mut app);
@@ -326,6 +414,25 @@ fn unapplied_permissions_survive_other_edits_but_do_not_use_key_save() {
         )),
         "permissions and IDs from an older connection were reused before a fresh board"
     );
+    assert!(app.command(Job::Inspect("b2".into())));
+    finish_job(&ctx, &mut app);
+    assert!(
+        !render(&ctx, &mut app, vec![])
+            .iter()
+            .any(|(label, _)| label == "a8")
+    );
+    assert!(app.command(Job::Refresh {
+        board: true,
+        overview: true,
+        selected: None
+    }));
+    finish_job(&ctx, &mut app);
+    let fields = render(&ctx, &mut app, vec![]);
+    assert!(
+        fields.iter().any(|(label, _)| label == "a8"),
+        "the fresh inspection was lost when its board arrived"
+    );
+    assert!(!fields.iter().any(|(label, _)| label == "a4"));
 }
 
 fn finish_job(ctx: &egui::Context, app: &mut App) {

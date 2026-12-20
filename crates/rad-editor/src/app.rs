@@ -301,7 +301,7 @@ pub struct App {
     inspection: Option<Inspection>,
     draft: Draft,
     save_ticket: u64,
-    permission_ticket: Option<(u64, String)>,
+    permission_save: settings::automation::PermissionSave,
     saves: std::collections::BTreeMap<u64, (u64, Draft)>,
     saved_draft: Option<(u64, Draft)>,
     unknown_saves: Vec<(u64, Draft)>,
@@ -437,7 +437,7 @@ impl App {
             inspection: None,
             draft: Draft::default(),
             save_ticket: 0,
-            permission_ticket: None,
+            permission_save: Default::default(),
             saves: Default::default(),
             saved_draft: None,
             unknown_saves: Vec::new(),
@@ -575,7 +575,7 @@ impl App {
         self.unknown_saves
             .extend(std::mem::take(&mut self.saves).into_values());
         self.machine_request_failed();
-        self.permission_ticket = None;
+        self.permission_save.lost();
         ctx.request_repaint();
         self.connected = false;
         self.recent_log = Default::default();

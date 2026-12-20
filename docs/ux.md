@@ -115,9 +115,11 @@ el estado del dispositivo y el acceso a Ajustes o la vuelta a las teclas.
   La tecla hereda los permisos globales y cada acción hereda los de la
   tecla. Al desactivar la herencia, los permisos propios empiezan con los valores
   efectivos publicados. Cada «Aplicar permisos» guarda solo el cambio de su
-  fila. Los permisos globales se aplican por separado. Modificar o ejecutar
-  activa la consulta y desactivar la consulta quita también los otros dos
-  permisos.
+  fila. Los permisos globales se aplican por separado. Tras enviarlos,
+  el editor espera a leer los permisos publicados antes de admitir otro
+  cambio. Si falla esa lectura, «Volver a leer los permisos» la reintenta
+  sin repetir el envío. Modificar o ejecutar activa la consulta y desactivar
+  la consulta quita también los otros dos permisos.
 - **Copias.** En Ajustes → Copias, «Export Backup» («Exportar copia» en español)
   guarda con un clic la configuración publicada en `~/RAD Backups`, fuera de los
   datos de RAD, con un nombre nuevo sin sobrescribir otras copias. No exporta al

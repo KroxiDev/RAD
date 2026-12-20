@@ -217,7 +217,11 @@ impl App {
     fn section_title(&mut self, ui: &mut egui::Ui, look: &Look, section: Section) {
         let save_label = match section {
             Section::General if self.general_unapplied() => Some("Save settings"),
-            Section::Automation if self.global_permissions_unapplied() => {
+            Section::Automation
+                if self.global_permissions_unapplied()
+                    && !self.permission_save.busy()
+                    && !self.transfer_active =>
+            {
                 Some("Apply global permissions")
             }
             _ => None,
@@ -245,9 +249,6 @@ impl App {
     fn section_actions(&mut self, ui: &mut egui::Ui, look: &Look, section: Section, label: &str) {
         ui.spacing_mut().interact_size.y = 36.;
         let permissions = section == Section::Automation;
-        if permissions && (self.permission_ticket.is_some() || self.transfer_active) {
-            return;
-        }
         if self.connected && ui.add(look.primary(tr(self.es, label))).clicked() {
             if permissions {
                 self.save_permissions(
@@ -284,8 +285,15 @@ impl App {
                 Section::Plugins => self.plugin_settings(ui, look),
                 Section::Backup => self.backup(ui, look),
                 Section::Automation => {
+                    if self.permission_save.reading()
+                        && !self.worker.busy()
+                        && !self.overview_due
+                        && ui.button(tr(self.es, "Read permissions again")).clicked()
+                    {
+                        self.overview_due = true;
+                    }
                     ui.add_enabled_ui(
-                        self.permission_ticket.is_none() && !self.transfer_active,
+                        !self.permission_save.busy() && !self.transfer_active,
                         |ui| self.automation(ui, look),
                     );
                 }

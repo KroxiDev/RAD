@@ -17,12 +17,7 @@ impl App {
         }
         if let Polled::Ready(mut event) = polled {
             if let Ok(Reply::Saved { ticket, result }) = event.result {
-                if let Some((_, target)) =
-                    self.permission_ticket.take_if(|(sent, _)| *sent == ticket)
-                    && matches!(&*result, Ok(Reply::Response { response, .. }) if response.status == rad_api::Status::Applied)
-                {
-                    self.exceptions.applied(&target);
-                }
+                self.permission_result(ticket, &result);
                 if let Some((selection, draft)) = self.saves.remove(&ticket)
                     && selection == self.selection
                     && draft.id == self.draft.id
@@ -261,9 +256,7 @@ impl App {
                                 }
                             }
                         }
-                        if self.global_permissions["own"] == self.status["global_permissions"] {
-                            self.global_permissions["own"] = r.status["global_permissions"].clone();
-                        }
+                        self.refresh_permissions(&r.status["global_permissions"]);
                         if self.status["view_revision"] != r.status["view_revision"] {
                             self.plugins.dependencies.reset();
                             self.plugins.dependency_status_due = true;
