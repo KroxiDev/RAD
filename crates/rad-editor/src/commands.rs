@@ -104,32 +104,39 @@ pub enum PermissionField {
     Modify,
     Execute,
 }
-pub fn permission_change(value: &Value, field: PermissionField, enabled: bool) -> Value {
-    let mut c = value["own"]["consult"].as_bool().unwrap_or(true);
-    let mut m = value["own"]["modify"].as_bool().unwrap_or(true);
-    let mut e = value["own"]["execute"].as_bool().unwrap_or(false);
-    match field {
-        PermissionField::Consult => {
-            c = enabled;
-            if !enabled {
-                m = false;
-                e = false;
+impl PermissionField {
+    pub(crate) fn set(self, permissions: &mut rad_api::Permissions, enabled: bool) {
+        match self {
+            PermissionField::Consult => {
+                permissions.consult = enabled;
+                if !enabled {
+                    permissions.modify = false;
+                    permissions.execute = false;
+                }
             }
-        }
-        PermissionField::Modify => {
-            m = enabled;
-            if enabled {
-                c = true;
+            PermissionField::Modify => {
+                permissions.modify = enabled;
+                if enabled {
+                    permissions.consult = true;
+                }
             }
-        }
-        PermissionField::Execute => {
-            e = enabled;
-            if enabled {
-                c = true;
+            PermissionField::Execute => {
+                permissions.execute = enabled;
+                if enabled {
+                    permissions.consult = true;
+                }
             }
         }
     }
-    json!({"own":{"consult":c,"modify":m,"execute":e}})
+}
+pub fn permission_change(value: &Value, field: PermissionField, enabled: bool) -> Value {
+    let mut permissions = rad_api::Permissions {
+        consult: value["own"]["consult"].as_bool().unwrap_or(true),
+        modify: value["own"]["modify"].as_bool().unwrap_or(true),
+        execute: value["own"]["execute"].as_bool().unwrap_or(false),
+    };
+    field.set(&mut permissions, enabled);
+    json!({"own":permissions})
 }
 pub fn folder_destination(actions: &[Value]) -> Option<&str> {
     actions

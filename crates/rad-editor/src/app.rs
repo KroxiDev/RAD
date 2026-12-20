@@ -17,6 +17,7 @@ mod bar;
 mod clipboard;
 mod credentials;
 mod deck;
+mod folder_picker;
 mod icon_library;
 mod inspector;
 mod launcher;
@@ -83,8 +84,6 @@ struct Draft {
     waits: Vec<String>,
     entries: Vec<String>,
     brightness_directions: Vec<rad_api::BrightnessDirection>,
-    permissions: Value,
-    action_permissions: Vec<Value>,
     action_ids: Vec<String>,
 }
 impl Draft {
@@ -256,12 +255,6 @@ impl Draft {
                     _ => rad_api::BrightnessDirection::Increase,
                 })
                 .collect(),
-            permissions: v.button["fields"]["permissions"].clone(),
-            action_permissions: v
-                .actions
-                .iter()
-                .map(|a| a["fields"]["permissions"].clone())
-                .collect(),
         }
     }
 }
@@ -314,6 +307,7 @@ pub struct App {
     inspection: Option<Inspection>,
     draft: Draft,
     save_ticket: u64,
+    permission_save: settings::automation::PermissionSave,
     saves: std::collections::BTreeMap<u64, (u64, Draft)>,
     saved_draft: Option<(u64, Draft)>,
     unknown_saves: Vec<(u64, Draft)>,
@@ -353,6 +347,7 @@ pub struct App {
     restore_token: Option<String>,
     restore_summary: String,
     global_permissions: Value,
+    exceptions: settings::automation::Exceptions,
     catalog: crate::catalog::Catalog,
     catalog_due: Option<u64>,
     catalog_more: bool,
@@ -448,6 +443,7 @@ impl App {
             inspection: None,
             draft: Draft::default(),
             save_ticket: 0,
+            permission_save: Default::default(),
             saves: Default::default(),
             saved_draft: None,
             unknown_saves: Vec::new(),
@@ -487,6 +483,7 @@ impl App {
             restore_token: None,
             restore_summary: String::new(),
             global_permissions: Value::Null,
+            exceptions: Default::default(),
             catalog: Default::default(),
             catalog_due: None,
             catalog_more: false,
@@ -596,6 +593,7 @@ impl App {
         self.unknown_saves
             .extend(std::mem::take(&mut self.saves).into_values());
         self.machine_request_failed();
+        self.permission_save.lost();
         ctx.request_repaint();
         self.connected = false;
         self.recent_log = Default::default();

@@ -12,13 +12,21 @@ fn render(
     let input = egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(
             egui::Pos2::ZERO,
-            egui::vec2(372., 616.),
+            if app.navigation.screen() == crate::screens::Screen::Keys {
+                egui::vec2(372., 616.)
+            } else {
+                egui::vec2(410., 1550.)
+            },
         )),
         events,
         ..Default::default()
     };
     ctx.run_ui(input, |ui| {
-        app.inspector(ui, &look);
+        if app.navigation.screen() == crate::screens::Screen::Keys {
+            app.inspector(ui, &look);
+        } else {
+            app.settings_screen(ui, &look);
+        }
     })
     .shapes
     .into_iter()
@@ -131,56 +139,490 @@ fn native_action_editor_keeps_local_changes_and_reloads_untouched_fields() {
     assert!(rendered.iter().any(|(label, _)| label == "Increase (+10)"));
 }
 
+fn permissions_applied() -> crate::native::Event {
+    use crate::app::reload_tests::event;
+    use crate::native::Reply;
+    event(Ok(Reply::Response {
+        operation: "set_permissions".into(),
+        response: rad_api::Response {
+            v: 1,
+            id: None,
+            session_id: None,
+            status: rad_api::Status::Applied,
+            error: None,
+            data: rad_api::ResponseData::Applied(rad_api::Applied {
+                changed: true,
+                revision: "8".into(),
+            }),
+        },
+    }))
+}
+
+#[test]
+fn global_permissions_need_a_fresh_overview_before_another_submission() {
+    use crate::app::reload_tests::{event, worker};
+    use crate::native::{Job, Reply};
+    use crate::screens::Section;
+    use crate::session::{Error, Refresh};
+
+    for confirmed in [true, false] {
+        let ctx = egui::Context::default();
+        let mut app = brightness_key();
+        app.connected = true;
+        app.status = json!({"view_revision":"7","global_permissions":{"consult":false,"modify":false,"execute":false}});
+        app.open_settings(Section::Automation);
+        app.global_permissions["own"]["consult"] = json!(true);
+        let mut overview = app.status.clone();
+        overview["view_revision"] = json!("9");
+        app.worker = worker(move |job| match job {
+            Job::Request(crate::Request::SetPermissions { target, .. }) if target == "global" => {
+                if confirmed {
+                    permissions_applied()
+                } else {
+                    let mut lost = event(Err(Error {
+                        code: "runtime_unavailable".into(),
+                        unknown: true,
+                        ..Error::protocol()
+                    }));
+                    lost.connected = false;
+                    lost
+                }
+            }
+            Job::Connect => event(Ok(Reply::Connected)),
+            Job::Refresh { overview: read, .. } => event(Ok(Reply::Refresh(Refresh {
+                board: None,
+                status: if read { overview.clone() } else { Value::Null },
+                inspection: None,
+            }))),
+            other => panic!("unexpected {other:?}"),
+        });
+        click(&ctx, &mut app, "Apply global permissions");
+        finish_job(&ctx, &mut app);
+        if !confirmed {
+            assert!(app.command(Job::Connect));
+            finish_job(&ctx, &mut app);
+        }
+        let can_apply = |app: &mut App| {
+            render(&ctx, app, vec![])
+                .iter()
+                .any(|(label, _)| label == "Apply global permissions")
+        };
+        for read in [false, true] {
+            assert!(
+                !can_apply(&mut app),
+                "a stale overview would allow a duplicate submission"
+            );
+            assert!(app.command(Job::Refresh {
+                board: false,
+                overview: read,
+                selected: None
+            }));
+            finish_job(&ctx, &mut app);
+        }
+        assert_eq!(can_apply(&mut app), !confirmed);
+        assert_eq!(app.update_drafts(), !confirmed);
+        assert_eq!(app.global_permissions["own"]["consult"], !confirmed);
+        app.global_permissions["own"]["consult"] = json!(true);
+        app.global_permissions["own"]["execute"] = json!(true);
+        assert!(can_apply(&mut app), "the overview must unlock editing");
+    }
+}
+
 #[test]
 fn unapplied_permissions_survive_other_edits_but_do_not_use_key_save() {
+    use crate::app::reload_tests::{event, worker};
+    use crate::native::{Job, Reply};
+    use crate::screens::Section;
+    use crate::session::{Board, Grid, KeyView};
     let mut app = brightness_key();
-    app.control.select(Some("b2".into()));
-    app.selected_slot = Some(1);
+    let (sent, received) = std::sync::mpsc::channel();
+    app.worker = worker(move |job| {
+        let Job::Request(crate::Request::SetPermissions { target, value }) = job else {
+            panic!("unexpected {job:?}");
+        };
+        let applied = target == "b2";
+        sent.send((target, json!(value))).unwrap();
+        if applied {
+            permissions_applied()
+        } else {
+            event(Err(crate::session::Error {
+                code: "busy".into(),
+                ..crate::session::Error::protocol()
+            }))
+        }
+    });
+    app.connected = true;
+    let denied = json!({"consult":false,"modify":false,"execute":false});
+    let own = json!({"consult":true,"modify":false,"execute":true});
+    app.status = json!({"global_permissions":denied,"view_revision":"7"});
+    let mut view = app.inspection.clone().unwrap();
+    view.button["view_revision"] = json!("7");
+    view.button["fields"]["permissions"] = json!({"inherit":true});
+    view.button["fields"]["effective_permissions"] = denied.clone();
+    view.button["fields"]["folder_id"] = json!("f1");
+    view.button["fields"]["position"] = json!(1);
+    view.actions[0]["view_revision"] = json!("7");
+    view.actions[0]["fields"]["parent_id"] = json!("b2");
+    view.actions[0]["fields"]["permissions"] = json!({"own":own});
+    view.actions[0]["fields"]["effective_permissions"] = own.clone();
+    let mut slots = vec![Value::Null; 32];
+    slots[1] = json!({"id":"b2"});
+    let board = Board {
+        grid: Grid::XL,
+        folder: json!({"id":"f1","view_revision":"7","fields":{"slots":slots}}),
+        buttons: vec![KeyView {
+            entity: view.button.clone(),
+            appearance: view.appearance.clone(),
+        }],
+    };
+    app.ahead.follow(&board);
+    app.ahead.keep_inspection(&board, &view);
+    app.board = Some(board);
+    app.select(1, Some("b2".into()));
     let ctx = egui::Context::default();
     click(&ctx, &mut app, "Advanced");
-    render(&ctx, &mut app, vec![]);
+    let fields = render(&ctx, &mut app, vec![]);
+    assert!(
+        !fields
+            .iter()
+            .any(|(label, _)| matches!(label.as_str(), "Inherit" | "Execute" | "b2" | "a3" | "f1"))
+    );
     assert!(
         !app.unsaved(),
         "opening Advanced created a permissions edit"
     );
-    click(&ctx, &mut app, "Execute");
+
+    app.open_settings(Section::Automation);
+    let fields = render(&ctx, &mut app, vec![]);
+    assert!(!fields.iter().any(|(label, _)| label == "b2"));
+    click(&ctx, &mut app, "Exceptions and IDs");
+    let fields = render(&ctx, &mut app, vec![]);
+    for label in ["f1", "b2", "a3"] {
+        assert!(fields.iter().any(|(text, _)| text == label), "{fields:?}");
+    }
+    assert!(!app.update_drafts());
+    click(&ctx, &mut app, "Use global permissions");
     assert!(
         app.update_drafts(),
         "a permission draft must block updates and backups"
     );
-    let fields = render(&ctx, &mut app, vec![]);
-    assert!(
-        !fields.iter().any(|(label, _)| label == "Save"),
-        "key save cannot publish permissions"
-    );
-    assert!(!app.can_leave_key(), "a permission draft would be lost");
-    click(&ctx, &mut app, "Keep editing");
+    assert!(!app.unsaved(), "key save cannot publish permissions");
+    assert!(received.try_recv().is_err(), "editing applied permissions");
+    app.open_settings(Section::Application);
+    app.leave_settings();
+    assert!(app.navigation.asking(app.settings_unapplied()));
+    app.open_settings(Section::Automation);
 
-    let mut view = app.inspection.clone().unwrap();
     view.button["fields"]["name"] = json!("Other edit");
+    app.ahead
+        .keep_inspection(app.board.as_ref().unwrap(), &view);
     app.adopt_inspection(view.clone());
-    assert_eq!(app.draft.permissions["own"]["execute"], true);
-    assert!(app.unsaved());
-    view.button["fields"]["permissions"] = app.draft.permissions.clone();
-    app.adopt_inspection(view.clone());
+    assert!(app.permissions_unapplied());
+    click(&ctx, &mut app, "Apply permissions");
+    let sent = received
+        .recv_timeout(std::time::Duration::from_secs(2))
+        .unwrap();
+    assert_eq!(sent, ("b2".into(), json!({"own":denied})));
+    if render(&ctx, &mut app, vec![])
+        .iter()
+        .any(|(label, _)| label == "Apply permissions")
+    {
+        click(&ctx, &mut app, "Apply permissions");
+    }
+    app.open_settings(Section::Application);
+    finish_job(&ctx, &mut app);
     assert!(
-        !app.unsaved(),
+        received.try_recv().is_err(),
+        "a pending change was submitted twice"
+    );
+    assert!(
+        !app.update_drafts(),
+        "an applied permission should not block leaving from another section"
+    );
+    app.open_settings(Section::Automation);
+    view.button["fields"]["permissions"] = json!({"own":denied});
+    app.ahead
+        .keep_inspection(app.board.as_ref().unwrap(), &view);
+    app.adopt_inspection(view.clone());
+    render(&ctx, &mut app, vec![]);
+    assert!(
+        !app.update_drafts(),
         "publication must clear the permission draft"
     );
 
-    app.draft.action_permissions[0] = json!({"inherit":true});
+    click(&ctx, &mut app, "Use key permissions");
     assert!(
-        app.unsaved(),
+        app.update_drafts(),
         "action permissions also need an explicit application"
     );
     view.actions.insert(
         0,
-        json!({"id":"a4","fields":{"type":"wait","parameters":{"milliseconds":200}}}),
+        json!({"id":"a4","view_revision":"7","fields":{
+            "type":"wait","parent_id":"b2","parameters":{"milliseconds":200},
+            "permissions":{"inherit":true},"effective_permissions":denied
+        }}),
     );
+    app.ahead
+        .keep_inspection(app.board.as_ref().unwrap(), &view);
+    app.adopt_inspection(view.clone());
+    click(&ctx, &mut app, "Apply permissions");
+    let sent = received
+        .recv_timeout(std::time::Duration::from_secs(2))
+        .unwrap();
+    assert_eq!(sent, ("a3".into(), json!({"inherit":true})));
+    finish_job(&ctx, &mut app);
+    assert!(app.update_drafts());
+    view.actions.remove(1);
+    app.ahead
+        .keep_inspection(app.board.as_ref().unwrap(), &view);
     app.adopt_inspection(view);
-    assert_eq!(app.draft.action_permissions[1], json!({"inherit":true}));
-    assert!(app.draft.action_permissions[0].is_null());
-    assert!(app.unsaved());
+    let fields = render(&ctx, &mut app, vec![]);
+    assert!(
+        app.update_drafts(),
+        "a missing action must not discard the edit"
+    );
+    assert!(!fields.iter().any(|(label, _)| label == "Apply permissions"));
     click(&ctx, &mut app, "Discard");
-    assert!(!app.unsaved());
+    assert!(!app.update_drafts());
+    assert!(
+        received.try_recv().is_err(),
+        "discarding an orphan must not change a replacement action"
+    );
+    let mut current = app.inspection.clone().unwrap();
+    current.actions[0]["id"] = json!("a8");
+    let board = app.board.clone();
+    let status = app.status.clone();
+    let mut unavailable = true;
+    app.worker = worker(move |job| {
+        event(Ok(match job {
+            Job::Connect => Reply::Connected,
+            Job::Inspect(id) if id == "b2" => Reply::Inspection(current.clone()),
+            Job::Refresh { .. } if unavailable => {
+                unavailable = false;
+                return event(Err(crate::session::Error {
+                    code: "resource_exhausted".into(),
+                    ..crate::session::Error::protocol()
+                }));
+            }
+            Job::Refresh {
+                board: read,
+                overview,
+                ..
+            } => Reply::Refresh(crate::session::Refresh {
+                board: if read { board.clone() } else { None },
+                status: if overview {
+                    status.clone()
+                } else {
+                    Value::Null
+                },
+                inspection: None,
+            }),
+            other => panic!("unexpected {other:?}"),
+        }))
+    });
+    assert!(app.command(Job::Connect));
+    finish_job(&ctx, &mut app);
+    let fields = render(&ctx, &mut app, vec![]);
+    assert!(
+        !fields.iter().any(|(label, _)| matches!(
+            label.as_str(),
+            "a4" | "b2" | "f1" | "Use global permissions"
+        )),
+        "permissions and IDs from an older connection were reused before a fresh board"
+    );
+    assert!(app.command(Job::Inspect("b2".into())));
+    finish_job(&ctx, &mut app);
+    assert!(
+        !render(&ctx, &mut app, vec![])
+            .iter()
+            .any(|(label, _)| label == "a8")
+    );
+    app.pump_reads();
+    finish_job(&ctx, &mut app);
+    let fields = render(&ctx, &mut app, vec![]);
+    assert!(!fields.iter().any(|(label, _)| label == "a8"));
+    click(&ctx, &mut app, "Read permissions again");
+    prepare_automation_reads(&mut app);
+    settle_automation_reads(&ctx, &mut app);
+    let fields = render(&ctx, &mut app, vec![]);
+    assert!(
+        fields.iter().any(|(label, _)| label == "a8"),
+        "the fresh inspection was lost when its board arrived"
+    );
+    assert!(!fields.iter().any(|(label, _)| label == "a4"));
+}
+
+fn finish_job(ctx: &egui::Context, app: &mut App) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while app.worker.busy() {
+        let _ = app.pump_replies(ctx);
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+}
+
+fn prepare_automation_reads(app: &mut App) {
+    app.catalog_due = None;
+    app.machine_due = false;
+    app.plugins
+        .dependencies
+        .accept(json!({"view_revision":app.status["view_revision"],"next_cursor":null,"items":[]}))
+        .unwrap();
+    app.plugins.catalog_loaded = true;
+    app.plugins.dependency_status_due = false;
+}
+
+fn settle_automation_reads(ctx: &egui::Context, app: &mut App) {
+    for _ in 0..6 {
+        app.pump_reads();
+        finish_job(ctx, app);
+    }
+}
+
+#[test]
+fn automation_browses_folders_without_navigating_or_retargeting_an_action() {
+    use crate::app::reload_tests::{event, worker};
+    use crate::native::{Job, Reply};
+    use crate::screens::Section;
+    use crate::session::{Board, Grid, Inspection, KeyView};
+    fn board(id: &str, name: &str, parent: Option<&str>, keys: &[(usize, &str, &str)]) -> Board {
+        let mut slots = vec![Value::Null; 32];
+        let buttons = keys
+            .iter()
+            .map(|&(position, key, label)| {
+                slots[position] = json!({"id":key});
+                KeyView {
+                    entity: json!({"id":key,"view_revision":"3","fields":{
+                        "name":label, "folder_id":id, "position":position,
+                        "permissions":{"own":{"consult":true,"modify":false,"execute":true}},
+                        "effective_permissions":{"consult":true,"modify":false,"execute":true}
+                    }}),
+                    appearance: Value::Null,
+                }
+            })
+            .collect();
+        Board {
+            grid: Grid::XL,
+            folder: json!({"id":id,"view_revision":"3","fields":{"name":name,"parent_id":parent,"slots":slots}}),
+            buttons,
+        }
+    }
+    fn inspect(key: &KeyView, action: &str, kind: &str, dest: Option<&str>) -> Inspection {
+        Inspection {
+            button: key.entity.clone(),
+            appearance: Value::Null,
+            actions: vec![json!({"id":action,"view_revision":"3","fields":{
+                "type":kind,"folder_id":dest,"parent_id":key.entity["id"],
+                "permissions":{"inherit":true},"effective_permissions":key.entity["fields"]["effective_permissions"]
+            }})],
+        }
+    }
+    let ctx = egui::Context::default();
+    let mut app = brightness_key();
+    app.connected = true;
+    app.deselect();
+    app.status = json!({"view_revision":"3","global_permissions":{"consult":false,"modify":false,"execute":false}});
+    app.open_settings(Section::Automation);
+    let main = board("f1", "", None, &[(2, "b1", "Studio")]);
+    let sub = board("f2", "Studio", Some("f1"), &[(2, "b2", "Audio")]);
+    let deep = board(
+        "f3",
+        "Audio",
+        Some("f2"),
+        &[(1, "b5", "Mic"), (8, "b7", "Mic")],
+    );
+    app.ahead.follow(&main);
+    app.ahead.keep_inspection(
+        &main,
+        &inspect(&main.buttons[0], "a2", "enter_folder", Some("f2")),
+    );
+    app.board = Some(main);
+    app.force = false;
+    app.overview_due = false;
+    let (sent, received) = std::sync::mpsc::channel();
+    app.worker = worker(move |job| {
+        event(Ok(match job {
+            Job::FolderBoard(id) if id == "f2" => Reply::FolderBoard(sub.clone()),
+            Job::FolderBoard(id) if id == "f3" => Reply::FolderBoard(deep.clone()),
+            Job::InspectAhead(id) if id == "b2" => {
+                Reply::InspectedAhead(inspect(&sub.buttons[0], "a4", "enter_folder", Some("f3")))
+            }
+            Job::InspectAhead(id) if id == "b5" => {
+                Reply::InspectedAhead(inspect(&deep.buttons[0], "a9", "sleep", None))
+            }
+            Job::InspectAhead(id) if id == "b7" => {
+                Reply::InspectedAhead(inspect(&deep.buttons[1], "a11", "sleep", None))
+            }
+            Job::Request(crate::Request::SetPermissions { target, value }) => {
+                sent.send((target, json!(value))).unwrap();
+                Reply::Theme
+            }
+            other => panic!("unexpected job while browsing: {other:?}"),
+        }))
+    });
+    prepare_automation_reads(&mut app);
+    let read = |app: &mut App| settle_automation_reads(&ctx, app);
+    read(&mut app);
+    assert!(
+        app.ahead
+            .inspection(app.board.as_ref().unwrap(), "b2")
+            .is_none()
+    );
+    click(&ctx, &mut app, "Exceptions and IDs");
+    click(&ctx, &mut app, "Main");
+    click(&ctx, &mut app, "3 · Studio");
+    read(&mut app);
+    click(&ctx, &mut app, "Studio");
+    click(&ctx, &mut app, "3 · Audio");
+    read(&mut app);
+    click(&ctx, &mut app, "Choose a key");
+    click(&ctx, &mut app, "9 · Mic");
+    let fields = render(&ctx, &mut app, vec![]);
+    for id in ["f3", "b7", "a11"] {
+        assert!(fields.iter().any(|(label, _)| label == id), "{fields:?}");
+    }
+    assert!(
+        !fields
+            .iter()
+            .any(|(label, _)| label == "b5" || label == "a9")
+    );
+    click(&ctx, &mut app, "Use key permissions");
+    click(&ctx, &mut app, "Apply permissions");
+    finish_job(&ctx, &mut app);
+    assert_eq!(
+        received.try_recv().unwrap(),
+        (
+            "a11".into(),
+            json!({"own":{"consult":true,"modify":false,"execute":true}})
+        )
+    );
+    assert_eq!(app.folder().as_deref(), Some("f1"));
+    assert_eq!(app.selected(), None);
+
+    let mut fresh = app.board.clone().unwrap();
+    fresh.folder["view_revision"] = json!("4");
+    fresh.buttons[0].entity["view_revision"] = json!("4");
+    app.status["view_revision"] = json!("4");
+    app.ahead.follow(&fresh);
+    app.ahead.keep_inspection(
+        &fresh,
+        &inspect(&fresh.buttons[0], "a2", "enter_folder", Some("f2")),
+    );
+    app.board = Some(fresh);
+    read(&mut app);
+    let fields = render(&ctx, &mut app, vec![]);
+    assert!(
+        !fields
+            .iter()
+            .any(|(label, _)| matches!(label.as_str(), "a11" | "Apply permissions")),
+        "a stale folder must not accept writes"
+    );
+    assert!(app.update_drafts());
+    assert!(
+        fields.iter().any(|(label, _)| label == "Retry"),
+        "a stale read cannot strand the user"
+    );
+    click(&ctx, &mut app, "Discard");
+    assert!(!app.update_drafts());
+    assert!(received.try_recv().is_err());
 }

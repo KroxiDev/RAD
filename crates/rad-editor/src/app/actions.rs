@@ -22,7 +22,7 @@ enum Badge<'a> {
     ),
 }
 
-fn header(
+pub(super) fn header(
     ui: &mut egui::Ui,
     look: &Look,
     title: &str,

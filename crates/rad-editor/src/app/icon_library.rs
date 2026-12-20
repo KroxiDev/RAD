@@ -727,7 +727,6 @@ impl App {
         {
             self.icon_library.reset();
         }
-        fresh.retain_permissions(&self.draft);
         self.draft = fresh;
         self.inspection = Some(view);
         self.inspect_needed = false;
