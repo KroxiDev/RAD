@@ -54,6 +54,9 @@ pub(super) struct Library {
     bad_thumbnails: BTreeSet<usize>,
 }
 impl Library {
+    pub(super) fn generation(&self) -> u64 {
+        self.generation
+    }
     pub fn reset(&mut self) {
         self.open = false;
         self.owner.clear();
@@ -699,6 +702,9 @@ impl App {
                 if same_visual {
                     fresh.retain_appearance_edits(before, &self.draft);
                 }
+            }
+            if !self.pending_history.is_empty() {
+                self.rebase_pending_history(&published, &super::Draft::load(&view));
             }
         }
         self.clear_save_results();

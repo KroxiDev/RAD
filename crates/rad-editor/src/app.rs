@@ -91,6 +91,21 @@ struct Draft {
     action_ids: Vec<String>,
 }
 impl Draft {
+    fn snapshot(&self) -> Self {
+        let mut snapshot = self.clone();
+        snapshot.states = self.state_faces();
+        snapshot
+    }
+    fn edits_after(&self, before: &Self, published: &Self) -> Self {
+        let mut next = published.clone();
+        if self.name != before.name {
+            next.name.clone_from(&self.name);
+        }
+        if self.visual_type == before.visual_type && self.visual_type == next.visual_type {
+            next.retain_appearance_edits(before, self);
+        }
+        next
+    }
     fn ordered_ids(&self) -> impl ExactSizeIterator<Item = &String> + Clone {
         self.order.iter().map(|&i| &self.action_ids[i])
     }
@@ -349,6 +364,8 @@ pub struct App {
     save_ticket: u64,
     permission_save: settings::automation::PermissionSave,
     saves: std::collections::BTreeMap<u64, (u64, Draft)>,
+    pending_history: std::collections::BTreeMap<u64, inspector::PendingHistory>,
+    history_base: Option<Draft>,
     saved_draft: Option<(u64, Draft)>,
     unknown_saves: Vec<(u64, Draft)>,
     icon_library: icon_library::Library,
@@ -484,6 +501,8 @@ impl App {
             save_ticket: 0,
             permission_save: Default::default(),
             saves: Default::default(),
+            pending_history: Default::default(),
+            history_base: None,
             saved_draft: None,
             unknown_saves: Vec::new(),
             icon_library: Default::default(),
@@ -628,6 +647,9 @@ impl App {
         self.command(Job::Connect);
     }
     fn worker_lost(&mut self, ctx: &egui::Context, in_flight: bool, unsent: bool) {
+        for pending in std::mem::take(&mut self.pending_history).into_values() {
+            self.history_unknown(pending);
+        }
         self.unknown_saves
             .extend(std::mem::take(&mut self.saves).into_values());
         self.machine_request_failed();
@@ -665,7 +687,19 @@ impl App {
             .worker_respawn
             .replace(&mut self.worker, move || wake.request_repaint());
     }
+    fn queue_edit(&mut self, request: Request) -> Option<u64> {
+        let ticket = self.save_ticket;
+        self.save_ticket = self.save_ticket.wrapping_add(1);
+        self.command(Job::Save { ticket, request })
+            .then_some(ticket)
+    }
     fn send(&mut self, request: Request) {
+        if matches!(
+            request,
+            Request::Undo {} | Request::Redo {} | Request::RestoreCommit { .. }
+        ) {
+            return self.queue_history(request);
+        }
         if matches!(request, Request::Navigate { .. }) {
             self.pending_paste = None;
         }
@@ -676,6 +710,14 @@ impl App {
     }
     fn current_save<'a>(&self, (selection, sent): &'a (u64, Draft)) -> Option<&'a Draft> {
         (*selection == self.selection && sent.id == self.draft.id).then_some(sent)
+    }
+    fn rebase_pending_history(&mut self, previous: &Draft, published: &Draft) {
+        for pending in self.pending_history.values_mut() {
+            let (selection, draft) = &mut pending.key;
+            if *selection == self.selection && draft.id == published.id {
+                *draft = draft.edits_after(previous, published);
+            }
+        }
     }
     fn awaiting_previous_selection(&self, view: &Inspection) -> bool {
         self.saves
@@ -699,6 +741,12 @@ impl App {
     ) -> impl Iterator<Item = (&'a str, &'a Draft)> {
         std::iter::once(self.confirmed_save().unwrap_or(published))
             .chain(self.uncertain_saves())
+            .chain(
+                self.pending_history
+                    .values()
+                    .filter_map(|prior| self.current_save(&prior.key)),
+            )
+            .chain(&self.history_base)
             .map(move |sent| {
                 let appearance = if sent.visual_type == self.draft.visual_type {
                     sent
@@ -719,6 +767,7 @@ impl App {
         self.draft.order_against(before.ordered_ids())
     }
     fn clear_save_results(&mut self) {
+        self.history_base = None;
         self.saved_draft = None;
         self.unknown_saves.clear();
     }

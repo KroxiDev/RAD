@@ -19,6 +19,23 @@ pub(super) struct KeyPanel {
     leave: crate::screens::Leave,
     pub(super) pick: Option<Drag>,
 }
+pub(super) struct PendingHistory {
+    pub(super) key: (u64, Draft),
+    action: Option<(ActionSource, ActionFields)>,
+    image_generation: u64,
+}
+
+impl KeyPanel {
+    fn action_edit(&self) -> Option<(ActionSource, ActionFields)> {
+        match &self.page {
+            Page::Action {
+                source,
+                change: Some(change),
+            } => Some((source.clone(), change.clone())),
+            _ => None,
+        }
+    }
+}
 
 #[derive(Default, PartialEq, Eq)]
 enum Page {
@@ -383,7 +400,11 @@ impl App {
             expected_revision,
         } = &mut request
         {
-            if self.draft.state.is_some() || self.icon_library.dirty_for(&self.draft.id) {
+            if self.draft.state.is_some()
+                || self.icon_library.dirty_for(&self.draft.id)
+                || !self.pending_history.is_empty()
+                || self.history_base.is_some()
+            {
                 let Some(revision) = view.button["view_revision"].as_str() else {
                     return;
                 };
@@ -421,14 +442,9 @@ impl App {
                     self.icon_library.saving();
                 }
             }
-        } else {
-            let ticket = self.save_ticket;
-            self.save_ticket = self.save_ticket.wrapping_add(1);
-            if self.command(Job::Save { ticket, request }) {
-                let mut draft = self.draft.clone();
-                draft.states = draft.state_faces();
-                self.saves.insert(ticket, (self.selection, draft));
-            }
+        } else if let Some(ticket) = self.queue_edit(request) {
+            self.saves
+                .insert(ticket, (self.selection, self.draft.snapshot()));
         }
     }
     fn key_editor(&mut self, ui: &mut egui::Ui, look: &Look, id: &str) {
@@ -699,13 +715,64 @@ impl App {
         );
     }
 
-    pub(super) fn reset_key_draft(&mut self) {
-        self.saves.clear();
+    pub(super) fn queue_history(&mut self, request: crate::Request) {
+        if let Some(ticket) = self.queue_edit(request) {
+            self.pending_history.insert(
+                ticket,
+                PendingHistory {
+                    key: (self.selection, self.draft.snapshot()),
+                    action: self.key_panel.action_edit(),
+                    image_generation: self.icon_library.generation(),
+                },
+            );
+        }
+    }
+    pub(super) fn history_unknown(&mut self, pending: PendingHistory) {
+        let (selection, previous) = pending.key;
+        self.ahead.forget_inspections();
+        self.history_base = if selection == self.selection && previous.id == self.draft.id {
+            Some(previous)
+        } else {
+            self.draft_baseline().map(Draft::load)
+        };
+    }
+    pub(super) fn apply_history(&mut self, pending: PendingHistory) {
+        let (selection, previous) = pending.key;
+        self.ahead.forget_inspections();
         self.clear_save_results();
-        self.discard_key_changes();
+        let Some(published) = self.draft_baseline().map(Draft::load) else {
+            return;
+        };
+        if self.selection != selection
+            || previous.id != self.draft.id
+            || self.icon_library.pending()
+        {
+            self.history_base = Some(published);
+            return;
+        }
+        let current = self.draft.snapshot();
+        self.rebase_pending_history(&previous, &published);
+        self.draft = current.edits_after(&previous, &published);
+        for (selection, sent) in self.saves.values_mut() {
+            if *selection == self.selection && sent.id == current.id {
+                self.draft = current.edits_after(sent, &self.draft);
+                *sent = sent.edits_after(&previous, &published);
+            }
+        }
+        self.history_base = Some(previous.edits_after(&current, &published));
+        if self.key_panel.action_edit() == pending.action {
+            self.key_panel = KeyPanel::default();
+        }
+        if pending.image_generation == self.icon_library.generation() {
+            self.discard_appearance_changes();
+        } else {
+            self.appearance_retry = None;
+            self.discard_unused_imports();
+        }
     }
     fn discard_key_changes(&mut self) {
-        if self.uncertain_saves().next().is_some()
+        if self.history_base.is_some()
+            || self.uncertain_saves().next().is_some()
             || self.confirmed_save().is_some_and(|saved| {
                 saved.visual_type != self.draft.visual_type
                     || saved.action_ids != self.draft.action_ids
@@ -728,6 +795,12 @@ impl App {
         {
             self.draft.select_state(state);
             self.draft.state_initialized = true;
+        }
+        for pending in self.pending_history.values_mut() {
+            let (selection, previous) = &mut pending.key;
+            if *selection == self.selection && previous.id == self.draft.id {
+                *previous = self.draft.snapshot();
+            }
         }
     }
 }

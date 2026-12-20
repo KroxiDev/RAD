@@ -18,6 +18,17 @@ impl App {
         if let Polled::Ready(mut event) = polled {
             if let Ok(Reply::Saved { ticket, result }) = event.result {
                 self.permission_result(ticket, &result);
+                if let Some(pending) = self.pending_history.remove(&ticket) {
+                    match &*result {
+                        Ok(Reply::Response { response, .. })
+                            if response.status == rad_api::Status::Applied =>
+                        {
+                            self.apply_history(pending);
+                        }
+                        Err(error) if error.unknown => self.history_unknown(pending),
+                        _ => {}
+                    }
+                }
                 if let Some((selection, draft)) = self.saves.remove(&ticket)
                     && selection == self.selection
                     && draft.id == self.draft.id
@@ -26,6 +37,7 @@ impl App {
                         Ok(Reply::Response { response, .. })
                             if response.status == rad_api::Status::Applied =>
                         {
+                            self.history_base = None;
                             self.saved_draft = Some((selection, draft));
                             self.unknown_saves.clear();
                         }
@@ -209,6 +221,9 @@ impl App {
                         && self.draft.state.is_some()
                     {
                         self.reread_appearance();
+                    } else if e.code == "cursor_expired" && self.history_base.is_some() {
+                        self.retry_board();
+                        self.warn(tr(self.es, "Not confirmed — draft retained"));
                     } else if e.code == "runtime_unavailable" {
                         self.say("");
                     } else {
@@ -417,11 +432,6 @@ impl App {
                             self.set_failure_detail(&error);
                         }
                         return ControlFlow::Break(());
-                    }
-                    if r.status == rad_api::Status::Applied
-                        && matches!(operation.as_str(), "undo" | "redo" | "restore_commit")
-                    {
-                        self.reset_key_draft();
                     }
                     if self.recovery_response(&operation, &r)
                         || self.machine_response(&operation, &r)

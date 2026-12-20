@@ -313,6 +313,54 @@ fn discarding_only_the_later_edit_keeps_the_confirmed_key_on_the_next_save() {
 }
 
 #[test]
+fn confirming_history_keeps_the_save_queued_after_it_and_the_next_local_edit() {
+    use crate::Request;
+    use crate::app::reload_tests::{board, inspection, worker};
+    use crate::native::Job;
+
+    let ctx = egui::Context::default();
+    let mut app = brightness_key();
+    app.connected = true;
+    app.board = Some(board(7));
+    app.select(1, Some("b2".into()));
+    app.adopt_inspection(inspection(7, vec![]));
+    let (sent, received) = std::sync::mpsc::channel();
+    app.worker = worker(move |job| match job {
+        Job::Request(Request::Undo {}) => applied_event("undo"),
+        Job::Request(request @ Request::Edit { .. }) => {
+            sent.send(request.arguments()).unwrap();
+            applied_event("edit")
+        }
+        other => panic!("unexpected {other:?}"),
+    });
+    app.send(Request::Undo {});
+    app.draft.name = "Later name".into();
+    app.save();
+    app.draft.text = "Later text".into();
+    finish_job(&ctx, &mut app);
+    assert_eq!(app.draft.name, "Later name");
+    assert_eq!(app.draft.text, "Later text");
+    assert!(app.unsaved());
+    click(&ctx, &mut app, "Save");
+    finish_job(&ctx, &mut app);
+    assert!(!app.unsaved());
+    for text in ["Key", "Later text"] {
+        let request = received.try_recv().unwrap();
+        let changes = request["changes"].as_array().unwrap();
+        assert!(
+            changes
+                .iter()
+                .any(|c| c["field"] == "name" && c["value"] == "Later name")
+        );
+        assert!(
+            changes
+                .iter()
+                .any(|c| c["field"] == "appearance" && c["value"]["text"] == text)
+        );
+    }
+}
+
+#[test]
 fn global_permissions_need_a_fresh_overview_before_another_submission() {
     use crate::app::reload_tests::{event, worker};
     use crate::native::{Job, Reply};

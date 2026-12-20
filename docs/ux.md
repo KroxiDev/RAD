@@ -248,8 +248,10 @@ el estado del dispositivo y el acceso a Ajustes o la vuelta a las teclas.
   editor. Los parámetros de cada acción se comparan por separado. Si falla la
   lectura de la tecla, su nombre sigue visible y salir con cambios pendientes
   requiere confirmación. «Reintentar» recupera la lectura para seguir editando.
-  Al deshacer, rehacer o restaurar una copia, el editor reemplaza el borrador
-  de la tecla por los datos publicados cuando el runtime confirma la operación.
+  Al confirmar el runtime una operación de deshacer, rehacer o restaurar una
+  copia, el editor descarta el borrador que había al pedirla. Conserva las
+  ediciones posteriores de la misma tecla. Si al guardar cambió la revisión,
+  vuelve a leer la tecla y deja esos cambios pendientes de guardar.
 - **Borrar.** La papelera del panel o Supr borran la tecla seleccionada, o la
   carpeta a la que entra, sin confirmación. Supr solo actúa en la vista
   principal de la tecla, con las mismas restricciones que copiar y pegar.
