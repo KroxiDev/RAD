@@ -342,10 +342,11 @@ en la ficha de un plugin pide únicamente el registro de ese plugin. Un paquete
 conservado con diagnóstico `incompatible_plugin` carece de manifest registrado.
 El editor omite el acceso porque la petición devolvería `not_found`.
 
-Los detalles cargan `PluginManifest` solo por demanda explícita. Las declaraciones
-opcionales de recursos se muestran desde el enum canónico, como máximo cinco,
-con un aviso de que son informativas y no se imponen; no conceden permisos. El
-editor conserva esa metadata por plugin y versión seleccionada y la invalida
+«Información del plugin» muestra el origen registrado. Solo al pulsar
+«Recursos declarados» el editor solicita `PluginManifest`, si el paquete es
+compatible. El editor muestra hasta cinco recursos del enum canónico y aclara
+que son informativos y no conceden permisos. Conserva esa metadata por plugin
+y versión seleccionada y la invalida
 ante avisos de plugins o reconexión, sin sondeo.
 
 ## Registro reciente del runtime

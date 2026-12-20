@@ -1,5 +1,6 @@
 use super::{
     App,
+    clipboard::diagnostic,
     look::{Icon, Look},
     settings::layout,
     tr,
@@ -83,9 +84,7 @@ impl App {
             }
             Verification::Failed(details) => {
                 ui.label(tr(self.es, "Could not check for updates."));
-                ui.collapsing(tr(self.es, "View details"), |ui| {
-                    ui.label(details);
-                });
+                diagnostic(ui, self.es, &mut self.copied_key, "update-check", details);
             }
             Verification::Current => {
                 ui.label(tr(self.es, "No updates are available."));
@@ -163,9 +162,7 @@ impl App {
         match self.updates.installation() {
             Installation::Failed(details) => {
                 ui.label(tr(self.es, "Could not install the update."));
-                ui.collapsing(tr(self.es, "View details"), |ui| {
-                    ui.label(details);
-                });
+                diagnostic(ui, self.es, &mut self.copied_key, "update-install", details);
             }
             Installation::Cancelled => {
                 ui.label(tr(self.es, "Update cancelled."));
@@ -180,24 +177,13 @@ impl App {
         }
         if let Some(outcome) = self.updates.outcome() {
             match outcome {
-                Ok(Some(result)) => {
-                    ui.label(tr(
-                        self.es,
-                        if result.success {
-                            "RAD was updated."
-                        } else {
-                            "Could not install the update."
-                        },
-                    ));
-                    ui.collapsing(tr(self.es, "View details"), |ui| {
-                        ui.label(&result.details);
-                    });
+                Ok(Some(result)) if result.success => {
+                    ui.label(tr(self.es, "RAD was updated."));
                 }
-                Err(details) => {
+                Ok(Some(rad_update::coordinator::OperationResult { details, .. }))
+                | Err(details) => {
                     ui.label(tr(self.es, "Could not install the update."));
-                    ui.collapsing(tr(self.es, "View details"), |ui| {
-                        ui.label(details);
-                    });
+                    diagnostic(ui, self.es, &mut self.copied_key, "update-outcome", details);
                 }
                 Ok(None) => {}
             }

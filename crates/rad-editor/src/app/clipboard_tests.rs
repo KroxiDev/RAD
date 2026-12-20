@@ -192,7 +192,7 @@ fn a_deleted_source_reports_why_paste_failed_and_does_not_select_a_later_replace
     );
     pump_reply(&mut app, &ctx);
     assert_eq!(app.message, "The copied key no longer exists");
-    assert!(app.message_is_error);
+    assert!(matches!(app.message_kind, MessageKind::Error(_)));
     app.command(Job::Theme);
     pump_reply(&mut app, &ctx);
     assert_eq!(app.selected(), None);

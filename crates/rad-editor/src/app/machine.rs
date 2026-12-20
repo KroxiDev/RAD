@@ -135,11 +135,13 @@ impl App {
             _ => return,
         }
         if let Some(failure) = failure {
-            self.warn(tr(
-                self.es,
-                "Could not change whether RAD starts with the computer",
-            ));
-            self.message_code = failure.details;
+            self.warn_with_detail(
+                tr(
+                    self.es,
+                    "Could not change whether RAD starts with the computer",
+                ),
+                failure.details,
+            );
         }
     }
     pub(super) fn can_read_machine(&self) -> bool {

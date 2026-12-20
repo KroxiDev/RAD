@@ -355,6 +355,25 @@ impl App {
         };
         if self.command(job) {
             self.transfer_active = true;
+            self.say("");
+        }
+    }
+    pub(super) fn backup_field(&mut self, ui: &mut egui::Ui, look: &Look) -> Option<PathBuf> {
+        let hint = self
+            .exported_backup
+            .as_ref()
+            .and_then(|path| path.file_name()?.to_str())
+            .unwrap_or(tr(self.es, "/path/to/backup.rad"));
+        ui.add(
+            look.field(&mut self.backup_path, hint)
+                .margin(egui::vec2(10., 9.))
+                .desired_width(f32::INFINITY),
+        );
+        let entered = self.backup_path.trim();
+        if entered.is_empty() {
+            self.exported_backup.clone()
+        } else {
+            Some(PathBuf::from(entered))
         }
     }
     fn backup(&mut self, ui: &mut egui::Ui, look: &Look) {
@@ -399,11 +418,7 @@ impl App {
             self.es,
             "Enter a destination or choose a backup to restore.",
         )));
-        ui.add(
-            look.field(&mut self.backup_path, tr(self.es, "/path/to/backup.rad"))
-                .margin(egui::vec2(10., 9.))
-                .desired_width(f32::INFINITY),
-        );
+        let restore_path = self.backup_field(ui, look);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().interact_size.y = 36.;
             let has_path = !self.backup_path.trim().is_empty();
@@ -419,12 +434,13 @@ impl App {
             }
             if ui
                 .add_enabled(
-                    !self.transfer_active && has_path,
+                    !self.transfer_active && restore_path.is_some(),
                     egui::Button::new(tr(self.es, "Restore from this file…")),
                 )
                 .clicked()
+                && let Some(path) = restore_path
                 && self.command(Job::Transfer {
-                    path: PathBuf::from(self.backup_path.trim()),
+                    path,
                     kind: TransferKind::Restore,
                 })
             {
@@ -556,8 +572,9 @@ mod tests {
     fn click(app: &mut App, label: &str) {
         click_in(&egui::Context::default(), app, label);
     }
-    fn click_in(ctx: &egui::Context, app: &mut App, label: &str) {
+    fn click_in(ctx: &egui::Context, app: &mut App, label: &str) -> Vec<String> {
         let look = Look::new(&Default::default());
+        let mut copied = Vec::new();
         let mut time = ctx.input(|input| input.time) + 1.;
         let mut render = |events| {
             time += 0.016;
@@ -566,12 +583,20 @@ mod tests {
                 time: Some(time),
                 ..Default::default()
             };
-            ctx.run_ui(input, |ui| app.settings_screen(ui, &look))
+            let output = ctx.run_ui(input, |ui| app.settings_screen(ui, &look));
+            for command in &output.platform_output.commands {
+                if let egui::OutputCommand::CopyText(text) = command {
+                    copied.push(text.clone());
+                }
+            }
+            output
         };
+        render(vec![]);
         let view = render(vec![]);
         let pos = view
             .shapes
             .iter()
+            .rev()
             .find_map(|shape| {
                 if let egui::Shape::Text(text) = &shape.shape
                     && text.galley.job.text == label
@@ -592,6 +617,42 @@ mod tests {
                 },
             ]);
         }
+        copied
+    }
+
+    #[test]
+    fn plugin_diagnostics_copy_only_the_failure_on_request() {
+        let mut app = app_with_logs();
+        let ctx = egui::Context::default();
+        app.open_settings(Section::Plugins);
+        app.copied_key = Some("b2".into());
+        assert!(click_in(&ctx, &mut app, "First").is_empty());
+        assert!(click_in(&ctx, &mut app, "View log").is_empty());
+        finish_job(&mut app);
+        assert!(click_in(&ctx, &mut app, "View details").is_empty());
+        assert_eq!(app.copied_key.as_deref(), Some("b2"));
+        let copied = click_in(&ctx, &mut app, "Copy diagnostic");
+        assert_eq!(copied.len(), 1);
+        for detail in [
+            "org.test.one",
+            "1.1.0",
+            "1.0.0",
+            "failed",
+            "unsupported_version",
+        ] {
+            assert!(copied[0].contains(detail), "{copied:?}");
+        }
+        assert!(!copied[0].contains("first log"));
+        assert!(app.copied_key.is_none());
+        app.escape_settings();
+        click_in(&ctx, &mut app, "Second");
+        let labels = texts(&mut app, Section::Plugins);
+        for hidden in ["View details", "Maintenance", "org.test.two"] {
+            assert!(
+                !labels.iter().any(|label| label.contains(hidden)),
+                "{labels:?}"
+            );
+        }
     }
 
     #[test]
@@ -609,7 +670,7 @@ mod tests {
                     assert!(texts(&mut app, Section::Plugins).contains(&first_log));
                 }
                 if action != "Update" {
-                    click_in(&ctx, &mut app, "View details");
+                    click_in(&ctx, &mut app, "Maintenance");
                 }
                 click_in(&ctx, &mut app, action);
                 finish_job(&mut app);
@@ -686,7 +747,7 @@ mod tests {
                 !left,
                 "{labels:?}"
             );
-            assert_eq!(app.message_code.is_empty(), left);
+            assert_eq!(labels.iter().any(|label| label == "View details"), !left);
         }
     }
 
@@ -919,6 +980,93 @@ mod tests {
         app.leave_settings();
         assert_eq!(app.draft.text, "Editing");
     }
+    #[test]
+    fn copy_and_restore_use_the_completed_export_without_exposing_its_path() {
+        use crate::app::reload_tests::{event, worker};
+        use crate::native::Reply;
+        const FILE: &str = "/synthetic/RAD Backups/finished-2.rad";
+        for automatic in [true, false] {
+            let mut app = app();
+            let ctx = egui::Context::default();
+            let (sent, received) = std::sync::mpsc::channel();
+            let mut finished = false;
+            app.worker = worker(move |job| {
+                if finished && matches!(job, Job::ExportBackup) {
+                    let mut failed = event(Err(crate::session::Error::protocol()));
+                    failed.transfer_job = true;
+                    return failed;
+                }
+                let kind = match job {
+                    Job::ExportBackup if automatic => TransferKind::Export,
+                    Job::Transfer {
+                        kind: TransferKind::Export,
+                        ..
+                    } if !automatic => TransferKind::Export,
+                    Job::Transfer {
+                        kind: TransferKind::Restore,
+                        path,
+                    } => {
+                        sent.send(path).unwrap();
+                        TransferKind::Restore
+                    }
+                    _ => panic!("unexpected transfer"),
+                };
+                finished = true;
+                event(Ok(Reply::TransferFinished {
+                    image_token: None,
+                    path: (kind == TransferKind::Export).then(|| FILE.into()),
+                    kind,
+                    data: json!({"transfer_id":"preview"}),
+                }))
+            });
+            app.open_settings(Section::Backup);
+            app.backup_path = "/synthetic/requested.rad".into();
+            let action = if automatic {
+                "Export Backup"
+            } else {
+                "Export to this file"
+            };
+            assert!(click_in(&ctx, &mut app, action).is_empty());
+            finish_job(&mut app);
+            let labels = texts(&mut app, Section::Backup);
+            assert!(
+                labels.iter().any(|label| label == "Export finished"),
+                "{labels:?}"
+            );
+            assert!(
+                !labels
+                    .iter()
+                    .any(|label| label.contains("/synthetic/") || label == "View details"),
+                "{labels:?}"
+            );
+            assert_eq!(click_in(&ctx, &mut app, "Copy path"), [FILE]);
+            app.backup_path = "/synthetic/another.rad".into();
+            assert_eq!(click_in(&ctx, &mut app, "Copy path"), [FILE]);
+            app.backup_path.clear();
+            click_in(&ctx, &mut app, "Export Backup");
+            finish_job(&mut app);
+            let labels = texts(&mut app, Section::Backup);
+            assert!(
+                labels.iter().any(|label| label == "View details"),
+                "{labels:?}"
+            );
+            assert!(
+                !labels
+                    .iter()
+                    .any(|label| label == "Copy path" || label == "Export finished"),
+                "{labels:?}"
+            );
+            click_in(&ctx, &mut app, "Restore from this file…");
+            finish_job(&mut app);
+            assert_eq!(received.try_recv().unwrap(), PathBuf::from(FILE));
+            assert!(
+                texts(&mut app, Section::Backup)
+                    .iter()
+                    .any(|label| label == "Confirm replace all")
+            );
+        }
+    }
+
     #[test]
     fn one_click_export_is_explicit_and_blocks_duplicates_and_unsaved_drafts() {
         let mut app = app();

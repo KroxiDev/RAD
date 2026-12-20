@@ -1,6 +1,7 @@
 use super::*;
 struct Frame {
     texts: Vec<(String, egui::Rect)>,
+    copied: Vec<String>,
 }
 fn click(pos: egui::Pos2) -> Vec<egui::Event> {
     vec![
@@ -45,11 +46,23 @@ fn panel_frame(
             ..Default::default()
         },
         |ui| {
-            panel.show(ui, worker, true, false);
+            panel.show(ui, worker, true, false, &mut None);
             ui.button("Outside").clicked();
         },
     );
     Frame {
+        copied: output
+            .platform_output
+            .commands
+            .into_iter()
+            .filter_map(|command| {
+                if let egui::OutputCommand::CopyText(text) = command {
+                    Some(text)
+                } else {
+                    None
+                }
+            })
+            .collect(),
         texts: output
             .shapes
             .into_iter()
@@ -65,6 +78,26 @@ fn panel_frame(
             })
             .collect(),
     }
+}
+#[test]
+fn credential_diagnostic_copies_the_code_without_the_draft() {
+    let mut panel = Panel::default();
+    panel.bind("fixture", "p:authenticate", &["password".into()]);
+    let field = panel.fields.get_mut("password").unwrap();
+    field.requested = true;
+    field.draft.0.push_str("synthetic-panel");
+    field.error = Some(crate::session::Error::protocol());
+    let mut worker = CredentialWorker::spawn(|_| panic!("no credential operation requested"));
+    let ctx = egui::Context::default();
+    ctx.global_style_mut(|style| style.animation_time = 0.);
+    let mut frame = |events| panel_frame(&ctx, &mut panel, &mut worker, events);
+    let failed = frame(vec![]);
+    assert!(failed.copied.is_empty());
+    let expanded = frame(click(at(&failed, "View details")));
+    assert!(expanded.copied.is_empty());
+    let visible = frame(vec![]);
+    let action = frame(click(at(&visible, "Copy diagnostic")));
+    assert_eq!(action.copied, ["invalid_request"]);
 }
 #[test]
 fn panel_confirms_only_ack_and_discards_unsubmitted_drafts_on_context_change() {

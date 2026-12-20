@@ -142,9 +142,13 @@ impl App {
                     "Could not change whether RAD starts with the computer",
                 ),
             );
-            ui.collapsing(tr(self.es, "View details"), |ui| {
-                ui.label(&warning.details);
-            });
+            super::clipboard::diagnostic(
+                ui,
+                self.es,
+                &mut self.copied_key,
+                "autostart",
+                &warning.details,
+            );
             if ui.button(tr(self.es, "Dismiss")).clicked() {
                 self.service.warning = None;
             }

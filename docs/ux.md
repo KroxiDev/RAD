@@ -21,7 +21,10 @@ detalle.
   controla los permisos globales. «Ver registro» abre el registro de RAD en
   Aplicación y el de cada plugin compatible en su ficha. La versión actual se muestra
   directamente en Actualizaciones.
-  Cada error tiene «Ver detalles».
+  «Ver detalles» se reserva para errores con diagnóstico. «Copiar diagnóstico»
+  copia el detalle mostrado solo al pulsarlo, sin incluir contraseñas, datos
+  de formularios ni registros. Los formularios sin fallos y las operaciones
+  satisfactorias, incluidas «Probar» y las actualizaciones, omiten estos controles.
 - **S3 · Mensajes llanos con una acción.** Cada error dice qué pasó y ofrece qué
   hacer; siempre hay una salida.
 - **S4 · El sistema decide lo que puede decidir solo.** Conserva los IDs al restaurar
@@ -71,7 +74,7 @@ Referencia en español; el catálogo inglés usa sus equivalentes.
 | Carpeta de datos insegura | «RAD no puede usar su carpeta de datos» | Ver detalles |
 | El runtime no arranca | «RAD no pudo arrancar» | Reintentar · Ver detalles |
 | Tope de reinicios alcanzado | «RAD se detuvo por un error» | Reintentar · Ver detalles |
-| Instalar un plugin | Qué se instala y de dónde, con «Instala solo plugins de fuentes en las que confíes» | Instalar · Ver detalles |
+| Instalar un plugin | Qué se instala y de dónde, con «Instala solo plugins de fuentes en las que confíes» | Instalar |
 | Actualización desde otro origen | Ambos orígenes, en lenguaje llano | Confirmar |
 
 ## Distribución del editor
@@ -111,15 +114,18 @@ el estado del dispositivo y el acceso a Ajustes o la vuelta a las teclas.
   guarda con un clic la configuración publicada en `~/RAD Backups`, fuera de los
   datos de RAD, con un nombre nuevo sin sobrescribir otras copias. No exporta al
   abrir la sección. Ambas opciones de exportación piden guardar los borradores
-  antes de iniciar. La exportación usa el worker cliente, muestra la ubicación bajo
-  «Ver detalles» al terminar y la deja seleccionada para la restauración manual.
+  antes de iniciar. Al terminar, el editor deja la copia seleccionada para la
+  restauración manual y muestra solo el nombre del archivo. «Copiar ruta» en el
+  aviso de éxito copia la ruta del archivo guardado aunque se escriba otro destino.
   La copia excluye las contraseñas y los ejecutables de plugins.
 - **Restaurar.** Se confirma en Copias y se puede deshacer. Al pasar a otra
   sección de Ajustes con una restauración pendiente, se ofrece volver a
   revisarla o cancelarla.
-- **Plugins.** Los oficiales se instalan desde una lista, con un botón; uno de
-  terceros, pegando su enlace de GitHub. Actualizar usa el origen registrado. Mientras
-  un plugin funcione, no se muestran mensajes.
+- **Plugins.** Los oficiales se instalan desde una lista, con un botón. Para
+  instalar uno de terceros se pega su enlace de GitHub. Actualizar usa el origen
+  registrado. «Información del plugin» muestra el origen y permite consultar los
+  recursos declarados. «Mantenimiento» agrupa «Reinstalar» y «Volver a anterior»
+  cuando están disponibles. Mientras un plugin funcione, no se muestran mensajes.
 - **Registros.** Solo al pulsar «Ver registro» se solicitan los mensajes recientes.
   El editor indica si no hay mensajes y cuántos descartó RAD, si corresponde.
   Al salir de la sección, cerrar la ficha o perder la conexión, el editor oculta
