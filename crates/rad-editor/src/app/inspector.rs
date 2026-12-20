@@ -322,7 +322,9 @@ impl App {
                 }
                 let draft = &self.draft;
                 published.states != draft.state_faces()
-                    || published.name != draft.name
+                    || self
+                        .save_baselines(&published)
+                        .any(|before| before.name != draft.name)
                     || published.text != draft.text
                     || published.image != draft.image
                     || published.style != draft.style

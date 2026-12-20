@@ -637,6 +637,26 @@ impl App {
     fn selected(&self) -> Option<String> {
         self.control.selected().map(str::to_owned)
     }
+    fn save_baselines<'a>(&'a self, published: &'a Draft) -> impl Iterator<Item = &'a Draft> {
+        let current = |(selection, sent): &'a (u64, Draft)| {
+            (*selection == self.selection && sent.id == self.draft.id).then_some(sent)
+        };
+        let confirmed = self
+            .saved_draft
+            .as_ref()
+            .and_then(current)
+            .unwrap_or(published);
+        let uncertain = self
+            .saves
+            .values()
+            .chain(&self.unknown_saves)
+            .filter_map(current);
+        std::iter::once(confirmed).chain(uncertain)
+    }
+    fn clear_save_results(&mut self) {
+        self.saved_draft = None;
+        self.unknown_saves.clear();
+    }
     /// Runs the selected key now, through the same admission as a physical press.
     fn try_selected(&mut self) {
         if self.unsaved() || self.editing_action() || self.key_form_open() || self.icon_library.open

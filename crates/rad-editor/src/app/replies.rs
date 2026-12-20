@@ -296,6 +296,7 @@ impl App {
                             });
                         }
                         self.ahead.follow(&board);
+                        let board_only = r.inspection.is_none();
                         let fresh = r.inspection.filter(|inspection| {
                             self.ahead.keep_inspection(&board, inspection);
                             crate::session::coherent(&board, inspection)
@@ -310,6 +311,8 @@ impl App {
                         {
                             self.inspection = None;
                             self.inspect_needed = self.selected().is_some();
+                        } else if board_only && self.inspection.is_some() {
+                            self.clear_save_results();
                         }
                         self.board = Some(board);
                         if changed_folder {
@@ -414,8 +417,6 @@ impl App {
                         && matches!(operation.as_str(), "undo" | "redo" | "restore_commit")
                     {
                         self.reset_key_draft();
-                        self.saved_draft = None;
-                        self.unknown_saves.clear();
                     }
                     if self.recovery_response(&operation, &r)
                         || self.machine_response(&operation, &r)

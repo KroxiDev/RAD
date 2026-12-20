@@ -240,6 +240,8 @@ el estado del dispositivo y el acceso a Ajustes o la vuelta a las teclas.
   cuya primera lectura todavía no llegó.
   Una actualización de otra parte de la configuración conserva el borrador de la
   tecla seleccionada y actualiza sus campos intactos contra la nueva lectura.
+  Si se edita el nombre mientras se guarda, el editor protege la nueva edición
+  aunque coincida con el nombre anterior.
   Los campos editados localmente se conservan aunque también cambien fuera del
   editor. Los parámetros de cada acción se comparan por separado. Si falla la
   lectura de la tecla, su nombre sigue visible y salir con cambios pendientes

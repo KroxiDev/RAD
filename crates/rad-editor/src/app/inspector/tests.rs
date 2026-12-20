@@ -194,11 +194,11 @@ fn a_queued_folder_move_waits_for_a_new_board_after_an_unknown_result() {
     assert_eq!(received.try_iter().count(), 1, "no replay");
 }
 
-fn permissions_applied() -> crate::native::Event {
+fn applied_event(operation: &str) -> crate::native::Event {
     use crate::app::reload_tests::event;
     use crate::native::Reply;
     event(Ok(Reply::Response {
-        operation: "set_permissions".into(),
+        operation: operation.into(),
         response: rad_api::Response {
             v: 1,
             id: None,
@@ -211,6 +211,55 @@ fn permissions_applied() -> crate::native::Event {
             }),
         },
     }))
+}
+
+#[test]
+fn restoring_the_original_name_after_save_still_requires_confirming_discard() {
+    use crate::app::reload_tests::{board, event, inspection, worker};
+    use crate::native::{Job, Reply};
+    use crate::session::{Error, Refresh};
+
+    for unknown in [false, true] {
+        let ctx = egui::Context::default();
+        let mut app = brightness_key();
+        app.connected = true;
+        app.board = Some(board(7));
+        app.select(1, Some("b2".into()));
+        app.adopt_inspection(inspection(7, vec![]));
+        app.worker = worker(move |job| match job {
+            Job::Request(crate::Request::Edit { .. }) if unknown => event(Err(Error {
+                code: "io_error".into(),
+                unknown: true,
+                ..Error::protocol()
+            })),
+            Job::Request(crate::Request::Edit { .. }) => applied_event("edit"),
+            Job::Refresh { board: true, .. } => {
+                let mut published = board(8);
+                published.buttons[0].entity["fields"]["name"] = json!("Sent");
+                event(Ok(Reply::Refresh(Refresh {
+                    status: Value::Null,
+                    board: Some(published),
+                    inspection: None,
+                })))
+            }
+            other => panic!("unexpected {other:?}"),
+        });
+        app.draft.name = "Sent".into();
+        app.save();
+        app.draft.name = "Key".into();
+        assert!(app.unsaved(), "a later edit must survive while saving");
+        finish_job(&ctx, &mut app);
+        assert!(app.unsaved(), "the reply precedes the new inspection");
+        app.pump_reads();
+        finish_job(&ctx, &mut app);
+        assert!(app.inspection.is_none());
+        app.leave_inspector();
+        assert_eq!(app.selected().as_deref(), Some("b2"));
+        assert_eq!(app.draft.name, "Key");
+        click(&ctx, &mut app, "Discard");
+        assert!(app.selected().is_none());
+        assert!(!app.unsaved());
+    }
 }
 
 #[test]
@@ -232,7 +281,7 @@ fn global_permissions_need_a_fresh_overview_before_another_submission() {
         app.worker = worker(move |job| match job {
             Job::Request(crate::Request::SetPermissions { target, .. }) if target == "global" => {
                 if confirmed {
-                    permissions_applied()
+                    applied_event("set_permissions")
                 } else {
                     let mut lost = event(Err(Error {
                         code: "runtime_unavailable".into(),
@@ -298,7 +347,7 @@ fn unapplied_permissions_survive_other_edits_but_do_not_use_key_save() {
         let applied = target == "b2";
         sent.send((target, json!(value))).unwrap();
         if applied {
-            permissions_applied()
+            applied_event("set_permissions")
         } else {
             event(Err(crate::session::Error {
                 code: "busy".into(),

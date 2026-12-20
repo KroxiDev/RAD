@@ -563,6 +563,8 @@ pub(super) fn color_row(
 }
 impl App {
     pub(super) fn abandon_appearance(&mut self) {
+        self.saves.clear();
+        self.clear_save_results();
         self.discard_imports();
         self.image_target = None;
         self.appearance_retry = None;
@@ -663,19 +665,11 @@ impl App {
                 && old.appearance == view.appearance
                 && old.actions == view.actions
         }) {
+            self.clear_save_results();
             self.appearance_retry = None;
             return;
         }
         let mut fresh = super::Draft::load(&view);
-        let saved = self
-            .saved_draft
-            .take()
-            .filter(|(selection, draft)| *selection == self.selection && draft.id == fresh.id);
-        let unknown: Vec<_> = std::mem::take(&mut self.unknown_saves)
-            .into_iter()
-            .filter(|(selection, draft)| *selection == self.selection && draft.id == fresh.id)
-            .map(|(_, draft)| draft)
-            .collect();
         let same_key = fresh.id == self.draft.id;
         let same_visual = same_key && fresh.visual_type == self.draft.visual_type;
         if !same_visual {
@@ -693,27 +687,21 @@ impl App {
         let retry = self.appearance_retry.take();
         if same_key && let Some(source) = retry.as_ref().or(self.draft.source.as_ref()) {
             let published = super::Draft::load(source);
-            let before = saved.as_ref().map_or(&published, |(_, sent)| sent);
-            if self.draft.name != before.name
-                || unknown.iter().any(|sent| sent.name != self.draft.name)
-            {
-                fresh.name.clone_from(&self.draft.name);
-            }
-            if same_visual {
-                let baseline = if before.visual_type == fresh.visual_type {
-                    before
-                } else {
-                    &published
-                };
-                fresh.retain_appearance_edits(baseline, &self.draft);
-                for sent in unknown
-                    .iter()
-                    .filter(|sent| sent.visual_type == self.draft.visual_type)
-                {
-                    fresh.retain_appearance_edits(sent, &self.draft);
+            for before in self.save_baselines(&published) {
+                if self.draft.name != before.name {
+                    fresh.name.clone_from(&self.draft.name);
+                }
+                if same_visual {
+                    let baseline = if before.visual_type == fresh.visual_type {
+                        before
+                    } else {
+                        &published
+                    };
+                    fresh.retain_appearance_edits(baseline, &self.draft);
                 }
             }
         }
+        self.clear_save_results();
         if retry.is_some() {
             if same_visual {
                 self.warn(tr(
