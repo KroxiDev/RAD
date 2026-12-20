@@ -111,7 +111,7 @@ impl App {
                     if let Some(id) = self.selected_copyable() {
                         ctx.copy_text(format!("rad-key:{id}"));
                         self.copied_key = Some(id);
-                        self.say(tr(self.es, "Key copied"));
+                        self.confirm(tr(self.es, "Key copied"));
                     }
                 }
                 egui::Event::Paste(text) => self.paste_key(&text),

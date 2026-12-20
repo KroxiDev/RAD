@@ -360,6 +360,7 @@ fn visual_type<'a>(board: &'a Board, id: &str) -> Option<&'a Value> {
 use crate::texts::tr;
 enum MessageKind {
     Info,
+    Confirmation { expires_at: Option<f64> },
     Error(String),
     Exported,
 }
@@ -625,6 +626,10 @@ impl App {
         self.message = text.into();
         self.message_kind = MessageKind::Info;
     }
+    fn confirm(&mut self, text: impl Into<String>) {
+        self.message = text.into();
+        self.message_kind = MessageKind::Confirmation { expires_at: None };
+    }
     fn warn(&mut self, text: impl Into<String>) {
         self.warn_with_detail(text, String::new());
     }
@@ -642,7 +647,7 @@ impl App {
         use rad_api::ExecutionState;
         let (message, state) = match result.state {
             ExecutionState::Running => return self.say(tr(self.es, "Running…")),
-            ExecutionState::Succeeded => return self.say(tr(self.es, "Done")),
+            ExecutionState::Succeeded => return self.confirm(tr(self.es, "Done")),
             ExecutionState::Failed => (tr(self.es, "Failed"), "failed"),
             ExecutionState::TimedOut => (tr(self.es, "The action timed out"), "timed_out"),
         };
