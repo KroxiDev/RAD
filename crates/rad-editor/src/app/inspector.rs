@@ -3,7 +3,7 @@ mod move_folder;
 mod steps;
 
 use super::{
-    App, Draft, Drag,
+    App, Draft, Drag, PendingSave,
     look::{Icon, Look, icon_button, paint_icon, single_line},
     string, tr,
 };
@@ -23,6 +23,21 @@ pub(super) struct PendingHistory {
     pub(super) key: (u64, Draft),
     action: Option<(ActionSource, ActionFields)>,
     image_generation: u64,
+}
+
+#[derive(Default)]
+struct KeyChanges {
+    name: bool,
+    indicator: bool,
+    appearance_or_actions: bool,
+}
+impl KeyChanges {
+    fn any(&self) -> bool {
+        self.name || self.indicator || self.appearance_or_actions
+    }
+    fn can_switch_visual(&self) -> bool {
+        !self.indicator && !self.appearance_or_actions
+    }
 }
 
 impl KeyPanel {
@@ -111,6 +126,7 @@ impl App {
             && !self.key_panel.leave.asking(true)
             && !self.key_form_open()
             && !self.plugins.form_loading
+            && self.pending_indicator.is_none()
             && !self.app_picker.open()
             && !self.icon_library.open
             && !self.icon_library.pending()
@@ -244,6 +260,10 @@ impl App {
     }
 
     fn empty_key(&mut self, ui: &mut egui::Ui, look: &Look, position: usize) {
+        if self.pending_indicator.is_some() {
+            self.indicator_progress(ui, look);
+            return;
+        }
         if self.pending_application_row(ui, look) {
             return;
         }
@@ -305,9 +325,7 @@ impl App {
             });
     }
     pub(super) fn unsaved(&self) -> bool {
-        (self.selected_slot.is_some()
-            && self.control.selected().is_none()
-            && !self.new_name.is_empty())
+        self.has_new_name()
             || matches!(
                 self.key_panel.page,
                 Page::Action {
@@ -315,7 +333,7 @@ impl App {
                     ..
                 }
             )
-            || self.key_changes()
+            || self.key_changes().any()
     }
     fn draft_baseline(&self) -> Option<&crate::session::Inspection> {
         self.inspection.as_ref().or_else(|| {
@@ -330,13 +348,20 @@ impl App {
             .as_ref()
             .filter(|view| view.button["id"] == self.draft.id && !self.moving_selected())
     }
-    fn key_changes(&self) -> bool {
-        self.icon_library.dirty_for(&self.draft.id)
-            || self.draft_baseline().is_some_and(|published| {
-                let published = Draft::load(published);
-                self.save_baselines(&published)
-                    .any(|(name, before)| self.draft.differs_from(name, before))
-            })
+    fn key_changes(&self) -> KeyChanges {
+        let mut changes = KeyChanges {
+            appearance_or_actions: self.icon_library.dirty_for(&self.draft.id),
+            ..Default::default()
+        };
+        if let Some(source) = self.draft_baseline() {
+            let published = Draft::load(source);
+            for (name, before) in self.save_baselines(&published) {
+                changes.name |= self.draft.name != name;
+                changes.indicator |= self.draft.visual_parameters != before.visual_parameters;
+                changes.appearance_or_actions |= self.draft.appearance_or_actions_changed(before);
+            }
+        }
+        changes
     }
     pub(super) fn save(&mut self) {
         let Some(view) = self.editable_inspection() else {
@@ -395,12 +420,14 @@ impl App {
             launchers: &launchers,
             brightness: &brightness,
         });
+        let dirty = self.key_changes();
         if let crate::Request::Edit {
             changes,
             expected_revision,
         } = &mut request
         {
-            if self.draft.state.is_some()
+            if dirty.indicator
+                || self.draft.state.is_some()
                 || self.icon_library.dirty_for(&self.draft.id)
                 || !self.pending_history.is_empty()
                 || self.history_base.is_some()
@@ -409,6 +436,25 @@ impl App {
                     return;
                 };
                 *expected_revision = Some(revision.to_owned());
+            }
+            if dirty.indicator {
+                let parameters = self.draft.visual_parameters.as_ref();
+                let Some(entry) = self
+                    .indicator_entry()
+                    .filter(|entry| entry.indicator_form(parameters).is_some())
+                else {
+                    return self.warn(tr(self.es, "Incompatible plugin — configuration preserved"));
+                };
+                if !dirty.name && !dirty.appearance_or_actions {
+                    changes.clear();
+                }
+                changes.push(rad_api::Change::Set {
+                    id: self.draft.id.clone(),
+                    edit: rad_api::FieldEdit::Visual(rad_api::VisualSource {
+                        type_key: entry.type_key.clone(),
+                        parameters: self.draft.visual_parameters.clone(),
+                    }),
+                });
             }
             for change in changes {
                 if let rad_api::Change::Set {
@@ -443,8 +489,13 @@ impl App {
                 }
             }
         } else if let Some(ticket) = self.queue_edit(request) {
-            self.saves
-                .insert(ticket, (self.selection, self.draft.snapshot()));
+            self.saves.insert(
+                ticket,
+                PendingSave {
+                    key: (self.selection, self.draft.snapshot()),
+                    indicator: dirty.indicator,
+                },
+            );
         }
     }
     fn key_editor(&mut self, ui: &mut egui::Ui, look: &Look, id: &str) {
@@ -569,8 +620,23 @@ impl App {
         } else {
             (ui.available_width() * 0.26).clamp(86., 100.)
         };
-        self.key_appearance(ui, look, id, side);
+        let indicator = self.key_appearance(ui, look, id, side);
         ui.separator();
+        if indicator && actions.is_empty() {
+            if labeled_button(
+                ui,
+                Icon::Phosphor("plus"),
+                tr(self.es, "Add action"),
+                look.accent,
+                false,
+                0.,
+            )
+            .clicked()
+            {
+                self.open_action_picker();
+            }
+            return;
+        }
         let nav = actions.iter().any(|a| {
             matches!(
                 a["fields"]["type"].as_str(),
@@ -640,7 +706,7 @@ impl App {
     }
 
     fn key_footer(&mut self, ui: &mut egui::Ui, look: &Look, actions: &[Value], height: f32) {
-        let dirty = self.key_changes();
+        let dirty = self.key_changes().any();
         let kind = actions.first().and_then(|a| a["fields"]["type"].as_str());
         let top = ui.next_widget_position();
         ui.painter().hline(
@@ -753,7 +819,7 @@ impl App {
         let current = self.draft.snapshot();
         self.rebase_pending_history(&previous, &published);
         self.draft = current.edits_after(&previous, &published);
-        for (selection, sent) in self.saves.values_mut() {
+        for (selection, sent) in self.saves.values_mut().map(|save| &mut save.key) {
             if *selection == self.selection && sent.id == current.id {
                 self.draft = current.edits_after(sent, &self.draft);
                 *sent = sent.edits_after(&previous, &published);

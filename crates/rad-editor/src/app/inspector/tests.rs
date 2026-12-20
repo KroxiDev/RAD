@@ -263,6 +263,57 @@ fn restoring_the_original_name_after_save_still_requires_confirming_discard() {
 }
 
 #[test]
+fn reverting_an_indicator_choice_during_undo_still_requires_confirming_discard() {
+    use crate::app::reload_tests::{board, event, inspection, worker};
+    use crate::native::{Job, Reply};
+    use crate::session::Refresh;
+
+    let ctx = egui::Context::default();
+    let mut app = brightness_key();
+    app.connected = true;
+    let indicator = |revision, values: Value| {
+        let mut board = board(revision);
+        board.buttons[0].appearance["visual_type"] = json!("org.rad.metrics#cpu");
+        let mut view = inspection(revision, vec![]);
+        view.appearance = board.buttons[0].appearance.clone();
+        view.appearance["visual_parameters"] = json!({"schema_version":1,"values":values});
+        (board, view)
+    };
+    let (initial, view) = indicator(7, json!({}));
+    app.board = Some(initial);
+    app.select(1, Some("b2".into()));
+    app.adopt_inspection(view);
+    app.worker = worker(move |job| match job {
+        Job::Request(crate::Request::Undo {}) => applied_event("undo"),
+        Job::Refresh { board: true, .. } => {
+            let (board, view) = indicator(8, json!({"style":"bar","label":"hidden"}));
+            event(Ok(Reply::Refresh(Refresh {
+                status: Value::Null,
+                board: Some(board),
+                inspection: Some(view),
+            })))
+        }
+        other => panic!("unexpected {other:?}"),
+    });
+    let original = app.draft.visual_parameters.clone();
+    app.draft.visual_parameters =
+        serde_json::from_value(json!({"schema_version":1,"values":{"style":"bar"}})).unwrap();
+    app.send(crate::Request::Undo {});
+    app.draft.visual_parameters = original;
+    assert!(app.unsaved());
+    finish_job(&ctx, &mut app);
+    assert!(!app.can_leave_key());
+    click(&ctx, &mut app, "Keep editing");
+    app.pump_reads();
+    finish_job(&ctx, &mut app);
+    assert_eq!(
+        serde_json::to_value(&app.draft.visual_parameters).unwrap()["values"],
+        json!({"label":"hidden"})
+    );
+    assert!(app.unsaved());
+}
+
+#[test]
 fn discarding_only_the_later_edit_keeps_the_confirmed_key_on_the_next_save() {
     use crate::app::reload_tests::{board, inspection, worker};
     use crate::native::Job;

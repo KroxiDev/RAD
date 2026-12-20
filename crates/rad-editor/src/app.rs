@@ -46,6 +46,15 @@ const DEFAULT_WAIT_MS: u64 = 1000;
 
 const LOADING_DELAY: std::time::Duration = std::time::Duration::from_millis(400);
 
+enum PendingIndicator {
+    LoadingForm(String),
+    Creating(crate::plugins::IndicatorSlot),
+    AwaitingBoard {
+        slot: crate::plugins::IndicatorSlot,
+        button: String,
+    },
+}
+
 #[derive(Clone)]
 enum NewAction {
     OpenApp,
@@ -66,10 +75,15 @@ enum FolderMove {
     Submitted,
     Checking,
 }
+struct PendingSave {
+    key: (u64, Draft),
+    indicator: bool,
+}
 #[derive(Clone, Default)]
 struct Draft {
     source: Option<Inspection>,
     visual_type: Option<String>,
+    visual_parameters: Option<rad_api::PluginParameters>,
     state: Option<String>,
     state_initialized: bool,
     states: std::collections::BTreeMap<String, rad_api::StateFace>,
@@ -127,9 +141,8 @@ impl Draft {
             self.style
         }
     }
-    fn differs_from(&self, name: &str, before: &Self) -> bool {
-        self.name != name
-            || self.state_faces() != before.states
+    fn appearance_or_actions_changed(&self, before: &Self) -> bool {
+        self.state_faces() != before.states
             || (self.state.is_none()
                 && (self.text != before.text
                     || self.image != before.image
@@ -187,6 +200,23 @@ impl Draft {
         self.state = Some(id);
     }
     fn retain_appearance_edits(&mut self, before: &Self, edited: &Self) {
+        if let (Some(fresh), Some(previous), Some(local)) = (
+            &mut self.visual_parameters,
+            &before.visual_parameters,
+            &edited.visual_parameters,
+        ) && fresh.schema_version == previous.schema_version
+            && fresh.schema_version == local.schema_version
+        {
+            for key in previous.values.keys().chain(local.values.keys()) {
+                if previous.values.get(key) != local.values.get(key) {
+                    if let Some(value) = local.values.get(key) {
+                        fresh.values.insert(key.clone(), value.clone());
+                    } else {
+                        fresh.values.remove(key);
+                    }
+                }
+            }
+        }
         let published_image = self.published_image.clone();
         if let Some(state) = &edited.state {
             let local = edited.state_faces();
@@ -269,6 +299,7 @@ impl Draft {
         Self {
             source: Some(v.clone()),
             visual_type: v.appearance["visual_type"].as_str().map(str::to_owned),
+            visual_parameters: v.visual_parameters(),
             state: None,
             state_initialized: false,
             states: text_style::states(&v.appearance["states"]),
@@ -351,6 +382,7 @@ pub struct App {
     notices: Option<crate::notices::Notices>,
     overview_due: bool,
     resolving_unknown: bool,
+    board_after_creation: bool,
     reconnect_needed: bool,
     started: Instant,
     connected: bool,
@@ -363,7 +395,7 @@ pub struct App {
     draft: Draft,
     save_ticket: u64,
     permission_save: settings::automation::PermissionSave,
-    saves: std::collections::BTreeMap<u64, (u64, Draft)>,
+    saves: std::collections::BTreeMap<u64, PendingSave>,
     pending_history: std::collections::BTreeMap<u64, inspector::PendingHistory>,
     history_base: Option<Draft>,
     saved_draft: Option<(u64, Draft)>,
@@ -411,6 +443,7 @@ pub struct App {
     app_picker: launcher::ApplicationPicker,
     /// Action dropped on an empty key: added once the new key is published.
     pending_action: Option<(usize, NewAction)>,
+    pending_indicator: Option<PendingIndicator>,
     copied_key: Option<String>,
     pending_paste: Option<clipboard::PendingPaste>,
     /// Key that was just sent an application, and that application's desktop entry: the
@@ -488,6 +521,7 @@ impl App {
             notices: None,
             overview_due: false,
             resolving_unknown: false,
+            board_after_creation: false,
             reconnect_needed: false,
             started: Instant::now(),
             connected: false,
@@ -547,6 +581,7 @@ impl App {
             catalog_read: None,
             app_picker: Default::default(),
             pending_action: None,
+            pending_indicator: None,
             copied_key: None,
             pending_paste: None,
             icon_candidate: None,
@@ -650,8 +685,11 @@ impl App {
         for pending in std::mem::take(&mut self.pending_history).into_values() {
             self.history_unknown(pending);
         }
-        self.unknown_saves
-            .extend(std::mem::take(&mut self.saves).into_values());
+        self.unknown_saves.extend(
+            std::mem::take(&mut self.saves)
+                .into_values()
+                .map(|save| save.key),
+        );
         self.machine_request_failed();
         self.permission_save.lost();
         ctx.request_repaint();
@@ -661,6 +699,14 @@ impl App {
         self.attempted = true;
         self.transfer_active = false;
         self.pending_action = None;
+        match self.pending_indicator {
+            Some(PendingIndicator::Creating(..)) => {
+                self.selected_slot = None;
+                self.pending_indicator = None;
+            }
+            Some(PendingIndicator::LoadingForm(_)) => self.pending_indicator = None,
+            Some(PendingIndicator::AwaitingBoard { .. }) | None => {}
+        }
         self.pending_paste = None;
         self.catalog_read = None;
         self.app_picker = Default::default();
@@ -722,6 +768,7 @@ impl App {
     fn awaiting_previous_selection(&self, view: &Inspection) -> bool {
         self.saves
             .values()
+            .map(|save| &save.key)
             .any(|(selection, draft)| *selection != self.selection && view.button["id"] == draft.id)
     }
     fn confirmed_save(&self) -> Option<&Draft> {
@@ -732,6 +779,7 @@ impl App {
     fn uncertain_saves(&self) -> impl Iterator<Item = &Draft> {
         self.saves
             .values()
+            .map(|save| &save.key)
             .chain(&self.unknown_saves)
             .filter_map(|saved| self.current_save(saved))
     }
@@ -808,6 +856,22 @@ impl App {
             .as_str()
             .map(str::to_owned)
     }
+    fn button_position(&self, button: &str) -> Option<usize> {
+        let board = self.board.as_ref()?;
+        board.folder["fields"]["slots"]
+            .as_array()?
+            .iter()
+            .take(board.grid.key_count())
+            .position(|slot| slot["id"] == button)
+    }
+    fn empty_slot(&self, position: usize) -> bool {
+        self.board.as_ref().is_some_and(|board| {
+            position < board.grid.key_count()
+                && board.folder["fields"]["slots"]
+                    .get(position)
+                    .is_some_and(Value::is_null)
+        })
+    }
     fn select(&mut self, position: usize, id: Option<String>) {
         self.change_selection(Some(position), id);
     }
@@ -816,6 +880,7 @@ impl App {
     }
     fn clear_key_editor(&mut self) {
         self.key_panel = Default::default();
+        self.pending_indicator = None;
         self.new_name.clear();
         self.abandon_appearance();
         self.app_picker.cancel();
@@ -860,11 +925,52 @@ impl App {
         );
         self.send(request);
     }
-    fn follow_selection(&mut self) {
+    fn follow_selection(&mut self, changed_folder: bool) {
+        if changed_folder {
+            self.pending_paste = None;
+        }
+        if let Some(PendingIndicator::AwaitingBoard { slot, button }) = &self.pending_indicator {
+            if let Some(board) = &self.board
+                && board.folder["id"] == slot.folder
+                && board
+                    .buttons
+                    .iter()
+                    .any(|key| key.entity["id"] == button.as_str())
+                && let Some(position) = self.button_position(button)
+            {
+                self.select(position, Some(button.clone()));
+            } else {
+                self.pending_indicator = None;
+                self.selected_slot = None;
+            }
+            return;
+        }
+        if let Some(slot) = self.plugins.new_indicator_slot() {
+            if !self.indicator_slot_ready(slot) {
+                self.selected_slot = None;
+            }
+            return;
+        }
+        if self.pending_indicator.is_some() || self.has_new_name() {
+            if changed_folder
+                || self
+                    .selected_slot
+                    .is_some_and(|position| !self.empty_slot(position))
+            {
+                self.app_picker.cancel();
+                self.selected_slot = None;
+            }
+            return;
+        }
+        if changed_folder {
+            self.clear_key_editor();
+            self.control.select(None);
+            self.selected_slot = None;
+            return;
+        }
         match self.selected() {
             Some(id) => {
-                let position = (0..self.board.as_ref().map_or(0, |b| b.grid.key_count()))
-                    .find(|&p| self.slot_id(p).as_deref() == Some(id.as_str()));
+                let position = self.button_position(&id);
                 if position.is_some() {
                     self.selected_slot = position;
                 } else {
@@ -880,6 +986,9 @@ impl App {
                 }
             }
         }
+    }
+    fn has_new_name(&self) -> bool {
+        self.control.selected().is_none() && !self.new_name.is_empty()
     }
     fn typed_name(&self, position: usize) -> Option<&str> {
         let typed = self.new_name.trim();
@@ -920,20 +1029,14 @@ impl App {
                 self.add_application(button, entry);
             }
             NewAction::OpenApp => {
-                if let Some(position) = (0..self.board.as_ref().map_or(0, |b| b.grid.key_count()))
-                    .find(|&p| self.slot_id(p).as_deref() == Some(button))
-                {
+                if let Some(position) = self.button_position(button) {
                     self.begin_application_choice(position);
                 }
             }
             NewAction::Plugin(entry) => self.open_plugin_form(
                 &entry.type_key,
                 None,
-                if entry.visual {
-                    crate::plugins::FormTarget::Visual(button.into())
-                } else {
-                    crate::plugins::FormTarget::AddAction(button.into())
-                },
+                crate::plugins::FormTarget::AddAction(button.into()),
             ),
             NewAction::Wait(milliseconds) => self.send(crate::commands::add_action(
                 button,
@@ -961,7 +1064,11 @@ impl App {
         }
     }
     fn place_action(&mut self, position: usize, action: &NewAction) {
-        if matches!(action, NewAction::OpenApp) {
+        if let NewAction::Plugin(entry) = action
+            && entry.visual
+        {
+            self.place_indicator(position, &entry.type_key);
+        } else if matches!(action, NewAction::OpenApp) {
             self.begin_application_choice(position);
         } else if let Some(id) = self.slot_id(position) {
             self.add_action(&id, action);
@@ -1064,6 +1171,9 @@ impl App {
             }
         }
     }
+    fn awaiting_board(&self) -> bool {
+        self.resolving_unknown || self.board_after_creation
+    }
     fn reads_due(&self) -> bool {
         self.force
             || self.overview_due
@@ -1156,7 +1266,10 @@ impl App {
                     slide::Region::Panel,
                     self.selected_slot.is_some(),
                     |ui| {
-                        ui.add_enabled_ui(editable, |ui| {
+                        let local_form = !self.connected
+                            && !self.transfer_active
+                            && self.local_indicator_draft();
+                        ui.add_enabled_ui(editable || local_form, |ui| {
                             if self.selected_slot.is_some()
                                 || self.icon_library.open
                                 || self.key_form_open()

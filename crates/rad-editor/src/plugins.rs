@@ -87,6 +87,18 @@ impl FormDraft {
             }
         })
     }
+    pub(crate) fn restore_implicit_choices(&mut self, original: &rad_api::PluginParameters) {
+        for (field, value) in self.definition.schema.fields.iter().zip(&mut self.fields) {
+            if !original.values.contains_key(&field.id)
+                && let FieldKind::Choice { options } = &field.kind
+                && options
+                    .first()
+                    .is_some_and(|first| value.as_ref() == Some(&first.value))
+            {
+                *value = None;
+            }
+        }
+    }
     pub fn set(&mut self, index: usize, value: Option<String>) {
         if let Some(field) = self.fields.get_mut(index) {
             if self.definition.schema.fields[index].required && value.is_none() {
@@ -220,10 +232,55 @@ impl CatalogEntry {
                     .is_some_and(|m| m.actions.iter().any(|a| a.visual.as_deref() == Some(id)))
             })
     }
+    pub(crate) fn is_indicator(&self) -> bool {
+        self.visual && !self.linked_visual()
+    }
+    fn visual_definition(&self) -> Option<&Definition> {
+        let (plugin, visual) = self.type_key.split_once('#')?;
+        self.texts
+            .0
+            .as_ref()
+            .filter(|m| m.id == plugin)?
+            .visuals
+            .iter()
+            .find(|v| v.id == visual)
+    }
+    pub(crate) fn initial_indicator(&self) -> Option<rad_api::VisualSource> {
+        let definition = self.visual_definition()?;
+        if !self.ready
+            || !self.is_indicator()
+            || !definition.credential_slots.is_empty()
+            || definition.schema.fields.iter().any(|field| field.required)
+        {
+            return None;
+        }
+        let value = FormDraft::new(definition.clone()).publish().ok()??;
+        Some(rad_api::VisualSource {
+            type_key: self.type_key.clone(),
+            parameters: Some(serde_json::from_value(value).ok()?),
+        })
+    }
+    pub(crate) fn indicator_form(
+        &self,
+        parameters: Option<&rad_api::PluginParameters>,
+    ) -> Option<FormDraft> {
+        let definition = self.visual_definition()?;
+        if !self.ready
+            || !definition.credential_slots.is_empty()
+            || !definition
+                .schema
+                .fields
+                .iter()
+                .all(|f| matches!(f.kind, FieldKind::Choice { .. }))
+        {
+            return None;
+        }
+        let mut form = FormDraft::load(definition.clone(), serde_json::to_vec(parameters?).ok()?);
+        form.set_texts(&self.type_key, self.texts.clone());
+        form.compatible().then_some(form)
+    }
     pub fn states(&self) -> &[rad_plugin_contract::VisualStateDefinition] {
-        self.type_key
-            .split_once('#')
-            .and_then(|(_, id)| self.texts.0.as_ref()?.visuals.iter().find(|v| v.id == id))
+        self.visual_definition()
             .map(|v| v.states.as_slice())
             .unwrap_or_default()
     }
@@ -717,15 +774,111 @@ impl<P: Port> Session<P> {
     }
 }
 #[derive(Debug, Clone)]
+pub struct IndicatorSlot {
+    pub folder: String,
+    pub position: usize,
+    pub name: String,
+}
+impl IndicatorSlot {
+    pub(crate) fn create(&self) -> Request {
+        Request::CreateButton {
+            folder_id: self.folder.clone(),
+            position: self.position,
+            name: self.name.clone(),
+        }
+    }
+    fn matches_created_button(&self, key: &crate::session::Inspection) -> bool {
+        let fields = &key.button["fields"];
+        let face = &key.appearance;
+        let style = rad_api::TextStyle::default();
+        fields["folder_id"] == self.folder
+            && fields["position"] == self.position
+            && fields["name"] == self.name
+            && fields["mode"] == "sequential"
+            && fields["gesture"] == "press"
+            && fields["permissions"]["inherit"] == true
+            && key.actions.is_empty()
+            && face["visual_type"].is_null()
+            && face["text"] == ""
+            && face["image"].is_null()
+            && face["native_icon"].is_null()
+            && face["states"] == json!({})
+            && face["text_position_automatic"] == true
+            && face["text_size"] == style.size
+            && face["text_color"] == "#FFFFFF"
+            && face["text_band"] == style.band
+    }
+    pub(crate) fn assign<P: Port>(
+        &self,
+        session: &mut Session<P>,
+        created_revision: &str,
+        source: rad_api::VisualSource,
+    ) -> Result<(String, rad_api::Response), Error> {
+        let changed = || Error {
+            code: "cursor_expired".into(),
+            ..Error::protocol()
+        };
+        let board = session.folder_board(&self.folder)?;
+        let id = board.folder["fields"]["slots"][self.position]["id"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .ok_or_else(changed)?;
+        let slot = board
+            .buttons
+            .iter()
+            .find(|button| button.entity["id"] == id)
+            .ok_or_else(changed)?;
+        let key = session.inspect(id)?;
+        if board.folder["id"] != self.folder
+            || !crate::session::coherent(&board, &key)
+            || slot.entity != key.button
+            || slot.appearance != key.appearance
+            || !self.matches_created_button(&key)
+        {
+            return Err(changed());
+        }
+        let view_revision = key.button["view_revision"].as_str().ok_or_else(changed)?;
+        let empty_plan = session.request(Request::Edit {
+            expected_revision: Some(view_revision.into()),
+            changes: vec![rad_api::Change::Order {
+                id: id.into(),
+                indices: vec![],
+            }],
+        })?;
+        if empty_plan.status != rad_api::Status::Applied
+            || !matches!(empty_plan.data, rad_api::ResponseData::Applied(data)
+                if !data.changed && data.revision == created_revision)
+        {
+            return Err(changed());
+        }
+        let response = session.request(Request::Edit {
+            expected_revision: Some(view_revision.into()),
+            changes: vec![rad_api::Change::Set {
+                id: id.into(),
+                edit: rad_api::FieldEdit::Visual(source),
+            }],
+        })?;
+        if response.status != rad_api::Status::Applied
+            || !matches!(&response.data, rad_api::ResponseData::Applied(data) if data.changed)
+        {
+            return Err(Error::protocol());
+        }
+        Ok((id.into(), response))
+    }
+}
+
+#[derive(Debug, Clone)]
 pub enum FormTarget {
     Settings(String),
     AddAction(String),
     Action(String),
     Visual(String),
+    NewIndicator(IndicatorSlot),
 }
 impl FormTarget {
     pub fn request(&self, key: &str, value: Value) -> Request {
         match self {
+            Self::NewIndicator(slot) => slot.create(),
             Self::Settings(plugin_id) => Request::SetPluginSettings {
                 plugin_id: plugin_id.clone(),
                 parameters: Some(serde_json::from_value(value).expect("validated settings draft")),
@@ -811,6 +964,134 @@ pub fn accepts_action(actions: &[Value]) -> bool {
 #[cfg(test)]
 mod binding_tests {
     use super::*;
+    enum Occupant {
+        Restyled,
+        Replacement,
+        Original,
+        Verified,
+        UnexpectedChange,
+        Unknown,
+    }
+    impl Port for Occupant {
+        fn call(
+            &mut self,
+            request: Request,
+        ) -> Result<rad_api::Response, rad_client::connection::Failure> {
+            let button = json!({"visibility":"visible","id":"b9","kind":"button","view_revision":"4","sections":[],
+                    "fields":{"gesture":"press","name":"Memory","mode":"sequential","permissions":{"inherit":true},
+                    "effective_permissions":{"consult":true,"modify":true,"execute":false},"folder_id":"f1","position":0}});
+            let face = if matches!(self, Occupant::Restyled) {
+                json!({"text":"","image":null,"states":{},"text_position":"hidden",
+                        "text_position_automatic":false,"text_size":22,"text_color":"#112233","text_band":false,"visual_type":null})
+            } else {
+                json!({"text":"","image":null,"states":{},"text_position":"middle",
+                        "text_position_automatic":true,"text_size":13,"text_color":"#FFFFFF","text_band":true,"visual_type":null})
+            };
+            let mut status = rad_api::Status::Ok;
+            let data = match &request {
+                Request::Board { folder_id } => {
+                    assert_eq!(folder_id.as_deref(), Some("f1"));
+                    json!({"view_revision":"4","grid":{"columns":1,"rows":1},
+                            "folder":{"visibility":"visible","id":"f1","kind":"folder","view_revision":"4","sections":[],
+                                "fields":{"name":"Main","entry_button_id":null,"parent_id":null,
+                                "slots":[{"visibility":"visible","id":"b9"}]}},
+                            "keys":[{"entity":button,"appearance":face,"visual":null}]})
+                }
+                Request::Inspector { id } => {
+                    assert_eq!(id, "b9");
+                    json!({"view_revision":"4","entity":button,"appearance":face,"actions":[],"plugin":null})
+                }
+                Request::Edit {
+                    expected_revision,
+                    changes,
+                } => {
+                    assert_eq!(expected_revision.as_deref(), Some("4"));
+                    status = rad_api::Status::Applied;
+                    if let [rad_api::Change::Order { id, indices }] = changes.as_slice() {
+                        assert_eq!(id, "b9");
+                        assert!(indices.is_empty());
+                        match self {
+                            Occupant::Replacement => json!({"changed":false,"revision":"72"}),
+                            Occupant::UnexpectedChange => json!({"changed":true,"revision":"71"}),
+                            Occupant::Original => {
+                                *self = Occupant::Verified;
+                                json!({"changed":false,"revision":"71"})
+                            }
+                            Occupant::Unknown => {
+                                return Err(rad_client::connection::Failure {
+                                    code: "io_error",
+                                    id: None,
+                                    session_id: None,
+                                    outcome: Some(rad_api::Outcome::Unknown),
+                                });
+                            }
+                            _ => panic!("unexpected empty plan check"),
+                        }
+                    } else {
+                        assert!(
+                            matches!(self, Occupant::Verified),
+                            "attempted to overwrite an unverified key"
+                        );
+                        assert!(matches!(changes.as_slice(),[rad_api::Change::Set {
+                            id, edit:rad_api::FieldEdit::Visual(source)
+                        }] if id == "b9" && source.type_key == "org.rad.fixture#memory"));
+                        json!({"changed":true,"revision":"72"})
+                    }
+                }
+                _ => panic!("attempted to overwrite a key that is no longer empty"),
+            };
+            Ok(rad_api::Response {
+                v: 1,
+                id: Some("1".into()),
+                session_id: None,
+                status,
+                error: None,
+                data: rad_api::ResponseData::decode(request.operation(), status, data).unwrap(),
+            })
+        }
+    }
+    fn assign_indicator(occupant: Occupant) -> Result<rad_api::Response, Error> {
+        let slot = IndicatorSlot {
+            folder: "f1".into(),
+            position: 0,
+            name: "Memory".into(),
+        };
+        let source = rad_api::VisualSource {
+            type_key: "org.rad.fixture#memory".into(),
+            parameters: Some(rad_api::PluginParameters {
+                schema_version: 1,
+                values: Default::default(),
+            }),
+        };
+        let (button, response) = slot.assign(&mut Session::new(occupant), "71", source)?;
+        assert_eq!(button, "b9");
+        Ok(response)
+    }
+
+    #[test]
+    fn indicator_assignment_refuses_a_key_modified_after_creation() {
+        assert_eq!(
+            assign_indicator(Occupant::Restyled).unwrap_err().code,
+            "cursor_expired"
+        );
+    }
+
+    #[test]
+    fn indicator_assignment_refuses_an_identical_replacement() {
+        assert_eq!(
+            assign_indicator(Occupant::Replacement).unwrap_err().code,
+            "cursor_expired"
+        );
+    }
+
+    #[test]
+    fn indicator_assignment_requires_a_confirmed_creation_revision() {
+        assert!(assign_indicator(Occupant::Unknown).unwrap_err().unknown);
+        assert!(assign_indicator(Occupant::UnexpectedChange).is_err());
+        assert!(matches!(assign_indicator(Occupant::Original).unwrap().data,
+            rad_api::ResponseData::Applied(data) if data.changed && data.revision == "72"));
+    }
+
     #[test]
     fn absent_choice_displays_first_option_and_only_publishes_an_explicit_selection() {
         let definition = serde_json::from_value(json!({
