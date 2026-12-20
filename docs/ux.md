@@ -299,7 +299,8 @@ la comprobación. Si el editor no puede confirmar el destino, avisa y evita
 repetir la operación o borrar contenido. La tecla puede quedar sin indicador.
 Si se pierde una respuesta, el editor espera a leer el tablero antes de
 aceptar otro destino para el borrador. Si falla la lectura tras guardar o
-perder la respuesta, «Reintentar» repite solo esa lectura.
+perder la respuesta, «Reintentar» aparece en Teclas aunque no haya ningún
+borrador o se haya elegido otra tecla. Repite solo la lectura del tablero.
 Al releer el tablero después de guardar, el editor selecciona la tecla creada
 aunque se haya movido dentro de la misma carpeta. Si ya no está, conserva
 el nombre escrito y deja la selección vacía aunque otra tecla se vea igual.

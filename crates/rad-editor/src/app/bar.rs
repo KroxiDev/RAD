@@ -1,5 +1,5 @@
 use super::{
-    App, MessageKind,
+    App, MessageKind, PendingIndicator,
     clipboard::{copy_button, diagnostic},
     look::{Icon, Look, icon_button, paint_icon, state_pill},
     string, tr,
@@ -182,10 +182,29 @@ impl App {
             });
         });
     }
+    pub(super) fn can_retry_board(&self) -> bool {
+        self.connected
+            && !self.force
+            && !self.worker.busy()
+            && !self.transfer_active
+            && (self.resolving_unknown
+                || matches!(
+                    self.pending_indicator,
+                    Some(PendingIndicator::AwaitingBoard { .. })
+                ))
+    }
     fn notices_bar(&mut self, ui: &mut egui::Ui, look: &Look) {
         if self.attempted && !self.connected {
             ui.add_space(2.);
             self.service_bar(ui, look);
+        }
+        if self.can_retry_board() {
+            ui.horizontal_wrapped(|ui| {
+                ui.colored_label(look.warn, tr(self.es, "Could not read this folder."));
+                if ui.button(tr(self.es, "Retry")).clicked() {
+                    self.force = true;
+                }
+            });
         }
         self.service_warning_bar(ui, look);
         let attention = crate::status::plugin_attention_states(&self.status);

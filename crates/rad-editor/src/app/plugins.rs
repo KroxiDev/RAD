@@ -985,16 +985,7 @@ impl App {
         self.selected_at = std::time::Instant::now();
         self.pending_indicator = Some(pending);
     }
-    fn offer_board_retry(&mut self, ui: &mut egui::Ui) -> bool {
-        if !self.connected || self.force || self.worker.busy() {
-            return false;
-        }
-        if ui.button(tr(self.es, "Retry")).clicked() {
-            self.force = true;
-        }
-        true
-    }
-    pub(super) fn indicator_progress(&mut self, ui: &mut egui::Ui, look: &Look) {
+    pub(super) fn indicator_progress(&self, ui: &mut egui::Ui, look: &Look) {
         let (name, message) = match &self.pending_indicator {
             Some(PendingIndicator::LoadingForm(name)) => (name, "Loading…"),
             Some(PendingIndicator::Creating(slot)) => {
@@ -1008,11 +999,7 @@ impl App {
         if self.selected_slot.is_some() {
             ui.label(name);
         }
-        if matches!(
-            self.pending_indicator,
-            Some(PendingIndicator::AwaitingBoard { .. })
-        ) && self.offer_board_retry(ui)
-        {
+        if self.can_retry_board() {
             return;
         }
         let waited = self.selected_at.elapsed();
@@ -1023,9 +1010,9 @@ impl App {
                 .request_repaint_after(super::LOADING_DELAY - waited);
         }
     }
-    fn request_empty_slot(&mut self, ui: &mut egui::Ui, look: &Look) {
+    fn request_empty_slot(&self, ui: &mut egui::Ui, look: &Look) {
         if self.resolving_unknown {
-            if !self.offer_board_retry(ui) {
+            if !self.can_retry_board() {
                 ui.label(look.muted_text(tr(self.es, "Checking what changed…")));
             }
             return;

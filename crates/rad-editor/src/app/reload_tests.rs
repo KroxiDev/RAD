@@ -956,6 +956,34 @@ fn a_displaced_key_name_is_recovered_only_on_an_explicit_empty_selection() {
 }
 
 #[test]
+fn an_unknown_change_can_retry_the_board_read_without_a_draft() {
+    for selection in [None, Some("b2")] {
+        let mut app = app();
+        app.board = Some(board(1));
+        app.resolving_unknown = true;
+        app.force = false;
+        if let Some(id) = selection {
+            app.select(1, Some(id.into()));
+        }
+        let (sent, received) = std::sync::mpsc::channel();
+        app.worker = worker(move |job| {
+            sent.send(job).unwrap();
+            event(Ok(Reply::Theme))
+        });
+        let ctx = egui::Context::default();
+        super::clipboard_tests::click_view(&ctx, &mut app, "Retry", |app, ui, look| {
+            app.keys_screen(ui, look, true)
+        });
+        app.pump_reads();
+        let job = received
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .unwrap();
+        assert!(matches!(job, Job::Refresh { board: true, .. }));
+        assert_eq!(app.control.selected(), selection);
+    }
+}
+
+#[test]
 fn an_unknown_indicator_needs_a_fresh_board_before_retargeting_the_draft() {
     let mut app = app();
     app.board = Some(board(1));
@@ -992,7 +1020,9 @@ fn an_unknown_indicator_needs_a_fresh_board_before_retargeting_the_draft() {
         .unwrap();
     drain(&mut app);
     assert!(!app.choose_indicator_slot(0));
-    super::clipboard_tests::click_view(&ctx, &mut app, "Retry", App::inspector);
+    super::clipboard_tests::click_view(&ctx, &mut app, "Retry", |app, ui, look| {
+        app.keys_screen(ui, look, true)
+    });
     app.pump_reads();
     drain(&mut app);
     assert_eq!(received.try_iter().collect::<Vec<_>>(), [false, true]);
