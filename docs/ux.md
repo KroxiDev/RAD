@@ -248,11 +248,13 @@ Cancelar conserva la posición vacía.
 
 La creación y la asignación son dos ediciones que se deshacen por separado.
 El editor comprueba la carpeta, la posición y el contenido de la tecla recién
-creada y envía la segunda edición con la revisión de la vista. Si no puede
-confirmar el destino, avisa y evita repetir la operación o borrar contenido.
-La tecla puede haber quedado sin indicador. Si se pierde una respuesta, vuelve
-a leer el estado. Cambiar de selección durante el guardado conserva la nueva
-selección.
+creada. También comprueba que la configuración siga en la revisión guardada al
+crear la tecla. Así detecta incluso el intercambio de dos teclas idénticas sin
+añadir pasos al historial. La asignación usa la misma revisión de la vista que
+la comprobación. Si el editor no puede confirmar el destino, avisa y evita
+repetir la operación o borrar contenido. La tecla puede quedar sin indicador.
+Si se pierde una respuesta, vuelve a leer el estado. Cambiar de selección
+durante el guardado conserva la nueva selección.
 
 El panel de la tecla muestra la vista previa del indicador y permite elegir
 otro o volver a Manual. Los visuales independientes de opciones fijas muestran

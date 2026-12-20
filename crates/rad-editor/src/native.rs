@@ -481,14 +481,21 @@ pub fn start_with_clock(
                 }),
                 Some(s) => match other {
                     Job::PluginApply(request) => s.request(request).map(Reply::PluginApplied),
-                    Job::CreateIndicator { slot, source } => s.request(slot.create()).and_then(|r| {
-                        if r.status != rad_api::Status::Applied
-                            || !matches!(r.data, rad_api::ResponseData::Applied(data) if data.changed)
-                        {
-                            return Err(Error::protocol());
-                        }
-                        Ok(Reply::IndicatorAssignment(slot.assign(s, source)))
-                    }),
+                    Job::CreateIndicator { slot, source } => {
+                        s.request(slot.create()).and_then(|r| {
+                            let rad_api::ResponseData::Applied(created) = r.data else {
+                                return Err(Error::protocol());
+                            };
+                            if r.status != rad_api::Status::Applied || !created.changed {
+                                return Err(Error::protocol());
+                            }
+                            Ok(Reply::IndicatorAssignment(slot.assign(
+                                s,
+                                &created.revision,
+                                source,
+                            )))
+                        })
+                    }
                     Job::LinkedAction(action) => action.publish(s).map(Reply::PluginApplied),
                     Job::PluginCatalog => s.plugin_catalog().map(Reply::PluginCatalog),
                     Job::Plugins => s.plugin_catalog().and_then(|catalog| {

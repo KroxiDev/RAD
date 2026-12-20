@@ -811,6 +811,7 @@ impl IndicatorSlot {
     pub(crate) fn assign<P: Port>(
         &self,
         session: &mut Session<P>,
+        created_revision: &str,
         source: rad_api::VisualSource,
     ) -> Result<rad_api::Response, Error> {
         let changed = || Error {
@@ -835,13 +836,22 @@ impl IndicatorSlot {
         {
             return Err(changed());
         }
+        let view_revision = key.button["view_revision"].as_str().ok_or_else(changed)?;
+        let empty_plan = session.request(Request::Edit {
+            expected_revision: Some(view_revision.into()),
+            changes: vec![rad_api::Change::Order {
+                id: id.into(),
+                indices: vec![],
+            }],
+        })?;
+        if empty_plan.status != rad_api::Status::Applied
+            || !matches!(empty_plan.data, rad_api::ResponseData::Applied(data)
+                if !data.changed && data.revision == created_revision)
+        {
+            return Err(changed());
+        }
         session.request(Request::Edit {
-            expected_revision: Some(
-                key.button["view_revision"]
-                    .as_str()
-                    .ok_or_else(changed)?
-                    .to_owned(),
-            ),
+            expected_revision: Some(view_revision.into()),
             changes: vec![rad_api::Change::Set {
                 id: id.into(),
                 edit: rad_api::FieldEdit::Visual(source),
@@ -947,49 +957,93 @@ pub fn accepts_action(actions: &[Value]) -> bool {
 #[cfg(test)]
 mod binding_tests {
     use super::*;
-    #[test]
-    fn indicator_assignment_refuses_a_key_modified_after_creation() {
-        struct Occupant;
-        impl Port for Occupant {
-            fn call(
-                &mut self,
-                request: Request,
-            ) -> Result<rad_api::Response, rad_client::connection::Failure> {
-                let button = json!({"visibility":"visible","id":"b9","kind":"button","view_revision":"4","sections":[],
+    enum Occupant {
+        Restyled,
+        Replacement,
+        Original,
+        Verified,
+        UnexpectedChange,
+        Unknown,
+    }
+    impl Port for Occupant {
+        fn call(
+            &mut self,
+            request: Request,
+        ) -> Result<rad_api::Response, rad_client::connection::Failure> {
+            let button = json!({"visibility":"visible","id":"b9","kind":"button","view_revision":"4","sections":[],
                     "fields":{"gesture":"press","name":"Memory","mode":"sequential","permissions":{"inherit":true},
                     "effective_permissions":{"consult":true,"modify":true,"execute":false},"folder_id":"f1","position":0}});
-                let face = json!({"text":"","image":null,"states":{},"text_position":"hidden",
-                    "text_position_automatic":false,"text_size":22,"text_color":"#112233","text_band":false,"visual_type":null});
-                let data = match &request {
-                    Request::Board { folder_id } => {
-                        assert_eq!(folder_id.as_deref(), Some("f1"));
-                        json!({"view_revision":"4","grid":{"columns":1,"rows":1},
+            let face = if matches!(self, Occupant::Restyled) {
+                json!({"text":"","image":null,"states":{},"text_position":"hidden",
+                        "text_position_automatic":false,"text_size":22,"text_color":"#112233","text_band":false,"visual_type":null})
+            } else {
+                json!({"text":"","image":null,"states":{},"text_position":"middle",
+                        "text_position_automatic":true,"text_size":13,"text_color":"#FFFFFF","text_band":true,"visual_type":null})
+            };
+            let mut status = rad_api::Status::Ok;
+            let data = match &request {
+                Request::Board { folder_id } => {
+                    assert_eq!(folder_id.as_deref(), Some("f1"));
+                    json!({"view_revision":"4","grid":{"columns":1,"rows":1},
                             "folder":{"visibility":"visible","id":"f1","kind":"folder","view_revision":"4","sections":[],
                                 "fields":{"name":"Main","entry_button_id":null,"parent_id":null,
                                 "slots":[{"visibility":"visible","id":"b9"}]}},
                             "keys":[{"entity":button,"appearance":face,"visual":null}]})
-                    }
-                    Request::Inspector { id } => {
+                }
+                Request::Inspector { id } => {
+                    assert_eq!(id, "b9");
+                    json!({"view_revision":"4","entity":button,"appearance":face,"actions":[],"plugin":null})
+                }
+                Request::Edit {
+                    expected_revision,
+                    changes,
+                } => {
+                    assert_eq!(expected_revision.as_deref(), Some("4"));
+                    status = rad_api::Status::Applied;
+                    if let [rad_api::Change::Order { id, indices }] = changes.as_slice() {
                         assert_eq!(id, "b9");
-                        json!({"view_revision":"4","entity":button,"appearance":face,"actions":[],"plugin":null})
+                        assert!(indices.is_empty());
+                        match self {
+                            Occupant::Replacement => json!({"changed":false,"revision":"72"}),
+                            Occupant::UnexpectedChange => json!({"changed":true,"revision":"71"}),
+                            Occupant::Original => {
+                                *self = Occupant::Verified;
+                                json!({"changed":false,"revision":"71"})
+                            }
+                            Occupant::Unknown => {
+                                return Err(rad_client::connection::Failure {
+                                    code: "io_error",
+                                    id: None,
+                                    session_id: None,
+                                    outcome: Some(rad_api::Outcome::Unknown),
+                                });
+                            }
+                            _ => panic!("unexpected empty plan check"),
+                        }
+                    } else {
+                        assert!(
+                            matches!(self, Occupant::Verified),
+                            "attempted to overwrite an unverified key"
+                        );
+                        assert!(matches!(changes.as_slice(),[rad_api::Change::Set {
+                            id, edit:rad_api::FieldEdit::Visual(source)
+                        }] if id == "b9" && source.type_key == "org.rad.fixture#memory"));
+                        json!({"changed":true,"revision":"72"})
                     }
-                    _ => panic!("attempted to overwrite a key that is no longer empty"),
-                };
-                Ok(rad_api::Response {
-                    v: 1,
-                    id: Some("1".into()),
-                    session_id: None,
-                    status: rad_api::Status::Ok,
-                    error: None,
-                    data: rad_api::ResponseData::decode(
-                        request.operation(),
-                        rad_api::Status::Ok,
-                        data,
-                    )
-                    .unwrap(),
-                })
-            }
+                }
+                _ => panic!("attempted to overwrite a key that is no longer empty"),
+            };
+            Ok(rad_api::Response {
+                v: 1,
+                id: Some("1".into()),
+                session_id: None,
+                status,
+                error: None,
+                data: rad_api::ResponseData::decode(request.operation(), status, data).unwrap(),
+            })
         }
+    }
+    fn assign_indicator(occupant: Occupant) -> Result<rad_api::Response, Error> {
         let slot = IndicatorSlot {
             folder: "f1".into(),
             position: 0,
@@ -1002,12 +1056,31 @@ mod binding_tests {
                 values: Default::default(),
             }),
         };
+        slot.assign(&mut Session::new(occupant), "71", source)
+    }
+
+    #[test]
+    fn indicator_assignment_refuses_a_key_modified_after_creation() {
         assert_eq!(
-            slot.assign(&mut Session::new(Occupant), source)
-                .unwrap_err()
-                .code,
+            assign_indicator(Occupant::Restyled).unwrap_err().code,
             "cursor_expired"
         );
+    }
+
+    #[test]
+    fn indicator_assignment_refuses_an_identical_replacement() {
+        assert_eq!(
+            assign_indicator(Occupant::Replacement).unwrap_err().code,
+            "cursor_expired"
+        );
+    }
+
+    #[test]
+    fn indicator_assignment_requires_a_confirmed_creation_revision() {
+        assert!(assign_indicator(Occupant::Unknown).unwrap_err().unknown);
+        assert!(assign_indicator(Occupant::UnexpectedChange).is_err());
+        assert!(matches!(assign_indicator(Occupant::Original).unwrap().data,
+            rad_api::ResponseData::Applied(data) if data.changed && data.revision == "72"));
     }
 
     #[test]
