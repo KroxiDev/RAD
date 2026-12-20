@@ -22,6 +22,19 @@ pub(super) enum RecentLog {
 }
 
 impl RecentLog {
+    pub(super) fn dismiss_plugin(&mut self) {
+        if matches!(
+            self,
+            Self::Reading(Some(_))
+                | Self::Visible {
+                    plugin: Some(_),
+                    ..
+                }
+        ) {
+            self.dismiss();
+        }
+    }
+
     pub(super) fn dismiss(&mut self) {
         *self = match self {
             Self::Reading(_) | Self::Abandoned => Self::Abandoned,

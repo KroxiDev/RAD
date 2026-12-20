@@ -221,6 +221,11 @@ impl PluginUi {
             .iter()
             .find(|v| v["id"] == self.selected)
     }
+    pub(super) fn version_for_log(&self) -> Option<&Value> {
+        self.selected_item()
+            .filter(|item| item["diagnostic"] != "incompatible_plugin")
+            .map(|item| &item["selected"])
+    }
     fn next_admin_request(&mut self, operation: &'static str) -> Option<crate::Request> {
         if matches!(operation, "update" | "reinstall")
             && let Some(change) = SourceChange::between(
@@ -1087,7 +1092,7 @@ impl App {
             self.open_plugin_form(&id, None, FormTarget::Settings(id.clone()));
             self.plugins.settings_asked = self.plugins.form_loading.then(|| id.clone());
         }
-        if self.plugins.selected_item().is_some() {
+        if self.plugins.version_for_log().is_some() {
             self.show_recent_log(ui, look, Some(&id));
         }
         let can_change = idle && !self.plugin_settings_unapplied();
@@ -1137,6 +1142,7 @@ impl App {
     }
     fn send_admin(&mut self, operation: &'static str, request: crate::Request) {
         if self.command(Job::Request(request)) {
+            self.recent_log.dismiss_plugin();
             self.plugins.admin_pending = true;
             self.plugins.trusted = false;
             self.plugins.submitted = Some(operation);

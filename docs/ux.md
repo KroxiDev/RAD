@@ -19,7 +19,7 @@ detalle.
 - **S2 · Detalles técnicos.** En una tecla, «Avanzado» reúne los IDs para
   copiar y los permisos de la tecla y sus acciones. En Ajustes, «Automatización»
   controla los permisos globales. «Ver registro» abre el registro de RAD en
-  Aplicación y el de cada plugin en su ficha. La versión actual se muestra
+  Aplicación y el de cada plugin compatible en su ficha. La versión actual se muestra
   directamente en Actualizaciones.
   Cada error tiene «Ver detalles».
 - **S3 · Mensajes llanos con una acción.** Cada error dice qué pasó y ofrece qué
@@ -123,7 +123,10 @@ el estado del dispositivo y el acceso a Ajustes o la vuelta a las teclas.
 - **Registros.** Solo al pulsar «Ver registro» se solicitan los mensajes recientes.
   El editor indica si no hay mensajes y cuántos descartó RAD, si corresponde.
   Al salir de la sección, cerrar la ficha o perder la conexión, el editor oculta
-  el registro e ignora las respuestas pendientes.
+  el registro e ignora las respuestas pendientes. Una operación que cambia la
+  selección de un plugin o un aviso de plugins invalida solo el registro del
+  plugin. Los paquetes incompatibles conservan su diagnóstico sin ofrecer
+  «Ver registro».
 - **Paleta de acciones.** «RAD» reúne Carpeta, Esperar, Suspender, Brillo y
   Abrir aplicación. «Aplicaciones» conserva los accesos directos y empieza
   colapsado. Cada plugin tiene su propio grupo con sus acciones y visuales.

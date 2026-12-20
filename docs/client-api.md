@@ -338,7 +338,9 @@ que un manifest registrado ofrece ajustes.
 `{plugin_id, lines}` desde la captura de stderr del Host, ya saneada y acotada.
 No inicia el plugin ni cambia el registro; la respuesta queda por debajo de
 48 KiB, incluidos escapes JSON y envelope. En Ajustes → Plugins, «Ver registro»
-en la ficha de un plugin pide únicamente el registro de ese plugin.
+en la ficha de un plugin pide únicamente el registro de ese plugin. Un paquete
+conservado con diagnóstico `incompatible_plugin` carece de manifest registrado.
+El editor omite el acceso porque la petición devolvería `not_found`.
 
 Los detalles cargan `PluginManifest` solo por demanda explícita. Las declaraciones
 opcionales de recursos se muestran desde el enum canónico, como máximo cinco,

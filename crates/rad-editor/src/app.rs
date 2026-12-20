@@ -901,6 +901,7 @@ impl App {
                     rad_api::NoticeKind::Overview => self.overview_due = true,
                     rad_api::NoticeKind::Execution => self.result_due = true,
                     rad_api::NoticeKind::Plugins => {
+                        self.recent_log.dismiss_plugin();
                         self.plugins.dependency_status_due = true;
                         self.plugins.resources.clear();
                         self.plugins.manifest_invalidated |=

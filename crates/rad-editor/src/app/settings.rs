@@ -554,11 +554,16 @@ mod tests {
         .collect()
     }
     fn click(app: &mut App, label: &str) {
-        let ctx = egui::Context::default();
+        click_in(&egui::Context::default(), app, label);
+    }
+    fn click_in(ctx: &egui::Context, app: &mut App, label: &str) {
         let look = Look::new(&Default::default());
+        let mut time = ctx.input(|input| input.time) + 1.;
         let mut render = |events| {
+            time += 0.016;
             let input = egui::RawInput {
                 events,
+                time: Some(time),
                 ..Default::default()
             };
             ctx.run_ui(input, |ui| app.settings_screen(ui, &look))
@@ -590,22 +595,128 @@ mod tests {
     }
 
     #[test]
-    fn log_replies_stay_on_the_page_that_requested_them() {
+    fn replacing_the_same_plugin_invalidates_its_current_and_pending_log() {
+        for action in ["Update", "Reinstall", "Rollback"] {
+            for pending in [false, true] {
+                let mut app = app_with_logs();
+                let ctx = egui::Context::default();
+                app.open_settings(Section::Plugins);
+                click_in(&ctx, &mut app, "First");
+                click_in(&ctx, &mut app, "View log");
+                let first_log = String::from("first log");
+                if !pending {
+                    finish_job(&mut app);
+                    assert!(texts(&mut app, Section::Plugins).contains(&first_log));
+                }
+                if action != "Update" {
+                    click_in(&ctx, &mut app, "View details");
+                }
+                click_in(&ctx, &mut app, action);
+                finish_job(&mut app);
+                let labels = texts(&mut app, Section::Plugins);
+                assert!(
+                    labels
+                        .iter()
+                        .any(|label| label == "Preparing — not yet activated"),
+                    "{action}: {labels:?}"
+                );
+                assert!(
+                    !labels.contains(&first_log),
+                    "{action}, pending={pending}: {labels:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_new_version_for_the_same_plugin_drops_the_old_log() {
+        use crate::app::reload_tests::{event, worker};
+        let mut app = app_with_logs();
+        app.open_settings(Section::Plugins);
+        click(&mut app, "First");
+        click(&mut app, "View log");
+        finish_job(&mut app);
+        let first = String::from("first log");
+        assert!(texts(&mut app, Section::Plugins).contains(&first));
+        let mut status = app.plugins.status.clone();
+        status["items"][0]["selected"]["major"] = json!(2);
+        app.worker = worker(move |job| {
+            assert!(matches!(job, Job::Plugins));
+            event(Ok(crate::native::Reply::Plugins {
+                catalog: Vec::new(),
+                status: status.clone(),
+            }))
+        });
+        assert!(app.command(Job::Plugins));
+        finish_job(&mut app);
+        let labels = texts(&mut app, Section::Plugins);
+        assert!(labels.iter().any(|label| label == "2.1.0"));
+        assert!(!labels.contains(&first), "{labels:?}");
+    }
+
+    #[test]
+    fn a_log_error_that_disconnects_the_editor_belongs_only_to_its_original_page() {
+        use crate::app::reload_tests::{event, worker};
+        for left in [false, true] {
+            let mut app = app_with_logs();
+            app.worker = worker(|job| {
+                assert!(matches!(
+                    job,
+                    Job::Request(crate::Request::PluginLog { .. })
+                ));
+                let mut result = event(Err(crate::session::Error::protocol()));
+                result.connected = false;
+                result
+            });
+            app.open_settings(Section::Plugins);
+            click(&mut app, "First");
+            click(&mut app, "View log");
+            assert!(app.worker.busy());
+            if left {
+                app.escape_settings();
+                click(&mut app, "Second");
+            }
+            finish_job(&mut app);
+            assert!(!app.connected && app.reconnect_needed);
+            let labels = texts(&mut app, Section::Plugins);
+            assert_eq!(
+                labels
+                    .iter()
+                    .any(|label| label == "That request is not valid"),
+                !left,
+                "{labels:?}"
+            );
+            assert_eq!(app.message_code.is_empty(), left);
+        }
+    }
+
+    fn app_with_logs() -> App {
         use crate::app::reload_tests::{event, worker};
         use crate::{Request, native::Reply};
         use rad_api::{PluginLogView, ResponseData, RuntimeLogView};
 
         let mut app = app();
         app.plugins.status = json!({"state":"idle", "items":[
-            {"id":"org.test.one","name":"First","host":"failed"},
+            {"id":"org.test.one","name":"First","host":"failed","diagnostic":"unsupported_version",
+             "source":"https://github.com/example/one","source_trusted":true,
+             "selected":{"major":1,"minor":1,"patch":0},"previous":{"major":1,"minor":0,"patch":0}},
             {"id":"org.test.two","name":"Second","host":"ready"}
         ]});
         app.worker = worker(|job| {
             let Job::Request(request) = job else {
-                panic!("expected a log request")
+                panic!("expected a request")
             };
             let operation = request.operation().as_str().to_owned();
             let data = match request {
+                Request::PluginAdmin {
+                    plugin_id: Some(id),
+                    ..
+                } if id == "org.test.one" => {
+                    ResponseData::PluginAdministration(rad_api::PluginAdministration {
+                        operation_id: "27".into(),
+                        state: rad_api::PluginAdminState::Preparing,
+                    })
+                }
                 Request::PluginLog { plugin_id } if plugin_id == "org.test.one" => {
                     ResponseData::PluginLog(PluginLogView {
                         plugin_id,
@@ -633,6 +744,11 @@ mod tests {
                 },
             }))
         });
+        app
+    }
+    #[test]
+    fn log_replies_stay_on_the_page_that_requested_them() {
+        let mut app = app_with_logs();
         let first_log = String::from("first log");
         app.open_settings(Section::Plugins);
         click(&mut app, "First");

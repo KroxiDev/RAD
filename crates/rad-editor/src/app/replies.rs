@@ -38,11 +38,12 @@ impl App {
             self.finish_application_catalog(&event.result);
             ctx.request_repaint();
             let connection_lost = self.connected && !event.connected;
+            let abandoned_log_error = event.result.is_err() && self.recent_log.discard_late_error();
             if !event.connected
                 || matches!(event.result, Ok(Reply::Connected | Reply::RecoveryRequired))
             {
                 self.recent_log = Default::default();
-            } else if event.result.is_err() && self.recent_log.discard_late_error() {
+            } else if abandoned_log_error {
                 return ControlFlow::Break(());
             }
             if matches!(&event.result, Ok(reply) if !matches!(reply, Reply::Connected)) {
@@ -80,7 +81,11 @@ impl App {
                             })
                         })
                     });
+                    let previous_version = self.plugins.version_for_log().cloned();
                     self.plugins.status = status;
+                    if previous_version.as_ref() != self.plugins.version_for_log() {
+                        self.recent_log.dismiss_plugin();
+                    }
                     if selection_changed {
                         self.plugins.dependencies.reset();
                     }
@@ -169,6 +174,9 @@ impl App {
                     self.icon_asked = false;
                     if event.transfer_job || !event.connected {
                         self.transfer_active = false;
+                    }
+                    if abandoned_log_error {
+                        return ControlFlow::Continue(());
                     }
                     if matches!(e.code.as_str(), "not_found" | "result_expired") {
                         self.control.terminal();
