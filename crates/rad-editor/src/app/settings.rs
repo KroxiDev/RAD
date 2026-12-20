@@ -54,6 +54,9 @@ impl App {
             self.updates.enter();
             self.update_outcome_asked = false;
         }
+        if self.navigation.screen() != Screen::Settings(section) {
+            self.recent_log.dismiss();
+        }
         self.navigation.open(section);
     }
     pub(super) fn general_unapplied(&self) -> bool {
@@ -287,7 +290,6 @@ impl App {
                     );
                 }
                 Section::Updates => self.updates_view(ui, look),
-                Section::Advanced => self.logs(ui, look),
             },
         );
     }
@@ -346,118 +348,6 @@ impl App {
         });
         self.automation_exceptions(ui, look);
     }
-    fn logs(&mut self, ui: &mut egui::Ui, look: &Look) {
-        let choices: Vec<_> = self.plugins.status["items"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|item| {
-                Some((
-                    item["id"].as_str()?,
-                    super::plugins::plugin_name(item, self.es),
-                ))
-            })
-            .collect();
-        let previous = self.plugins.log_selected.clone();
-        let selected_name = choices.iter().find(|(id, _)| *id == previous);
-        if selected_name.is_none() {
-            self.plugins.log_selected.clear();
-        }
-        let rad = tr(self.es, "RAD");
-        let display = |(id, name): &(&str, String)| {
-            if name == rad
-                || choices
-                    .iter()
-                    .any(|(other, label)| other != id && label == name)
-            {
-                format!("{name} · {id}")
-            } else {
-                name.clone()
-            }
-        };
-        let selected = selected_name.map_or_else(|| rad.to_owned(), display);
-        layout::card(ui, look, |ui| {
-            layout::row(
-                ui,
-                look,
-                Some(Icon::Phosphor("clipboard-text")),
-                tr(self.es, "Log"),
-                tr(self.es, "Recent messages from RAD or a plugin."),
-                230.,
-                |ui| {
-                    if choices.is_empty() {
-                        ui.label(rad);
-                        return;
-                    }
-                    layout::combo("log-source", 230., look)
-                        .selected_text(&selected)
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut self.plugins.log_selected, String::new(), rad);
-                            for plugin in &choices {
-                                ui.selectable_value(
-                                    &mut self.plugins.log_selected,
-                                    plugin.0.to_owned(),
-                                    display(plugin),
-                                );
-                            }
-                        })
-                        .response
-                        .on_hover_text(&selected);
-                },
-            );
-        });
-        if self.plugins.log_selected != previous {
-            self.plugins.log = None;
-        }
-        let runtime = self.plugins.log_selected.is_empty();
-        ui.add_space(8.);
-        if self.connected
-            && !self.worker.busy()
-            && ui.button(tr(self.es, "Read recent log")).clicked()
-        {
-            self.send(if runtime {
-                crate::Request::RuntimeLog {}
-            } else {
-                crate::Request::PluginLog {
-                    plugin_id: self.plugins.log_selected.clone(),
-                }
-            });
-        }
-        let (mut text, dropped) = if runtime {
-            let Some(log) = self.runtime_log.as_ref() else {
-                return;
-            };
-            let lines = log
-                .entries
-                .iter()
-                .map(crate::diagnostics::log_line)
-                .collect::<Vec<_>>();
-            (lines.join("\n"), log.dropped.as_str())
-        } else {
-            let Some(log) = self.plugins.log.as_ref() else {
-                return;
-            };
-            (log.lines.join("\n"), "0")
-        };
-        if text.is_empty() {
-            ui.label(look.muted_text(tr(self.es, "No recent messages")));
-        } else {
-            ui.add(
-                egui::TextEdit::multiline(&mut text)
-                    .font(egui::TextStyle::Monospace)
-                    .interactive(false)
-                    .desired_rows(8)
-                    .desired_width(f32::INFINITY),
-            );
-        }
-        if dropped != "0" {
-            ui.label(format!(
-                "{dropped} {}",
-                tr(self.es, "older messages were discarded")
-            ));
-        }
-    }
-
     fn can_export(&self) -> bool {
         self.connected && self.recovery.is_normal() && !self.transfer_active && !self.updates.busy()
     }
@@ -678,6 +568,245 @@ mod tests {
             }
         })
         .collect()
+    }
+    fn click(app: &mut App, label: &str) {
+        click_in(&egui::Context::default(), app, label);
+    }
+    fn click_in(ctx: &egui::Context, app: &mut App, label: &str) {
+        let look = Look::new(&Default::default());
+        let mut time = ctx.input(|input| input.time) + 1.;
+        let mut render = |events| {
+            time += 0.016;
+            let input = egui::RawInput {
+                events,
+                time: Some(time),
+                ..Default::default()
+            };
+            ctx.run_ui(input, |ui| app.settings_screen(ui, &look))
+        };
+        let view = render(vec![]);
+        let pos = view
+            .shapes
+            .iter()
+            .find_map(|shape| {
+                if let egui::Shape::Text(text) = &shape.shape
+                    && text.galley.job.text == label
+                {
+                    return Some(egui::Rect::from_min_size(text.pos, text.galley.size()).center());
+                }
+                None
+            })
+            .unwrap_or_else(|| panic!("missing {label}"));
+        for pressed in [true, false] {
+            render(vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    pressed,
+                    button: egui::PointerButton::Primary,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ]);
+        }
+    }
+
+    #[test]
+    fn replacing_the_same_plugin_invalidates_its_current_and_pending_log() {
+        for action in ["Update", "Reinstall", "Rollback"] {
+            for pending in [false, true] {
+                let mut app = app_with_logs();
+                let ctx = egui::Context::default();
+                app.open_settings(Section::Plugins);
+                click_in(&ctx, &mut app, "First");
+                click_in(&ctx, &mut app, "View log");
+                let first_log = String::from("first log");
+                if !pending {
+                    finish_job(&mut app);
+                    assert!(texts(&mut app, Section::Plugins).contains(&first_log));
+                }
+                if action != "Update" {
+                    click_in(&ctx, &mut app, "View details");
+                }
+                click_in(&ctx, &mut app, action);
+                finish_job(&mut app);
+                let labels = texts(&mut app, Section::Plugins);
+                assert!(
+                    labels
+                        .iter()
+                        .any(|label| label == "Preparing — not yet activated"),
+                    "{action}: {labels:?}"
+                );
+                assert!(
+                    !labels.contains(&first_log),
+                    "{action}, pending={pending}: {labels:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_new_version_for_the_same_plugin_drops_the_old_log() {
+        use crate::app::reload_tests::{event, worker};
+        let mut app = app_with_logs();
+        app.open_settings(Section::Plugins);
+        click(&mut app, "First");
+        click(&mut app, "View log");
+        finish_job(&mut app);
+        let first = String::from("first log");
+        assert!(texts(&mut app, Section::Plugins).contains(&first));
+        let mut status = app.plugins.status.clone();
+        status["items"][0]["selected"]["major"] = json!(2);
+        app.worker = worker(move |job| {
+            assert!(matches!(job, Job::Plugins));
+            event(Ok(crate::native::Reply::Plugins {
+                catalog: Vec::new(),
+                status: status.clone(),
+            }))
+        });
+        assert!(app.command(Job::Plugins));
+        finish_job(&mut app);
+        let labels = texts(&mut app, Section::Plugins);
+        assert!(labels.iter().any(|label| label == "2.1.0"));
+        assert!(!labels.contains(&first), "{labels:?}");
+    }
+
+    #[test]
+    fn a_log_error_that_disconnects_the_editor_belongs_only_to_its_original_page() {
+        use crate::app::reload_tests::{event, worker};
+        for left in [false, true] {
+            let mut app = app_with_logs();
+            app.worker = worker(|job| {
+                assert!(matches!(
+                    job,
+                    Job::Request(crate::Request::PluginLog { .. })
+                ));
+                let mut result = event(Err(crate::session::Error::protocol()));
+                result.connected = false;
+                result
+            });
+            app.open_settings(Section::Plugins);
+            click(&mut app, "First");
+            click(&mut app, "View log");
+            assert!(app.worker.busy());
+            if left {
+                app.escape_settings();
+                click(&mut app, "Second");
+            }
+            finish_job(&mut app);
+            assert!(!app.connected && app.reconnect_needed);
+            let labels = texts(&mut app, Section::Plugins);
+            assert_eq!(
+                labels
+                    .iter()
+                    .any(|label| label == "That request is not valid"),
+                !left,
+                "{labels:?}"
+            );
+            assert_eq!(app.message_code.is_empty(), left);
+        }
+    }
+
+    fn app_with_logs() -> App {
+        use crate::app::reload_tests::{event, worker};
+        use crate::{Request, native::Reply};
+        use rad_api::{PluginLogView, ResponseData, RuntimeLogView};
+
+        let mut app = app();
+        app.plugins.status = json!({"state":"idle", "items":[
+            {"id":"org.test.one","name":"First","host":"failed","diagnostic":"unsupported_version",
+             "source":"https://github.com/example/one","source_trusted":true,
+             "selected":{"major":1,"minor":1,"patch":0},"previous":{"major":1,"minor":0,"patch":0}},
+            {"id":"org.test.two","name":"Second","host":"ready"}
+        ]});
+        app.worker = worker(|job| {
+            let Job::Request(request) = job else {
+                panic!("expected a request")
+            };
+            let operation = request.operation().as_str().to_owned();
+            let data = match request {
+                Request::PluginAdmin {
+                    plugin_id: Some(id),
+                    ..
+                } if id == "org.test.one" => {
+                    ResponseData::PluginAdministration(rad_api::PluginAdministration {
+                        operation_id: "27".into(),
+                        state: rad_api::PluginAdminState::Preparing,
+                    })
+                }
+                Request::PluginLog { plugin_id } if plugin_id == "org.test.one" => {
+                    ResponseData::PluginLog(PluginLogView {
+                        plugin_id,
+                        lines: vec!["first log".into()],
+                    })
+                }
+                Request::PluginLog { plugin_id } if plugin_id == "org.test.two" => {
+                    return event(Err(crate::session::Error::protocol()));
+                }
+                Request::RuntimeLog {} => ResponseData::RuntimeLog(RuntimeLogView {
+                    entries: vec![],
+                    dropped: "42".into(),
+                }),
+                _ => panic!("unexpected log source"),
+            };
+            event(Ok(Reply::Response {
+                operation,
+                response: rad_api::Response {
+                    v: 1,
+                    id: None,
+                    session_id: None,
+                    status: rad_api::Status::Ok,
+                    error: None,
+                    data,
+                },
+            }))
+        });
+        app
+    }
+    #[test]
+    fn log_replies_stay_on_the_page_that_requested_them() {
+        let mut app = app_with_logs();
+        let first_log = String::from("first log");
+        app.open_settings(Section::Plugins);
+        click(&mut app, "First");
+        click(&mut app, "View log");
+        assert!(app.worker.busy());
+        app.escape_settings();
+        click(&mut app, "Second");
+        finish_job(&mut app);
+        assert!(!texts(&mut app, Section::Plugins).contains(&first_log));
+
+        click(&mut app, "View log");
+        assert!(app.worker.busy());
+        app.escape_settings();
+        click(&mut app, "First");
+        finish_job(&mut app);
+        assert!(app.message.is_empty());
+        assert!(!texts(&mut app, Section::Plugins).contains(&first_log));
+
+        click(&mut app, "View log");
+        finish_job(&mut app);
+        assert!(texts(&mut app, Section::Plugins).contains(&first_log));
+
+        app.open_settings(Section::Application);
+        click(&mut app, "View log");
+        assert!(app.worker.busy());
+        app.open_settings(Section::Plugins);
+        app.open_settings(Section::Application);
+        finish_job(&mut app);
+        let labels = texts(&mut app, Section::Application);
+        assert!(
+            !labels
+                .iter()
+                .any(|label| label == "42 older messages were discarded")
+        );
+        click(&mut app, "View log");
+        finish_job(&mut app);
+        let labels = texts(&mut app, Section::Application);
+        assert!(
+            labels
+                .iter()
+                .any(|label| label == "42 older messages were discarded")
+        );
     }
     #[test]
     fn a_late_restore_preview_requires_confirmation_in_backups() {

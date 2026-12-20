@@ -17,8 +17,9 @@ detalle.
 - **S1 · Funcionamiento, no mecanismo.** En el uso normal no aparecen IDs,
   revisiones, generaciones, códigos, rutas, bytes ni nombres de procesos.
 - **S2 · Detalles técnicos.** En Ajustes, «Automatización» reúne los permisos
-  y los identificadores para scripts. «Avanzado» reúne los registros de RAD y
-  de los plugins. La versión actual se muestra directamente en Actualizaciones.
+  y los identificadores para scripts. «Ver registro» abre el registro de RAD en
+  Aplicación y el de cada plugin compatible en su ficha. La versión actual se
+  muestra directamente en Actualizaciones.
   Cada error tiene «Ver detalles».
 - **S3 · Mensajes llanos con una acción.** Cada error dice qué pasó y ofrece qué
   hacer; siempre hay una salida.
@@ -93,7 +94,7 @@ el estado del dispositivo y el acceso a Ajustes o la vuelta a las teclas.
   sin desplazar el panel. Para planes largos o ventanas pequeñas, se desplaza
   el contenido y las acciones del pie siguen al alcance.
 - **Ajustes.** El menú lateral separa Stream Deck, Aplicación, Plugins, Copias,
-  Automatización, Actualizaciones y Avanzado. El contenido muestra una sección
+  Automatización y Actualizaciones. El contenido muestra una sección
   por vez. En ventanas estrechas, un selector ofrece las mismas secciones.
 - **Transiciones.** Al entrar en la edición se desliza solo el contenido del
   panel, de derecha a izquierda. Al entrar en Ajustes se desliza la pantalla
@@ -130,6 +131,13 @@ el estado del dispositivo y el acceso a Ajustes o la vuelta a las teclas.
 - **Plugins.** Los oficiales se instalan desde una lista, con un botón; uno de
   terceros, pegando su enlace de GitHub. Actualizar usa el origen registrado. Mientras
   un plugin funcione, no se muestran mensajes.
+- **Registros.** Solo al pulsar «Ver registro» se solicitan los mensajes recientes.
+  El editor indica si no hay mensajes y cuántos descartó RAD, si corresponde.
+  Al salir de la sección, cerrar la ficha o perder la conexión, el editor oculta
+  el registro e ignora las respuestas pendientes. Una operación que cambia la
+  selección de un plugin o un aviso de plugins invalida solo el registro del
+  plugin. Los paquetes incompatibles conservan su diagnóstico sin ofrecer
+  «Ver registro».
 - **Paleta de acciones.** «RAD» reúne Carpeta, Esperar, Suspender, Brillo y
   Abrir aplicación. «Aplicaciones» conserva los accesos directos y empieza
   colapsado. Cada plugin tiene su propio grupo con sus acciones y visuales.
@@ -351,7 +359,7 @@ confianza en GitHub oficial y sus límites están en
 - [ ] En el uso normal no aparecen IDs, códigos, rutas, bytes, nombres de procesos
       ni estados internos (S1).
 - [ ] Los permisos e identificadores están en «Automatización» y los demás
-      detalles en «Avanzado» o «Ver detalles» (S2).
+      detalles en «Avanzado» de la tecla, «Ver registro» o «Ver detalles» (S2).
 - [ ] Cada error dice qué pasó en lenguaje llano y ofrece una acción (S3).
 - [ ] Al usuario solo se le pide lo que el sistema no puede decidir (S4).
 - [ ] Cada control aparece solo cuando se puede usar (S5).

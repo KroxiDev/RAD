@@ -12,7 +12,6 @@ pub enum Section {
     Backup,
     Automation,
     Updates,
-    Advanced,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

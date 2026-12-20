@@ -198,9 +198,6 @@ impl App {
                     });
                 }
             }
-            ("runtime_log", rad_api::ResponseData::RuntimeLog(log)) => {
-                self.runtime_log = Some(log.clone());
-            }
             _ => return false,
         }
         true
