@@ -293,7 +293,13 @@ impl Library {
             self.scroll_query = None;
         }
     }
-    fn controls(&mut self, ui: &mut egui::Ui, look: &Look, language: Language) {
+    fn controls(
+        &mut self,
+        ui: &mut egui::Ui,
+        look: &Look,
+        language: Language,
+        copied_key: &mut Option<String>,
+    ) {
         if let Some(mut choice) = self.choice {
             let default = Choice::default();
             color_row(
@@ -325,11 +331,9 @@ impl Library {
             });
             self.choose(choice);
         }
-        if let Some(error) = self.error.clone() {
+        if let Some(error) = &self.error {
             ui.colored_label(look.warn, tr(language, "Could not draw the icon"));
-            ui.collapsing(tr(language, "View details"), |ui| {
-                ui.label(error);
-            });
+            super::clipboard::diagnostic(ui, language, copied_key, "icon-library", error);
             if ui.button(tr(language, "Try again")).clicked() {
                 self.failed = false;
                 self.error = None;
@@ -792,7 +796,8 @@ impl App {
                             });
                         });
                         ui.add_enabled_ui(!self.icon_library.pending(), |ui| {
-                            self.icon_library.controls(ui, look, self.es);
+                            self.icon_library
+                                .controls(ui, look, self.es, &mut self.copied_key);
                         });
                     });
                 if self.icon_library.buttons(ui, look, self.es, can_save) {
@@ -827,10 +832,7 @@ impl App {
                 } else {
                     self.warn(crate::status::describe_failure(&error, self.es));
                 }
-                self.message_code = error.cause.as_ref().map_or_else(
-                    || error.code.clone(),
-                    |cause| format!("{}: {cause}", error.code),
-                );
+                self.set_failure_detail(&error);
                 if unknown {
                     self.resolving_unknown = true;
                 }

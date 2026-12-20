@@ -1,6 +1,6 @@
 use super::{App, look::Look, tr};
 use crate::{
-    service::{AutostartWarning, Failure, FailureKind, Job, Outcome},
+    service::{FailureKind, Job, Outcome, UNIT},
     worker::Polled,
 };
 use eframe::egui;
@@ -11,9 +11,13 @@ pub(super) struct ServiceUi {
     /// The next failed connection asks systemd why.
     inspect_due: bool,
     waiting: bool,
-    failure: Option<Failure>,
+    failure: Option<(FailureKind, &'static str)>,
     /// Autostart needs attention even if the runtime is already connected.
-    warning: Option<AutostartWarning>,
+    warning: bool,
+}
+
+pub(super) fn service_diagnostic(code: &'static str) -> String {
+    format!("{UNIT} · {code}")
 }
 
 impl App {
@@ -40,7 +44,7 @@ impl App {
         if self.connected {
             self.service = ServiceUi {
                 tried: true,
-                warning: self.service.warning.take(),
+                warning: self.service.warning,
                 ..Default::default()
             };
         }
@@ -55,10 +59,7 @@ impl App {
                     self.machine_pending = Some(super::machine::Pending::Unresolved);
                 }
                 self.service.waiting = false;
-                self.service.failure = Some(Failure {
-                    kind: FailureKind::CouldNotStart,
-                    details: "the editor's service worker stopped".into(),
-                });
+                self.service.failure = Some((FailureKind::CouldNotStart, "service_worker_stopped"));
             }
             Polled::Pending => {}
         }
@@ -106,14 +107,20 @@ impl App {
     fn service_done(&mut self, ctx: &egui::Context, outcome: Outcome) {
         ctx.request_repaint();
         if outcome.failure.is_none() && outcome.job != Job::Inspect {
-            self.service.warning = outcome.warning;
+            self.service.warning = outcome.warning.is_some();
         }
         if matches!(outcome.job, Job::SetAutostart(_)) {
-            return self.machine_autostart_done(outcome.failure);
+            return self.machine_autostart_done(outcome.failure.is_none());
         }
         match outcome.failure {
             Some(failure) => {
-                self.service.failure = Some(failure);
+                let code = match (failure.kind, outcome.job) {
+                    (FailureKind::StoppedByError, _) => "service_start_limit_hit",
+                    (_, Job::Inspect) => "service_unavailable",
+                    (_, Job::Retry) => "service_retry_failed",
+                    _ => "service_start_failed",
+                };
+                self.service.failure = Some((failure.kind, code));
                 self.service.waiting = false;
             }
             None if outcome.job == Job::Inspect || self.connected => {
@@ -131,9 +138,9 @@ impl App {
     }
 
     pub(super) fn service_warning_bar(&mut self, ui: &mut egui::Ui, look: &Look) {
-        let Some(warning) = self.service.warning.clone() else {
+        if !self.service.warning {
             return;
-        };
+        }
         ui.horizontal_wrapped(|ui| {
             ui.colored_label(
                 look.warn,
@@ -142,22 +149,24 @@ impl App {
                     "Could not change whether RAD starts with the computer",
                 ),
             );
-            ui.collapsing(tr(self.es, "View details"), |ui| {
-                ui.label(&warning.details);
-            });
+            super::clipboard::diagnostic(
+                ui,
+                self.es,
+                &mut self.copied_key,
+                "autostart",
+                &service_diagnostic("autostart_migration_failed"),
+            );
             if ui.button(tr(self.es, "Dismiss")).clicked() {
-                self.service.warning = None;
+                self.service.warning = false;
             }
         });
     }
 
     /// What the bar says while the runtime does not answer: `None` means "starting".
-    pub(super) fn service_notice(&self) -> Option<Failure> {
-        self.service.failure.clone().or_else(|| {
-            (!self.service.waiting && !self.worker.busy()).then(|| Failure {
-                kind: FailureKind::CouldNotStart,
-                details: "RAD did not answer".into(),
-            })
+    pub(super) fn service_notice(&self) -> Option<(FailureKind, &'static str)> {
+        self.service.failure.or_else(|| {
+            (!self.service.waiting && !self.worker.busy())
+                .then_some((FailureKind::CouldNotStart, "service_no_response"))
         })
     }
 }
@@ -166,9 +175,66 @@ impl App {
 mod tests {
     use super::*;
     use crate::{
-        service::{Answer, Service, Systemctl, UNIT, Unavailable},
+        service::{Answer, AutostartWarning, Failure, Service, Systemctl, Unavailable},
         worker::Worker,
     };
+
+    #[test]
+    fn service_diagnostics_exclude_private_command_output() {
+        use super::super::{clipboard_tests::click_view, machine::Pending};
+        let root = std::env::temp_dir().join(format!("rad-service-copy-{}", std::process::id()));
+        let mut app = App::with_preferences_path(root, None);
+        app.es = crate::preferences::Language::En;
+        app.attempted = true;
+        let failure = Failure {
+            kind: FailureKind::CouldNotStart,
+            details: "systemctl: /home/private/.config/systemd".into(),
+        };
+        let ctx = egui::Context::default();
+        let check = |app: &mut App, draw| {
+            assert!(click_view(&ctx, app, "View details", draw).is_empty());
+            let copied = click_view(&ctx, app, "Copy diagnostic", draw);
+            assert_eq!(copied.len(), 1);
+            assert!(!copied[0].contains("private"), "{copied:?}");
+            assert!(copied[0].contains(UNIT));
+        };
+        app.service_done(
+            &ctx,
+            Outcome {
+                job: Job::Start,
+                failure: Some(failure.clone()),
+                warning: None,
+            },
+        );
+        check(&mut app, App::bar);
+        app.connected = true;
+        app.service_done(
+            &ctx,
+            Outcome {
+                job: Job::Start,
+                failure: None,
+                warning: Some(AutostartWarning {
+                    details: failure.details.clone(),
+                }),
+            },
+        );
+        check(&mut app, App::bar);
+        for pending in [
+            Pending::Autostart(crate::machine::Change::start_with_session(true)),
+            Pending::Restoring,
+        ] {
+            app.machine_pending = Some(pending);
+            app.service_done(
+                &ctx,
+                Outcome {
+                    job: Job::SetAutostart(true),
+                    failure: Some(failure.clone()),
+                    warning: None,
+                },
+            );
+            check(&mut app, App::status_line);
+        }
+    }
 
     #[test]
     fn autostart_migration_warning_remains_visible_after_connecting() {

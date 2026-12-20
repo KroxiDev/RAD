@@ -580,62 +580,73 @@ fn plugin_more(
     look: &Look,
     plugins: &mut PluginUi,
     idle: bool,
-    es: impl Into<crate::preferences::Language> + Copy,
+    es: crate::preferences::Language,
+    copied_key: &mut Option<String>,
 ) {
     let Some(item) = plugins.selected_item().cloned() else {
         return;
     };
     let id = string(&item["id"]);
     ui.add_space(8.);
-    egui::CollapsingHeader::new(tr(es, "View details"))
-        .id_salt(("plugin-details", &id))
-        .show(ui, |ui| {
-            ui.label(look.muted_text(&id).small());
-            ui.label(format!(
-                "{} {} · {} {} · {}",
-                tr(es, "Selected"),
-                version(&item["selected"]),
-                tr(es, "Previous"),
-                version(&item["previous"]),
-                item["host"].as_str().unwrap_or("absent")
-            ));
-            if let Some(source) = item["source"].as_str() {
-                ui.label(source);
-            }
-            if let Some(code) = item["diagnostic"].as_str() {
-                ui.label(code);
-            }
-            if let Some((_, resources)) = plugins.resources.get(&id) {
-                resource_details(ui, resources, es);
-            } else if idle
-                && plugins.manifest_pending.is_none()
-                && ui.button(tr(es, "Declared resources")).clicked()
-            {
-                plugins.manifest_request = Some(id.clone());
-            }
-            if !idle {
-                return;
-            }
-            ui.horizontal_wrapped(|ui| {
-                let registered = item["source"].as_str().and_then(installation_source);
-                if item["source_trusted"] == true
-                    && let Some(source) = registered
-                    && ui.button(tr(es, "Reinstall")).clicked()
-                {
-                    plugins.source = source;
-                    plugins.trusted = true;
-                    plugins.operation_request = Some("reinstall");
+    let host = item["host"].as_str().unwrap_or("absent");
+    let code = item["diagnostic"].as_str().unwrap_or_default();
+    if !code.is_empty() || matches!(host, "failed" | "residual") {
+        let detail = format!(
+            "{id}\n{} {} · {} {} · {host}\n{code}",
+            tr(es, "Selected"),
+            version(&item["selected"]),
+            tr(es, "Previous"),
+            version(&item["previous"]),
+        );
+        super::clipboard::diagnostic(ui, es, copied_key, "plugin", detail.trim_end());
+    }
+    let source = item["source"].as_str();
+    let can_request = idle && plugins.manifest_pending.is_none() && code != "incompatible_plugin";
+    if source.is_some() || plugins.resources.contains_key(&id) || can_request {
+        egui::CollapsingHeader::new(tr(es, "Plugin information"))
+            .id_salt(("plugin-information", &id))
+            .show(ui, |ui| {
+                if let Some(source) = source {
+                    ui.add(egui::Label::new(source).wrap());
                 }
-                if !item["previous"].is_null() && ui.button(tr(es, "Rollback")).clicked() {
-                    plugins.operation_request = Some("rollback");
+                if let Some((_, resources)) = plugins.resources.get(&id) {
+                    resource_details(ui, resources, es);
+                } else if can_request && ui.button(tr(es, "Declared resources")).clicked() {
+                    plugins.manifest_request = Some(id.clone());
                 }
             });
-        });
-    if idle {
-        ui.add_space(8.);
-        if ui.add(look.dangerous(tr(es, "Remove"))).clicked() {
-            plugins.operation_request = Some("uninstall");
-        }
+    }
+    if !idle || plugins.pending_confirmation().is_some() {
+        return;
+    }
+    let trusted = source
+        .filter(|_| item["source_trusted"] == true)
+        .and_then(installation_source);
+    let previous = !item["previous"].is_null();
+    if trusted.is_some() || previous {
+        egui::CollapsingHeader::new(tr(es, "Maintenance"))
+            .id_salt(("plugin-maintenance", &id))
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    if let Some(source) = trusted
+                        && ui.button(tr(es, "Reinstall")).clicked()
+                    {
+                        plugins.source = source;
+                        plugins.trusted = true;
+                        plugins.operation_request = Some("reinstall");
+                    }
+                    if previous {
+                        if ui.button(tr(es, "Rollback")).clicked() {
+                            plugins.operation_request = Some("rollback");
+                        }
+                        ui.label(look.muted_text(version(&item["previous"])));
+                    }
+                });
+            });
+    }
+    ui.add_space(8.);
+    if ui.add(look.dangerous(tr(es, "Remove"))).clicked() {
+        plugins.operation_request = Some("uninstall");
     }
 }
 fn add_plugin(
@@ -1006,11 +1017,7 @@ impl App {
         }
         if let Some(code) = self.plugins.status["error"].as_str() {
             ui.label(crate::status::describe_error(code, self.es));
-            egui::CollapsingHeader::new(tr(self.es, "View details"))
-                .id_salt(("plugin-error", code))
-                .show(ui, |ui| {
-                    ui.label(code);
-                });
+            super::clipboard::diagnostic(ui, self.es, &mut self.copied_key, "plugin-error", code);
         }
         if self.plugins.page_id().is_some() {
             let title = if self.plugins.adding {
@@ -1064,8 +1071,13 @@ impl App {
         }
         if self.plugins.dependency_credentials.as_ref() == Some(&id) {
             ui.add_space(8.);
-            self.credentials
-                .show(ui, &mut self.credential_worker, self.connected, self.es);
+            self.credentials.show(
+                ui,
+                &mut self.credential_worker,
+                self.connected,
+                self.es,
+                &mut self.copied_key,
+            );
             if ui.button(tr(self.es, "Close credentials")).clicked()
                 && self.form_leave.request(self.credentials.editing())
             {
@@ -1096,7 +1108,14 @@ impl App {
             self.show_recent_log(ui, look, Some(&id));
         }
         let can_change = idle && !self.plugin_settings_unapplied();
-        plugin_more(ui, look, &mut self.plugins, can_change, self.es);
+        plugin_more(
+            ui,
+            look,
+            &mut self.plugins,
+            can_change,
+            self.es,
+            &mut self.copied_key,
+        );
     }
     fn plugin_intents(&mut self) {
         if let Some(plugin_id) = self.plugins.manifest_request.take()
@@ -1155,7 +1174,7 @@ impl App {
             .iter()
             .find(|entry| entry.type_key == type_key)
             .map(|entry| entry.shown(self.es).to_owned())
-            .unwrap_or_else(|| type_key.to_owned())
+            .unwrap_or_else(|| tr(self.es, "Plugin").to_owned())
     }
     pub(super) fn current_visual(&self) -> Option<String> {
         self.inspection
@@ -1259,6 +1278,7 @@ impl App {
             self.credentials.clear();
         }
         let mut request = None;
+        let mut form_errors = Vec::new();
         if !self.plugins.form_pending && self.connected {
             if let Some(form) = loaded.form.as_mut() {
                 if matches!(target, FormTarget::Action(_))
@@ -1269,6 +1289,7 @@ impl App {
                 }
                 if form.compatible() {
                     form_ui(ui, look, form, self.es);
+                    form_errors = super::options::list_errors(form);
                 } else {
                     ui.colored_label(look.warn, tr(self.es, "Incompatible parameters preserved; no migration. Remove explicitly if needed."));
                 }
@@ -1312,7 +1333,8 @@ impl App {
                     Ok(None) => {
                         ui.label(look.muted_text(tr(self.es, "Unchanged — nothing to publish")));
                     }
-                    Err(_) => {
+                    Err(code) => {
+                        form_errors.push(code.to_owned());
                         ui.colored_label(
                             look.warn,
                             tr(
@@ -1332,12 +1354,18 @@ impl App {
                 );
             }
         }
-        self.credentials
-            .show(ui, &mut self.credential_worker, self.connected, self.es);
+        self.credentials.show(
+            ui,
+            &mut self.credential_worker,
+            self.connected,
+            self.es,
+            &mut self.copied_key,
+        );
         if self.plugins.form_pending {
             ui.label(look.muted_text(tr(self.es, "Saving — awaiting durable confirmation")));
         }
-        if loaded.form.as_ref().is_none_or(|form| !form.compatible()) {
+        let preserved = loaded.form.as_ref().is_none_or(|form| !form.compatible());
+        if preserved {
             egui::CollapsingHeader::new(tr(self.es, "Preserved configuration (read only)")).show(
                 ui,
                 |ui| {
@@ -1355,10 +1383,15 @@ impl App {
                 },
             );
         }
-        if !matches!(target, FormTarget::Settings(_)) {
-            ui.collapsing(tr(self.es, "View details"), |ui| {
-                ui.label(look.muted_text(&loaded.type_key).small());
-            });
+        if preserved || !form_errors.is_empty() {
+            form_errors.insert(0, loaded.type_key.clone());
+            super::clipboard::diagnostic(
+                ui,
+                self.es,
+                &mut self.copied_key,
+                "plugin-form",
+                &form_errors.join("\n"),
+            );
         }
         if let Some(request) = request
             && self.command(request)

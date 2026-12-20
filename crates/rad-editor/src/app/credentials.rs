@@ -37,6 +37,7 @@ fn field_ui(
     field: &mut Field,
     es: impl Into<crate::preferences::Language> + Copy,
     available: bool,
+    copied_key: &mut Option<String>,
 ) -> Option<Intent> {
     if field.pending {
         ui.label(tr(es, "Saving — awaiting durable confirmation"));
@@ -48,6 +49,7 @@ fn field_ui(
         } else {
             tr(es, "Not saved — operation failed")
         });
+        super::clipboard::diagnostic(ui, es.into(), copied_key, "credential", &error.code);
     }
     if field.state == Some(State::Unavailable) {
         ui.label(tr(es, "Stored credential unavailable — enter it again"));
@@ -284,6 +286,7 @@ impl Panel {
         worker: &mut CredentialWorker,
         connected: bool,
         es: impl Into<crate::preferences::Language> + Copy,
+        copied_key: &mut Option<String>,
     ) {
         if self.fields.is_empty() {
             return;
@@ -312,11 +315,12 @@ impl Panel {
                 if !field.requested || field.checking {
                     ui.label(tr(es, "Checking credential status…"));
                 } else {
-                    operation =
-                        field_ui(ui, field, es, !worker.busy()).map(|intent| match intent {
+                    operation = field_ui(ui, field, es, !worker.busy(), copied_key).map(|intent| {
+                        match intent {
                             Intent::Save(secret) => Operation::Replace(secret),
                             Intent::Remove => Operation::Remove,
-                        });
+                        }
+                    });
                     if !worker.busy()
                         && !field.dirty
                         && operation.is_none()

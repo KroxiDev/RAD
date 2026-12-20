@@ -1,5 +1,6 @@
 use super::{
     App,
+    clipboard::diagnostic,
     look::{Icon, Look},
     settings::layout,
     tr,
@@ -45,6 +46,15 @@ impl App {
             self.leave_settings();
         }
     }
+    fn update_diagnostic(&mut self, ui: &mut egui::Ui, installed: &str, code: &'static str) {
+        diagnostic(
+            ui,
+            self.es,
+            &mut self.copied_key,
+            "update",
+            &format!("{installed} · {code}"),
+        );
+    }
     pub(super) fn updates_view(&mut self, ui: &mut egui::Ui, look: &Look) {
         use crate::updates::{Installation, Verification};
         let rad = tr(self.es, "RAD");
@@ -81,11 +91,9 @@ impl App {
                     ui.label(tr(self.es, "Checking…"));
                 });
             }
-            Verification::Failed(details) => {
+            Verification::Failed(_) => {
                 ui.label(tr(self.es, "Could not check for updates."));
-                ui.collapsing(tr(self.es, "View details"), |ui| {
-                    ui.label(details);
-                });
+                self.update_diagnostic(ui, &installed, "update_check_failed");
             }
             Verification::Current => {
                 ui.label(tr(self.es, "No updates are available."));
@@ -161,11 +169,9 @@ impl App {
             }
         }
         match self.updates.installation() {
-            Installation::Failed(details) => {
+            Installation::Failed(_) => {
                 ui.label(tr(self.es, "Could not install the update."));
-                ui.collapsing(tr(self.es, "View details"), |ui| {
-                    ui.label(details);
-                });
+                self.update_diagnostic(ui, &installed, "update_setup_failed");
             }
             Installation::Cancelled => {
                 ui.label(tr(self.es, "Update cancelled."));
@@ -180,24 +186,17 @@ impl App {
         }
         if let Some(outcome) = self.updates.outcome() {
             match outcome {
-                Ok(Some(result)) => {
-                    ui.label(tr(
-                        self.es,
-                        if result.success {
-                            "RAD was updated."
-                        } else {
-                            "Could not install the update."
-                        },
-                    ));
-                    ui.collapsing(tr(self.es, "View details"), |ui| {
-                        ui.label(&result.details);
-                    });
+                Ok(Some(result)) if result.success => {
+                    ui.label(tr(self.es, "RAD was updated."));
                 }
-                Err(details) => {
+                Ok(Some(_)) | Err(_) => {
                     ui.label(tr(self.es, "Could not install the update."));
-                    ui.collapsing(tr(self.es, "View details"), |ui| {
-                        ui.label(details);
-                    });
+                    let code = if outcome.is_err() {
+                        "update_result_unavailable"
+                    } else {
+                        "update_install_failed"
+                    };
+                    self.update_diagnostic(ui, &installed, code);
                 }
                 Ok(None) => {}
             }

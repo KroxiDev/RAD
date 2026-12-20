@@ -300,8 +300,10 @@ impl App {
                 self.es = preferences.language(&crate::preferences::system_locale());
             }
             Err(error) => {
-                self.warn(tr(self.es, "Language not saved — try again"));
-                self.message_code = error.to_string();
+                self.warn_with_detail(
+                    tr(self.es, "Language not saved — try again"),
+                    error.to_string(),
+                );
             }
         }
     }

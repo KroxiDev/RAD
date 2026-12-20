@@ -214,10 +214,7 @@ impl App {
                     } else {
                         self.warn(reason);
                     }
-                    self.message_code = match &e.cause {
-                        Some(cause) => format!("{}: {cause}", e.code),
-                        None => e.code.clone(),
-                    };
+                    self.set_failure_detail(&e);
                     if e.code == "runtime_unavailable" || e.code == "deadline_exceeded" {
                         self.connected = false;
                     }
@@ -371,16 +368,10 @@ impl App {
                     response: r,
                 }) if operation == "result" => {
                     if let rad_api::ResponseData::Execution(result) = r.data {
-                        let state = match result.state {
-                            rad_api::ExecutionState::Running => "running",
-                            rad_api::ExecutionState::Succeeded => "succeeded",
-                            rad_api::ExecutionState::Failed => "failed",
-                            rad_api::ExecutionState::TimedOut => "timed_out",
-                        };
-                        self.say_run(&json!(result.execution_id), state);
                         if result.state != rad_api::ExecutionState::Running {
                             self.control.terminal();
                         }
+                        self.say_run(result);
                     }
                 }
                 Ok(Reply::NoAppIcon) => {
@@ -401,6 +392,7 @@ impl App {
                             && let Err(error) = self.plugins.accept_manifest(view)
                         {
                             self.warn(crate::status::describe_failure(&error, self.es));
+                            self.set_failure_detail(&error);
                         }
                         return ControlFlow::Break(());
                     }
@@ -414,7 +406,7 @@ impl App {
                         ) && error.code != "cursor_expired"
                         {
                             self.warn(crate::status::describe_failure(&error, self.es));
-                            self.message_code = error.code;
+                            self.set_failure_detail(&error);
                         }
                         return ControlFlow::Break(());
                     }
@@ -471,11 +463,7 @@ impl App {
                         return ControlFlow::Continue(());
                     }
                     match r.status {
-                        rad_client::response::Status::Admitted => {
-                            if let rad_api::ResponseData::Admitted(data) = &r.data {
-                                self.say_run(&json!(data.execution_id), "running")
-                            }
-                        }
+                        rad_client::response::Status::Admitted => self.say(tr(self.es, "Running…")),
                         rad_client::response::Status::Applied => {
                             if matches!(operation.as_str(), "undo" | "redo") {
                                 self.key_panel = Default::default();
@@ -589,8 +577,9 @@ impl App {
                         TransferKind::Export => {
                             self.say(tr(self.es, "Export finished"));
                             if let Some(path) = path {
-                                self.backup_path = path.display().to_string();
-                                self.message_code = self.backup_path.clone();
+                                self.backup_path.clear();
+                                self.exported_backup = Some(path);
+                                self.message_kind = super::MessageKind::Exported;
                             }
                         }
                     }
