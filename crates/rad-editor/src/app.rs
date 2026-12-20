@@ -91,6 +91,41 @@ struct Draft {
     action_ids: Vec<String>,
 }
 impl Draft {
+    fn ordered_ids(&self) -> impl ExactSizeIterator<Item = &String> + Clone {
+        self.order.iter().map(|&i| &self.action_ids[i])
+    }
+    fn order_against<'a>(
+        &self,
+        ids: impl ExactSizeIterator<Item = &'a String> + Clone,
+    ) -> Option<Vec<usize>> {
+        if ids.len() != self.order.len() {
+            return None;
+        }
+        self.ordered_ids()
+            .map(|id| ids.clone().position(|other| other == id))
+            .collect()
+    }
+    fn base_style(&self) -> rad_api::TextStyle {
+        if self.state.is_some() {
+            text_style::from_face(&self.base_face)
+        } else {
+            self.style
+        }
+    }
+    fn differs_from(&self, name: &str, before: &Self) -> bool {
+        self.name != name
+            || self.state_faces() != before.states
+            || (self.state.is_none()
+                && (self.text != before.text
+                    || self.image != before.image
+                    || self.style != before.style))
+            || self.mode != before.mode
+            || self.gesture != before.gesture
+            || self.order != before.order
+            || self.waits != before.waits
+            || self.entries != before.entries
+            || self.brightness_directions != before.brightness_directions
+    }
     fn initial_state(&mut self, observed: Option<&str>, resting: &str, protect: bool) {
         let published = self.state.as_ref().and_then(|id| self.states.get(id));
         let edited = self.text != published.map(|face| face.text.as_str()).unwrap_or_default()
@@ -183,8 +218,10 @@ impl Draft {
         }
         retain(&mut self.mode, &before.mode, &edited.mode);
         retain(&mut self.gesture, &before.gesture, &edited.gesture);
-        if self.action_ids == before.action_ids {
-            retain(&mut self.order, &before.order, &edited.order);
+        if edited.ordered_ids().ne(before.ordered_ids())
+            && let Some(order) = edited.order_against(self.action_ids.iter())
+        {
+            self.order = order;
         }
         for (index, id) in self.action_ids.iter().enumerate() {
             let Some(previous) = before.action_ids.iter().position(|old| old == id) else {
@@ -637,21 +674,49 @@ impl App {
     fn selected(&self) -> Option<String> {
         self.control.selected().map(str::to_owned)
     }
-    fn save_baselines<'a>(&'a self, published: &'a Draft) -> impl Iterator<Item = &'a Draft> {
-        let current = |(selection, sent): &'a (u64, Draft)| {
-            (*selection == self.selection && sent.id == self.draft.id).then_some(sent)
-        };
-        let confirmed = self
-            .saved_draft
+    fn current_save<'a>(&self, (selection, sent): &'a (u64, Draft)) -> Option<&'a Draft> {
+        (*selection == self.selection && sent.id == self.draft.id).then_some(sent)
+    }
+    fn awaiting_previous_selection(&self, view: &Inspection) -> bool {
+        self.saves
+            .values()
+            .any(|(selection, draft)| *selection != self.selection && view.button["id"] == draft.id)
+    }
+    fn confirmed_save(&self) -> Option<&Draft> {
+        self.saved_draft
             .as_ref()
-            .and_then(current)
-            .unwrap_or(published);
-        let uncertain = self
-            .saves
+            .and_then(|saved| self.current_save(saved))
+    }
+    fn uncertain_saves(&self) -> impl Iterator<Item = &Draft> {
+        self.saves
             .values()
             .chain(&self.unknown_saves)
-            .filter_map(current);
-        std::iter::once(confirmed).chain(uncertain)
+            .filter_map(|saved| self.current_save(saved))
+    }
+    fn save_baselines<'a>(
+        &'a self,
+        published: &'a Draft,
+    ) -> impl Iterator<Item = (&'a str, &'a Draft)> {
+        std::iter::once(self.confirmed_save().unwrap_or(published))
+            .chain(self.uncertain_saves())
+            .map(move |sent| {
+                let appearance = if sent.visual_type == self.draft.visual_type {
+                    sent
+                } else {
+                    published
+                };
+                (sent.name.as_str(), appearance)
+            })
+    }
+    fn save_order(&self, published: &Draft) -> Option<Vec<usize>> {
+        let before = self.confirmed_save().unwrap_or(published);
+        if self
+            .uncertain_saves()
+            .any(|sent| sent.ordered_ids().ne(before.ordered_ids()))
+        {
+            return None;
+        }
+        self.draft.order_against(before.ordered_ids())
     }
     fn clear_save_results(&mut self) {
         self.saved_draft = None;

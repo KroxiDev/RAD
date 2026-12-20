@@ -30,6 +30,10 @@ impl Ahead {
         self.inspections.clear();
         self.asked_keys.clear();
     }
+    pub(super) fn forget_inspection(&mut self, id: &str) {
+        self.inspections.remove(id);
+        self.asked_keys.remove(id);
+    }
     pub(super) fn inspection(&self, board: &Board, id: &str) -> Option<&Inspection> {
         self.inspections
             .get(id)

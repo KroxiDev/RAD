@@ -316,24 +316,9 @@ impl App {
     fn key_changes(&self) -> bool {
         self.icon_library.dirty_for(&self.draft.id)
             || self.draft_baseline().is_some_and(|published| {
-                let mut published = Draft::load(published);
-                if let Some(state) = &self.draft.state {
-                    published.select_state(state.clone());
-                }
-                let draft = &self.draft;
-                published.states != draft.state_faces()
-                    || self
-                        .save_baselines(&published)
-                        .any(|before| before.name != draft.name)
-                    || published.text != draft.text
-                    || published.image != draft.image
-                    || published.style != draft.style
-                    || published.mode != draft.mode
-                    || published.gesture != draft.gesture
-                    || published.order != draft.order
-                    || published.waits != draft.waits
-                    || published.entries != draft.entries
-                    || published.brightness_directions != draft.brightness_directions
+                let published = Draft::load(published);
+                self.save_baselines(&published)
+                    .any(|(name, before)| self.draft.differs_from(name, before))
             })
     }
     pub(super) fn save(&mut self) {
@@ -353,13 +338,18 @@ impl App {
                 "A wait is a number of milliseconds, up to 600000 (10 minutes)",
             ));
         };
-        let published_style = super::text_style::from_view(&view.appearance);
-        let base_style = if self.draft.state.is_some() {
-            super::text_style::from_face(&self.draft.base_face)
-        } else {
-            self.draft.style
+        let published = Draft::load(view);
+        let Some(order) = self.save_order(&published) else {
+            self.retry_board();
+            return self.warn(tr(self.es, "Checking what changed…"));
         };
-        let text_position = (base_style.position != published_style.position)
+        let prior_styles = || {
+            self.save_baselines(&published)
+                .map(|(_, before)| before.base_style())
+        };
+        let base_style = self.draft.base_style();
+        let text_position = prior_styles()
+            .any(|style| base_style.position != style.position)
             .then_some(super::text_style::position_name(base_style.position));
         let launchers: Vec<_> = view
             .actions
@@ -383,7 +373,7 @@ impl App {
             text_position,
             mode: &self.draft.mode,
             gesture: &self.draft.gesture,
-            order: &self.draft.order,
+            order: &order,
             waits: &waits,
             launchers: &launchers,
             brightness: &brightness,
@@ -405,12 +395,15 @@ impl App {
                     ..
                 } = change
                 {
-                    a.text_size =
-                        (base_style.size != published_style.size).then_some(Some(base_style.size));
-                    a.text_color = (base_style.color != published_style.color)
+                    a.text_size = prior_styles()
+                        .any(|style| style.size != base_style.size)
+                        .then_some(Some(base_style.size));
+                    a.text_color = prior_styles()
+                        .any(|style| style.color != base_style.color)
                         .then(|| Some(super::text_style::color_string(base_style.color)));
-                    a.text_band =
-                        (base_style.band != published_style.band).then_some(Some(base_style.band));
+                    a.text_band = prior_styles()
+                        .any(|style| style.band != base_style.band)
+                        .then_some(Some(base_style.band));
                     a.states = Some(self.draft.state_faces());
                     if self.draft.state.is_some() {
                         a.text = self.draft.base_face.text.clone();
@@ -679,7 +672,7 @@ impl App {
                                 )
                                 .clicked()
                         {
-                            self.reset_key_draft();
+                            self.discard_key_changes();
                         }
                     } else if let Some(kind) = kind {
                         let (icon, label) = match kind {
@@ -707,19 +700,35 @@ impl App {
     }
 
     pub(super) fn reset_key_draft(&mut self) {
-        let view = self.inspection.take();
-        let state = self.draft.state.clone();
-        self.abandon_appearance();
-        self.key_panel = KeyPanel::default();
-        let Some(view) = view else {
+        self.saves.clear();
+        self.clear_save_results();
+        self.discard_key_changes();
+    }
+    fn discard_key_changes(&mut self) {
+        if self.uncertain_saves().next().is_some()
+            || self.confirmed_save().is_some_and(|saved| {
+                saved.visual_type != self.draft.visual_type
+                    || saved.action_ids != self.draft.action_ids
+            })
+        {
+            self.change_selection(self.selected_slot, self.selected());
+            self.force = true;
             return;
-        };
-        self.draft = Draft::load(&view);
-        if let Some(state) = state {
+        }
+        let state = self.draft.state.clone();
+        self.key_panel = KeyPanel::default();
+        self.discard_appearance_changes();
+        self.draft = self
+            .confirmed_save()
+            .cloned()
+            .or_else(|| self.inspection.as_ref().map(Draft::load))
+            .unwrap_or_default();
+        if let Some(state) = state
+            && self.draft.visual_type.is_some()
+        {
             self.draft.select_state(state);
             self.draft.state_initialized = true;
         }
-        self.inspection = Some(view);
     }
 }
 #[cfg(test)]

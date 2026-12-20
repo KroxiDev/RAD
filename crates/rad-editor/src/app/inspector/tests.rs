@@ -263,6 +263,56 @@ fn restoring_the_original_name_after_save_still_requires_confirming_discard() {
 }
 
 #[test]
+fn discarding_only_the_later_edit_keeps_the_confirmed_key_on_the_next_save() {
+    use crate::app::reload_tests::{board, inspection, worker};
+    use crate::native::Job;
+
+    let ctx = egui::Context::default();
+    let mut app = brightness_key();
+    app.connected = true;
+    app.board = Some(board(7));
+    app.select(1, Some("b2".into()));
+    app.adopt_inspection(inspection(7, vec![]));
+    let (sent, received) = std::sync::mpsc::channel();
+    app.worker = worker(move |job| match job {
+        Job::Request(request @ crate::Request::Edit { .. }) => {
+            sent.send(request.arguments()).unwrap();
+            applied_event("edit")
+        }
+        other => panic!("unexpected {other:?}"),
+    });
+    app.draft.name = "Sent".into();
+    app.draft.text = "Caption".into();
+    app.save();
+    finish_job(&ctx, &mut app);
+    assert!(!app.unsaved());
+    app.draft.text = "Key".into();
+    app.leave_inspector();
+    click(&ctx, &mut app, "Keep editing");
+    app.draft.name = "Discard this".into();
+    click(&ctx, &mut app, "Discard");
+    assert!(!app.unsaved());
+    assert_eq!(app.draft.text, "Caption");
+    app.draft.text = "New caption".into();
+    click(&ctx, &mut app, "Save");
+    finish_job(&ctx, &mut app);
+    for text in ["Caption", "New caption"] {
+        let request = received.try_recv().unwrap();
+        let changes = request["changes"].as_array().unwrap();
+        assert!(
+            changes
+                .iter()
+                .any(|c| c["field"] == "name" && c["value"] == "Sent")
+        );
+        assert!(
+            changes
+                .iter()
+                .any(|c| c["field"] == "appearance" && c["value"]["text"] == text)
+        );
+    }
+}
+
+#[test]
 fn global_permissions_need_a_fresh_overview_before_another_submission() {
     use crate::app::reload_tests::{event, worker};
     use crate::native::{Job, Reply};

@@ -563,14 +563,19 @@ pub(super) fn color_row(
 }
 impl App {
     pub(super) fn abandon_appearance(&mut self) {
-        self.saves.clear();
+        if self.confirmed_save().is_some() || self.uncertain_saves().next().is_some() {
+            self.ahead.forget_inspection(&self.draft.id);
+        }
         self.clear_save_results();
+        self.discard_appearance_changes();
+        self.draft = super::Draft::default();
+        self.inspection = None;
+    }
+    pub(super) fn discard_appearance_changes(&mut self) {
         self.discard_imports();
         self.image_target = None;
         self.appearance_retry = None;
         self.icon_library.reset();
-        self.draft = super::Draft::default();
-        self.inspection = None;
     }
     pub(super) fn queue_image_cleanup(&mut self, tokens: impl IntoIterator<Item = String>) {
         if self.discarded_imports.is_empty() {
@@ -687,17 +692,12 @@ impl App {
         let retry = self.appearance_retry.take();
         if same_key && let Some(source) = retry.as_ref().or(self.draft.source.as_ref()) {
             let published = super::Draft::load(source);
-            for before in self.save_baselines(&published) {
-                if self.draft.name != before.name {
+            for (name, before) in self.save_baselines(&published) {
+                if self.draft.name != name {
                     fresh.name.clone_from(&self.draft.name);
                 }
                 if same_visual {
-                    let baseline = if before.visual_type == fresh.visual_type {
-                        before
-                    } else {
-                        &published
-                    };
-                    fresh.retain_appearance_edits(baseline, &self.draft);
+                    fresh.retain_appearance_edits(before, &self.draft);
                 }
             }
         }

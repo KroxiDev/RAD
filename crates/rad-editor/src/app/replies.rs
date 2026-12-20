@@ -298,6 +298,9 @@ impl App {
                         self.ahead.follow(&board);
                         let board_only = r.inspection.is_none();
                         let fresh = r.inspection.filter(|inspection| {
+                            if self.awaiting_previous_selection(inspection) {
+                                return false;
+                            }
                             self.ahead.keep_inspection(&board, inspection);
                             crate::session::coherent(&board, inspection)
                                 && inspection.button["id"].as_str() == self.control.selected()
@@ -332,6 +335,8 @@ impl App {
                         }
                     }
                 }
+                Ok(Reply::Inspection(v) | Reply::InspectedAhead(v))
+                    if self.awaiting_previous_selection(&v) => {}
                 Ok(Reply::Inspection(v)) => {
                     let Some(board) = self.board.as_ref() else {
                         return ControlFlow::Break(());
