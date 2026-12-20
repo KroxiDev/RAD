@@ -285,6 +285,7 @@ impl App {
             );
             self.machine_section(ui, look);
         });
+        self.show_recent_log(ui, look, None);
     }
 
     fn save_language(&mut self, preferences: Preferences) {
