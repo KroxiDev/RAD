@@ -123,8 +123,8 @@ impl Step {
 }
 
 impl App {
-    fn step(&self, look: &Look, kind: &str, index: usize) -> Step {
-        let label = match kind {
+    pub(in crate::app) fn action_label(&self, kind: &str) -> String {
+        match kind {
             "launcher" => tr(self.es, "Open App").to_owned(),
             "wait" => tr(self.es, "Wait").to_owned(),
             "sleep" => tr(self.es, "Sleep").to_owned(),
@@ -132,7 +132,11 @@ impl App {
             "enter_folder" => tr(self.es, "Open this folder").to_owned(),
             "return" => tr(self.es, "Go back to the parent folder").to_owned(),
             _ => self.plugin_label(kind),
-        };
+        }
+    }
+
+    fn step(&self, look: &Look, kind: &str, index: usize) -> Step {
+        let label = self.action_label(kind);
         let detail = match kind {
             "launcher" => self.application_label(&self.draft.entries[index]),
             "wait" => format!("{} {}", self.draft.waits[index], tr(self.es, "ms")),

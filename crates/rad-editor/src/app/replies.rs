@@ -17,6 +17,7 @@ impl App {
         }
         if let Polled::Ready(mut event) = polled {
             if let Ok(Reply::Saved { ticket, result }) = event.result {
+                self.permission_result(ticket, &result);
                 if let Some((selection, draft)) = self.saves.remove(&ticket)
                     && selection == self.selection
                     && draft.id == self.draft.id
@@ -220,6 +221,9 @@ impl App {
                 }
                 Ok(Reply::RecoveryRequired) => self.enter_recovery(),
                 Ok(Reply::Connected) => {
+                    self.permission_save.connected();
+                    self.ahead = Default::default();
+                    self.inspect_needed = self.selected().is_some();
                     self.recovery = Default::default();
                     self.recovery_due = false;
                     self.machine = None;
@@ -253,9 +257,10 @@ impl App {
                                 }
                             }
                         }
-                        if self.global_permissions["own"] == self.status["global_permissions"] {
-                            self.global_permissions["own"] = r.status["global_permissions"].clone();
-                        }
+                        self.refresh_permissions(
+                            &r.status["global_permissions"],
+                            r.board.is_some(),
+                        );
                         if self.status["view_revision"] != r.status["view_revision"] {
                             self.plugins.dependencies.reset();
                             self.plugins.dependency_status_due = true;
@@ -467,6 +472,10 @@ impl App {
                                 self.unknown_saves.clear();
                                 self.appearance_retry = None;
                                 self.icon_library.reset();
+                            }
+                            if operation == "set_permissions" {
+                                self.overview_due = true;
+                                self.ahead.forget_inspections();
                             }
                             if operation == "edit" {
                                 self.discard_imports();

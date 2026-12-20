@@ -16,11 +16,10 @@ detalle.
 
 - **S1 · Funcionamiento, no mecanismo.** En el uso normal no aparecen IDs,
   revisiones, generaciones, códigos, rutas, bytes ni nombres de procesos.
-- **S2 · Detalles técnicos.** En una tecla, «Avanzado» reúne los IDs para
-  copiar y los permisos de la tecla y sus acciones. En Ajustes, «Automatización»
-  controla los permisos globales. «Ver registro» abre el registro de RAD en
-  Aplicación y el de cada plugin compatible en su ficha. La versión actual se muestra
-  directamente en Actualizaciones.
+- **S2 · Detalles técnicos.** En Ajustes, «Automatización» reúne los permisos
+  y los identificadores para scripts. «Ver registro» abre el registro de RAD en
+  Aplicación y el de cada plugin compatible en su ficha. La versión actual se
+  muestra directamente en Actualizaciones.
   Cada error tiene «Ver detalles».
 - **S3 · Mensajes llanos con una acción.** Cada error dice qué pasó y ofrece qué
   hacer; siempre hay una salida.
@@ -107,6 +106,23 @@ el estado del dispositivo y el acceso a Ajustes o la vuelta a las teclas.
 - **Resolver antes de preguntar.** Ante un resultado desconocido, el editor vuelve a
   leer el estado y muestra lo que ocurrió; solo si no puede saberlo lo dice en
   lenguaje llano. La acción se repite solo si el usuario la pide.
+- **Automatización.** En Ajustes, «Consultar», «Modificar» y «Ejecutar»
+  definen los permisos globales. «Excepciones e identificadores» permite
+  recorrer carpetas sin cambiar la carpeta activa del deck. Parte de la
+  tecla seleccionada, si la hay. Las posiciones distinguen a las teclas con
+  el mismo nombre. Se pueden copiar los identificadores de la carpeta, la
+  tecla y cada acción del plan.
+  La tecla hereda los permisos globales y cada acción hereda los de la
+  tecla. Al desactivar la herencia, los permisos propios empiezan con los valores
+  efectivos publicados. Cada «Aplicar permisos» guarda solo el cambio de su
+  fila. Los permisos globales se aplican por separado. Tras enviarlos,
+  el editor espera a leer los permisos publicados antes de admitir otro
+  cambio. Si falla esa lectura, «Volver a leer los permisos» recupera los
+  permisos globales y después el tablero si falta para las excepciones.
+  Si las revisiones difieren, el editor vuelve a leer ambas vistas una vez.
+  «Reintentar» permite recuperar las excepciones sin repetir el envío ni
+  perder los borradores. Modificar o ejecutar activa la consulta y
+  desactivar la consulta quita también los otros dos permisos.
 - **Copias.** En Ajustes → Copias, «Export Backup» («Exportar copia» en español)
   guarda con un clic la configuración publicada en `~/RAD Backups`, fuera de los
   datos de RAD, con un nombre nuevo sin sobrescribir otras copias. No exporta al
@@ -347,8 +363,8 @@ confianza en GitHub oficial y sus límites están en
 
 - [ ] En el uso normal no aparecen IDs, códigos, rutas, bytes, nombres de procesos
       ni estados internos (S1).
-- [ ] El detalle técnico está en «Avanzado» de la tecla, «Ver registro» o
-      «Ver detalles» (S2).
+- [ ] Los permisos e identificadores están en «Automatización» y los demás
+      detalles en «Avanzado» de la tecla, «Ver registro» o «Ver detalles» (S2).
 - [ ] Cada error dice qué pasó en lenguaje llano y ofrece una acción (S3).
 - [ ] Al usuario solo se le pide lo que el sistema no puede decidir (S4).
 - [ ] Cada control aparece solo cuando se puede usar (S5).
