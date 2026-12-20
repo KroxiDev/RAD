@@ -277,7 +277,13 @@ Un indicador cambia la apariencia sin añadir un paso al plan. En una posición
 vacía, si el esquema admite los valores iniciales sin campos obligatorios ni
 contraseñas, se crea la tecla y se asigna el indicador sin pedir «Aplicar».
 Si falta información, se abre el formulario del plugin antes de crear la tecla.
-Cancelar conserva la posición vacía.
+Cancelar en ese momento conserva la posición vacía.
+
+Si otra tecla ocupa esa posición o cambia la carpeta, el formulario conserva lo
+escrito y deja de señalar el destino anterior. Para guardar, hay que elegir una
+posición vacía en el tablero, completar los campos obligatorios y pulsar
+«Aplicar». Se puede volver atrás y descartar los cambios incluso si ya no
+quedan posiciones vacías.
 
 La creación y la asignación son dos ediciones que se deshacen por separado.
 El editor comprueba la carpeta, la posición y el contenido de la tecla recién
@@ -314,9 +320,11 @@ Cambiar el visual a otro plugin o tipo, o pasar a Manual, borra el texto y la
 imagen propios de cada estado; Ctrl+Z los recupera. Cambiar solo el dispositivo,
 la escena u otro parámetro los conserva.
 
-Solo para esos visuales, junto a la vista previa aparecen dos pestañas con los
-textos traducidos del manifest. Abren en el estado observado disponible. El texto,
-la imagen importada, la biblioteca de iconos y el estilo editan la cara elegida.
+Los visuales de dos estados, tanto independientes como vinculados, muestran dos
+pestañas junto a la vista previa con los textos traducidos del manifest. En un
+indicador independiente, las opciones fijas son comunes a ambas caras. Al abrir
+el panel se selecciona el estado observado si está disponible. El texto, la
+imagen importada, la biblioteca de iconos y el estilo editan la cara elegida.
 Cada cara tiene un estilo independiente y una cara nueva empieza con el
 predeterminado. Cambiar de pestaña conserva el borrador de texto, estilo y
 medios de ambas caras; invalida la elección local aún no guardada de la biblioteca,

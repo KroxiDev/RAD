@@ -4,7 +4,9 @@ use super::{
     settings::layout,
     string, tr,
 };
-use crate::plugins::{CatalogEntry, FormDraft, FormTarget, LoadedForm, SourceChange, Visual};
+use crate::plugins::{
+    CatalogEntry, FormDraft, FormTarget, IndicatorSlot, LoadedForm, SourceChange, Visual,
+};
 use eframe::egui;
 use serde_json::Value;
 #[cfg(test)]
@@ -70,6 +72,12 @@ impl PluginUi {
         self.form = None;
         self.initial_fields = None;
         self.form_load_current = false;
+    }
+    pub(super) fn new_indicator_slot(&self) -> Option<&IndicatorSlot> {
+        match self.form.as_ref()? {
+            (FormTarget::NewIndicator(slot), _) => Some(slot),
+            _ => None,
+        }
     }
     pub(super) fn form_edited(&self) -> bool {
         self.form.as_ref().is_some_and(|(_, loaded)| {
@@ -960,6 +968,38 @@ impl App {
         true
     }
 
+    pub(super) fn indicator_slot_ready(&self, slot: &IndicatorSlot) -> bool {
+        self.selected_slot == Some(slot.position)
+            && self.control.selected().is_none()
+            && self
+                .board
+                .as_ref()
+                .is_some_and(|board| board.folder["id"] == slot.folder)
+            && self.empty_slot(slot.position)
+    }
+    fn displaced_indicator(&self) -> bool {
+        self.selected_slot.is_none() && self.plugins.new_indicator_slot().is_some()
+    }
+    pub(super) fn choose_indicator_slot(&mut self, position: usize) -> bool {
+        if !self.displaced_indicator()
+            || self.plugins.form_pending
+            || self.resolving_unknown
+            || !self.empty_slot(position)
+        {
+            return false;
+        }
+        let Some(folder) = self.folder() else {
+            return false;
+        };
+        let Some((FormTarget::NewIndicator(slot), _)) = &mut self.plugins.form else {
+            return false;
+        };
+        slot.folder = folder;
+        slot.position = position;
+        self.selected_slot = Some(position);
+        self.form_leave.reset();
+        true
+    }
     pub(super) fn place_indicator(&mut self, position: usize, key: &str) {
         if !self.connected || self.plugins.form_pending || self.plugins.form_loading {
             return;
@@ -985,8 +1025,11 @@ impl App {
             }
             return;
         }
+        if !self.empty_slot(position) {
+            return;
+        }
         let Some(folder) = self.folder() else { return };
-        let slot = crate::plugins::IndicatorSlot {
+        let slot = IndicatorSlot {
             folder,
             position,
             name: self
@@ -1328,8 +1371,12 @@ impl App {
             return;
         };
         if let Some(form) = &loaded.form {
+            let context = match &target {
+                FormTarget::NewIndicator(_) => format!("indicator:{}", loaded.type_key),
+                _ => format!("{target:?}:{}", loaded.type_key),
+            };
             self.credentials.bind(
-                &format!("{target:?}:{}", loaded.type_key),
+                &context,
                 &loaded.type_key,
                 &form.definition.credential_slots,
             );
@@ -1339,6 +1386,18 @@ impl App {
         let mut request = None;
         let mut form_errors = Vec::new();
         if !self.plugins.form_pending && self.connected {
+            let needs_slot = matches!(&target, FormTarget::NewIndicator(slot) if !self.indicator_slot_ready(slot));
+            if needs_slot {
+                let available = self.board.as_ref().is_some_and(|board| {
+                    (0..board.grid.key_count()).any(|position| self.empty_slot(position))
+                });
+                let prompt = if available {
+                    "Choose an empty key on the deck to use these settings."
+                } else {
+                    "No empty keys in this folder. Go back to discard these settings."
+                };
+                ui.colored_label(look.warn, tr(self.es, prompt));
+            }
             if let Some(form) = loaded.form.as_mut() {
                 if matches!(target, FormTarget::Action(_))
                     && self.current_visual().is_none()
@@ -1355,7 +1414,7 @@ impl App {
                 ui.add_space(4.);
                 match form.publish() {
                     Ok(Some(value)) => {
-                        if ui.add(look.primary(tr(self.es, "Apply"))).clicked() {
+                        if !needs_slot && ui.add(look.primary(tr(self.es, "Apply"))).clicked() {
                             let linked = form.texts.binds_visual(&loaded.type_key);
                             let destination = match &target {
                                 FormTarget::AddAction(button) => Some((
@@ -1477,7 +1536,9 @@ impl App {
             .is_some_and(|(target, _)| !matches!(target, FormTarget::Settings(_)))
     }
     fn key_form_unapplied(&self) -> bool {
-        self.plugins.form_edited() || self.credentials.editing()
+        self.plugins.form_edited()
+            || self.credentials.editing()
+            || (self.displaced_indicator() && !self.new_name.is_empty())
     }
     pub(super) fn leave_key_form(&mut self) {
         if self.form_leave.request(self.key_form_unapplied()) {
@@ -1485,6 +1546,9 @@ impl App {
         }
     }
     fn close_form(&mut self) {
+        if self.displaced_indicator() {
+            self.new_name.clear();
+        }
         self.plugins.clear_form();
         self.credentials.clear();
         self.form_leave.reset();

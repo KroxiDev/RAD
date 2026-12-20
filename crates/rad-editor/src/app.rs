@@ -697,6 +697,14 @@ impl App {
             .as_str()
             .map(str::to_owned)
     }
+    fn empty_slot(&self, position: usize) -> bool {
+        self.board.as_ref().is_some_and(|board| {
+            position < board.grid.key_count()
+                && board.folder["fields"]["slots"]
+                    .get(position)
+                    .is_some_and(Value::is_null)
+        })
+    }
     fn select(&mut self, position: usize, id: Option<String>) {
         self.change_selection(Some(position), id);
     }
@@ -749,7 +757,22 @@ impl App {
         );
         self.send(request);
     }
-    fn follow_selection(&mut self) {
+    fn follow_selection(&mut self, changed_folder: bool) {
+        if changed_folder {
+            self.pending_paste = None;
+        }
+        if let Some(slot) = self.plugins.new_indicator_slot() {
+            if !self.indicator_slot_ready(slot) {
+                self.selected_slot = None;
+            }
+            return;
+        }
+        if changed_folder {
+            self.clear_key_editor();
+            self.control.select(None);
+            self.selected_slot = None;
+            return;
+        }
         match self.selected() {
             Some(id) => {
                 let position = (0..self.board.as_ref().map_or(0, |b| b.grid.key_count()))

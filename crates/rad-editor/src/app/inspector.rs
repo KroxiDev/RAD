@@ -563,10 +563,7 @@ impl App {
         } else {
             (ui.available_width() * 0.26).clamp(86., 100.)
         };
-        let indicator = self.indicator_appearance(ui, look, id, side);
-        if !indicator {
-            self.key_appearance(ui, look, id, side);
-        }
+        let indicator = self.key_appearance(ui, look, id, side);
         ui.separator();
         if indicator && actions.is_empty() {
             if labeled_button(

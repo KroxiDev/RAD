@@ -582,6 +582,8 @@
   "Choose a key to change its appearance": "Choose a key to change its appearance",
   "Choose action": "Choose action",
   "Choose an empty key for the folder": "Choose an empty key for the folder",
+  "Choose an empty key on the deck to use these settings.": "Choose an empty key on the deck to use these settings.",
+  "No empty keys in this folder. Go back to discard these settings.": "No empty keys in this folder. Go back to discard these settings.",
   "Choose what scripts can do. Individual keys and actions can have their own permissions.": "Choose what scripts can do. Individual keys and actions can have their own permissions.",
   "Close editor (Esc)": "Close editor (Esc)",
   "Create key": "Create key",

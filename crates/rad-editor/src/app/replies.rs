@@ -154,6 +154,10 @@ impl App {
                     }
                     if event.plugin_apply {
                         self.plugins.form_pending = false;
+                        if (key_created || e.unknown) && self.plugins.new_indicator_slot().is_some()
+                        {
+                            self.selected_slot = None;
+                        }
                         if e.unknown
                             && let Some((crate::plugins::FormTarget::Settings(id), _)) =
                                 self.plugins.form.as_ref()
@@ -317,14 +321,7 @@ impl App {
                             self.inspect_needed = self.selected().is_some();
                         }
                         self.board = Some(board);
-                        if changed_folder {
-                            self.pending_paste = None;
-                            self.clear_key_editor();
-                            self.control.select(None);
-                            self.selected_slot = None;
-                        } else {
-                            self.follow_selection();
-                        }
+                        self.follow_selection(changed_folder);
                         self.follow_paste();
                         if let Some((position, action)) = self.pending_action.take()
                             && let Some(id) = self.slot_id(position)

@@ -582,6 +582,8 @@
   "Choose a key to change its appearance": "Elige una tecla para cambiar su apariencia",
   "Choose action": "Elegir acción",
   "Choose an empty key for the folder": "Elige una tecla vacía para la carpeta",
+  "Choose an empty key on the deck to use these settings.": "Elige una tecla vacía en el tablero para usar estos ajustes.",
+  "No empty keys in this folder. Go back to discard these settings.": "No hay teclas vacías en esta carpeta. Vuelve atrás para descartar estos ajustes.",
   "Choose what scripts can do. Individual keys and actions can have their own permissions.": "Elige qué pueden hacer los scripts. Cada tecla o acción puede tener sus propios permisos.",
   "Close editor (Esc)": "Cerrar edición (Esc)",
   "Create key": "Crear tecla",
