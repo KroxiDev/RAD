@@ -459,6 +459,63 @@ fn a_stale_save_after_undo_preserves_the_later_edit_to_the_original_caption() {
 }
 
 #[test]
+fn retrying_a_stale_save_keeps_the_latest_name_and_wait_duration() {
+    use crate::app::reload_tests::{board, event, inspection, worker};
+    use crate::native::Job;
+    use crate::session::Error;
+
+    let view = |revision, name: &str, duration| {
+        let wait =
+            json!({"id":"a3","fields":{"type":"wait","parameters":{"milliseconds":duration}}});
+        let mut view = inspection(revision, vec![wait]);
+        view.button["fields"]["name"] = json!(name);
+        view.appearance["visual_type"] = json!("org.rad.audio#microphone");
+        view.appearance["states"] = json!({"muted":{"text":"Quiet"}});
+        view
+    };
+    let ctx = egui::Context::default();
+    let mut app = brightness_key();
+    app.connected = true;
+    app.board = Some(board(7));
+    app.select(1, Some("b2".into()));
+    app.adopt_inspection(view(7, "Original", 100));
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.worker = worker(move |job| match job {
+        Job::Request(request @ crate::Request::Edit { .. }) => {
+            tx.send(request.arguments()).unwrap();
+            event(Err(Error {
+                code: "cursor_expired".into(),
+                ..Error::protocol()
+            }))
+        }
+        other => panic!("unexpected {other:?}"),
+    });
+    app.draft.select_state("muted".into());
+    app.draft.text = "Edited".into();
+    app.save();
+    app.adopt_inspection(view(8, "First", 200));
+    finish_job(&ctx, &mut app);
+    assert_eq!(rx.try_recv().unwrap()["expected_revision"], "7");
+    app.adopt_inspection(view(9, "Latest", 300));
+    app.save();
+    finish_job(&ctx, &mut app);
+    let retry = rx.try_recv().unwrap();
+    assert_eq!(retry["expected_revision"], "9");
+    let changes = retry["changes"].as_array().unwrap();
+    assert!(
+        changes
+            .iter()
+            .any(|c| c["field"] == "name" && c["value"] == "Latest")
+    );
+    assert!(changes.iter().any(|c| c["id"] == "a3" && c["value"] == 300));
+    assert!(
+        changes
+            .iter()
+            .any(|c| c["value"]["states"]["muted"]["text"] == "Edited")
+    );
+}
+
+#[test]
 fn global_permissions_need_a_fresh_overview_before_another_submission() {
     use crate::app::reload_tests::{event, worker};
     use crate::native::{Job, Reply};

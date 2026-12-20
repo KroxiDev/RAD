@@ -703,9 +703,7 @@ impl App {
                     fresh.retain_appearance_edits(before, &self.draft);
                 }
             }
-            if !self.pending_history.is_empty() {
-                self.rebase_pending_history(&published, &super::Draft::load(&view));
-            }
+            self.rebase_after_read(&fresh);
         }
         self.clear_save_results();
         if retry.is_some() {

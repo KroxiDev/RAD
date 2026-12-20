@@ -39,10 +39,10 @@ impl App {
                             if response.status == rad_api::Status::Applied =>
                         {
                             self.readback_base = None;
-                            self.saved_draft = Some(save.key);
+                            self.saved_draft = Some(save);
                             self.unknown_saves.clear();
                         }
-                        Err(error) if error.unknown => self.unknown_saves.push(save.key),
+                        Err(error) if error.unknown => self.unknown_saves.push(save),
                         Err(error)
                             if error.code == "cursor_expired" || self.readback_base.is_some() =>
                         {

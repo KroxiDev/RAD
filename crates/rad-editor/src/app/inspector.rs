@@ -3,7 +3,7 @@ mod move_folder;
 mod steps;
 
 use super::{
-    App, Draft, Drag, PendingSave,
+    App, Draft, Drag, SaveSnapshot,
     look::{Icon, Look, icon_button, paint_icon, single_line},
     string, tr,
 };
@@ -491,9 +491,11 @@ impl App {
         } else if let Some(ticket) = self.queue_edit(request) {
             self.saves.insert(
                 ticket,
-                PendingSave {
+                SaveSnapshot {
                     key: (self.selection, self.draft.snapshot()),
                     indicator: dirty.indicator,
+                    visual_changed: false,
+                    actions_changed: false,
                 },
             );
         }
@@ -851,10 +853,9 @@ impl App {
     fn discard_key_changes(&mut self) {
         if self.readback_base.is_some()
             || self.uncertain_saves().next().is_some()
-            || self.confirmed_save().is_some_and(|saved| {
-                saved.visual_type != self.draft.visual_type
-                    || saved.action_ids != self.draft.action_ids
-            })
+            || self
+                .current_saves()
+                .any(|save| save.visual_changed || save.actions_changed)
         {
             self.change_selection(self.selected_slot, self.selected());
             self.force = true;

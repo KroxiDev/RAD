@@ -75,9 +75,11 @@ enum FolderMove {
     Submitted,
     Checking,
 }
-struct PendingSave {
+struct SaveSnapshot {
     key: (u64, Draft),
     indicator: bool,
+    visual_changed: bool,
+    actions_changed: bool,
 }
 #[derive(Clone, Default)]
 struct Draft {
@@ -395,11 +397,11 @@ pub struct App {
     draft: Draft,
     save_ticket: u64,
     permission_save: settings::automation::PermissionSave,
-    saves: std::collections::BTreeMap<u64, PendingSave>,
+    saves: std::collections::BTreeMap<u64, SaveSnapshot>,
     pending_history: std::collections::BTreeMap<u64, inspector::PendingHistory>,
     readback_base: Option<Draft>,
-    saved_draft: Option<(u64, Draft)>,
-    unknown_saves: Vec<(u64, Draft)>,
+    saved_draft: Option<SaveSnapshot>,
+    unknown_saves: Vec<SaveSnapshot>,
     icon_library: icon_library::Library,
     key_panel: inspector::KeyPanel,
     moving_keys: std::collections::BTreeMap<String, FolderMove>,
@@ -685,11 +687,8 @@ impl App {
         for pending in std::mem::take(&mut self.pending_history).into_values() {
             self.history_unknown(pending);
         }
-        self.unknown_saves.extend(
-            std::mem::take(&mut self.saves)
-                .into_values()
-                .map(|save| save.key),
-        );
+        self.unknown_saves
+            .extend(std::mem::take(&mut self.saves).into_values());
         self.machine_request_failed();
         self.permission_save.lost();
         ctx.request_repaint();
@@ -765,6 +764,21 @@ impl App {
             }
         }
     }
+    fn rebase_after_read(&mut self, fresh: &Draft) {
+        if self.pending_history.is_empty() && self.saves.is_empty() {
+            return;
+        }
+        let previous = self.draft.snapshot();
+        self.rebase_pending_history(&previous, fresh);
+        for save in self.saves.values_mut() {
+            let (selection, sent) = &mut save.key;
+            if *selection == self.selection && sent.id == fresh.id {
+                save.visual_changed |= sent.visual_type != fresh.visual_type;
+                save.actions_changed |= sent.action_ids != fresh.action_ids;
+                *sent = sent.edits_after(&previous, fresh);
+            }
+        }
+    }
     fn awaiting_previous_selection(&self, view: &Inspection) -> bool {
         self.saves
             .values()
@@ -774,14 +788,20 @@ impl App {
     fn confirmed_save(&self) -> Option<&Draft> {
         self.saved_draft
             .as_ref()
-            .and_then(|saved| self.current_save(saved))
+            .and_then(|saved| self.current_save(&saved.key))
+    }
+    fn current_saves(&self) -> impl Iterator<Item = &SaveSnapshot> {
+        self.saves
+            .values()
+            .chain(&self.saved_draft)
+            .chain(&self.unknown_saves)
+            .filter(|save| self.current_save(&save.key).is_some())
     }
     fn uncertain_saves(&self) -> impl Iterator<Item = &Draft> {
         self.saves
             .values()
-            .map(|save| &save.key)
             .chain(&self.unknown_saves)
-            .filter_map(|saved| self.current_save(saved))
+            .filter_map(|saved| self.current_save(&saved.key))
     }
     fn save_baselines<'a>(
         &'a self,
@@ -806,9 +826,10 @@ impl App {
     }
     fn save_order(&self, published: &Draft) -> Option<Vec<usize>> {
         let before = self.confirmed_save().unwrap_or(published);
-        if self
-            .uncertain_saves()
-            .any(|sent| sent.ordered_ids().ne(before.ordered_ids()))
+        if self.current_saves().any(|save| save.actions_changed)
+            || self
+                .uncertain_saves()
+                .any(|sent| sent.ordered_ids().ne(before.ordered_ids()))
         {
             return None;
         }
