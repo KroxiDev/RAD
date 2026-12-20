@@ -229,8 +229,10 @@ el estado del dispositivo y el acceso a Ajustes o la vuelta a las teclas.
   Una actualización de otra parte de la configuración conserva el borrador de la
   tecla seleccionada y actualiza sus campos intactos contra la nueva lectura.
   Los campos editados localmente se conservan aunque también cambien fuera del
-  editor; los parámetros de cada acción se comparan por separado. Deshacer o
-  rehacer confirmado reemplaza el borrador con el resultado del historial.
+  editor. Los parámetros de cada acción se comparan por separado. Si falla la
+  lectura de la tecla, su nombre sigue visible y salir con cambios pendientes
+  requiere confirmación. «Reintentar» recupera la lectura para seguir editando.
+  Deshacer o rehacer confirmado reemplaza el borrador con el resultado del historial.
 - **Borrar.** La papelera del panel o Supr borran la tecla seleccionada, o la
   carpeta a la que entra, sin confirmación. Supr solo actúa en la vista
   principal de la tecla, con las mismas restricciones que copiar y pegar.
@@ -265,6 +267,10 @@ el estado del dispositivo y el acceso a Ajustes o la vuelta a las teclas.
   Esta comprobación y `MoveFolder` son dos peticiones. Si otra edición ocupa
   el hueco entre ambas, el runtime puede intercambiar las teclas y conserva
   las dos. Ctrl+Z permite deshacer el movimiento.
+  Desde el envío hasta la siguiente lectura del tablero, el inspector de
+  la tecla de entrada queda en modo de solo lectura. Se puede seleccionar
+  otra tecla. Si falla la lectura, «Reintentar» consulta el tablero sin
+  repetir el movimiento.
 - **Progreso.** Las transferencias muestran una barra.
 - **Puesta en marcha.** El editor arranca RAD y ofrece «Iniciar RAD con el equipo»;
   el usuario nunca usa la terminal ([ADR 0012](adr/0012-servicio-gestionado-por-el-editor.md)).

@@ -139,6 +139,61 @@ fn native_action_editor_keeps_local_changes_and_reloads_untouched_fields() {
     assert!(rendered.iter().any(|(label, _)| label == "Increase (+10)"));
 }
 
+#[test]
+fn a_queued_folder_move_waits_for_a_new_board_after_an_unknown_result() {
+    use crate::app::reload_tests::{board, event, inspection, worker};
+    use crate::native::{Job, Reply};
+    use crate::session::{Error, Refresh};
+
+    let ctx = egui::Context::default();
+    let mut app = brightness_key();
+    app.connected = true;
+    let root = board(7);
+    let view = inspection(
+        7,
+        vec![json!({"id":"a2","fields":{"type":"enter_folder","folder_id":"f2"}})],
+    );
+    app.ahead.follow(&root);
+    app.ahead.keep_inspection(&root, &view);
+    app.board = Some(root.clone());
+    app.select(1, Some("b2".into()));
+    let (sent, received) = std::sync::mpsc::channel();
+    app.worker = worker(move |job| match job {
+        Job::Refresh { board: true, .. } => event(Ok(Reply::Refresh(Refresh {
+            status: Value::Null,
+            board: Some(root.clone()),
+            inspection: None,
+        }))),
+        Job::MoveFolder { .. } => {
+            sent.send(()).unwrap();
+            event(Err(Error {
+                code: "io_error".into(),
+                unknown: true,
+                ..Error::protocol()
+            }))
+        }
+        other => panic!("unexpected {other:?}"),
+    });
+    click(&ctx, &mut app, "Move folder");
+    click(&ctx, &mut app, "1");
+    assert!(app.command(Job::Refresh {
+        board: true,
+        overview: false,
+        selected: None
+    }));
+    click(&ctx, &mut app, "Move");
+    click(&ctx, &mut app, "Key");
+    assert!(!ctx.text_edit_focused(), "the move is in flight");
+    finish_job(&ctx, &mut app);
+    click(&ctx, &mut app, "Key");
+    assert!(!ctx.text_edit_focused(), "the first read predates the move");
+    app.pump_reads();
+    finish_job(&ctx, &mut app);
+    click(&ctx, &mut app, "Key");
+    assert!(ctx.text_edit_focused(), "the key is still in the folder");
+    assert_eq!(received.try_iter().count(), 1, "no replay");
+}
+
 fn permissions_applied() -> crate::native::Event {
     use crate::app::reload_tests::event;
     use crate::native::Reply;

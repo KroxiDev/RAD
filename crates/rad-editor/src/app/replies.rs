@@ -1,4 +1,4 @@
-use super::{App, string, tr, visual_type};
+use super::{App, FolderMove, string, tr, visual_type};
 use crate::{
     native::{Job, Reply, TransferKind},
     worker::Polled,
@@ -279,6 +279,8 @@ impl App {
                         ));
                     }
                     if let Some(board) = r.board {
+                        self.moving_keys
+                            .retain(|_, movement| matches!(movement, FolderMove::Submitted));
                         let changed_folder = self
                             .board
                             .as_ref()

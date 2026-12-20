@@ -89,6 +89,7 @@ pub(super) fn title_bar(ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui))
 impl App {
     pub(super) fn key_shortcuts_available(&self) -> bool {
         self.key_panel.page == Page::Key
+            && !self.moving_selected()
             && self.key_panel.pick.is_none()
             && !self.key_panel.leave.asking(true)
             && !self.key_form_open()
@@ -158,7 +159,7 @@ impl App {
                 let number = format!("{} {}", tr(self.es, "Key"), position + 1);
                 let mut close = false;
                 title_bar(ui, |ui| {
-                    if self.inspection.is_some()
+                    if self.editable_inspection().is_some()
                         && self.key_panel.page == Page::Key
                         && !self.app_picker.open()
                     {
@@ -170,7 +171,7 @@ impl App {
                         )
                         .on_hover_text(tr(self.es, "Name"));
                         ui.label(look.muted_text(&number).size(12.5));
-                    } else if self.inspection.is_some() && !self.draft.name.is_empty() {
+                    } else if self.draft_baseline().is_some() && !self.draft.name.is_empty() {
                         look.heading_label(
                             ui,
                             single_line(
@@ -299,9 +300,22 @@ impl App {
             )
             || self.key_changes()
     }
+    fn draft_baseline(&self) -> Option<&crate::session::Inspection> {
+        self.inspection.as_ref().or_else(|| {
+            self.draft.source.as_ref().filter(|source| {
+                self.control.selected() == Some(self.draft.id.as_str())
+                    && source.button["id"] == self.draft.id
+            })
+        })
+    }
+    fn editable_inspection(&self) -> Option<&crate::session::Inspection> {
+        self.inspection
+            .as_ref()
+            .filter(|view| view.button["id"] == self.draft.id && !self.moving_selected())
+    }
     fn key_changes(&self) -> bool {
         self.icon_library.dirty_for(&self.draft.id)
-            || self.inspection.as_ref().is_some_and(|published| {
+            || self.draft_baseline().is_some_and(|published| {
                 let mut published = Draft::load(published);
                 if let Some(state) = &self.draft.state {
                     published.select_state(state.clone());
@@ -321,16 +335,12 @@ impl App {
             })
     }
     pub(super) fn save(&mut self) {
-        if self.icon_library.dirty_for(&self.draft.id)
-            && self
-                .inspection
-                .as_ref()
-                .is_none_or(|view| view.button["id"].as_str() != Some(self.draft.id.as_str()))
-        {
+        let Some(view) = self.editable_inspection() else {
             return;
-        }
-        let actions = self.inspection.iter().flat_map(|i| &i.actions);
-        let waits: Option<Vec<_>> = actions
+        };
+        let waits: Option<Vec<_>> = view
+            .actions
+            .iter()
             .zip(&self.draft.waits)
             .filter(|(action, _)| action["fields"]["type"] == "wait")
             .map(|(action, typed)| Some((string(&action["id"]), milliseconds(typed)?)))
@@ -341,11 +351,7 @@ impl App {
                 "A wait is a number of milliseconds, up to 600000 (10 minutes)",
             ));
         };
-        let published_style = self
-            .inspection
-            .as_ref()
-            .map(|i| super::text_style::from_view(&i.appearance))
-            .unwrap_or_default();
+        let published_style = super::text_style::from_view(&view.appearance);
         let base_style = if self.draft.state.is_some() {
             super::text_style::from_face(&self.draft.base_face)
         } else {
@@ -353,18 +359,16 @@ impl App {
         };
         let text_position = (base_style.position != published_style.position)
             .then_some(super::text_style::position_name(base_style.position));
-        let launchers: Vec<_> = self
-            .inspection
+        let launchers: Vec<_> = view
+            .actions
             .iter()
-            .flat_map(|i| &i.actions)
             .zip(&self.draft.entries)
             .filter(|(action, _)| action["fields"]["type"] == "launcher")
             .map(|(action, entry)| (string(&action["id"]), entry.clone()))
             .collect();
-        let brightness: Vec<_> = self
-            .inspection
+        let brightness: Vec<_> = view
+            .actions
             .iter()
-            .flat_map(|i| &i.actions)
             .zip(&self.draft.brightness_directions)
             .filter(|(action, _)| action["fields"]["type"] == "brightness")
             .map(|(action, direction)| (string(&action["id"]), *direction))
@@ -388,11 +392,7 @@ impl App {
         } = &mut request
         {
             if self.draft.state.is_some() || self.icon_library.dirty_for(&self.draft.id) {
-                let Some(revision) = self
-                    .inspection
-                    .as_ref()
-                    .and_then(|view| view.button["view_revision"].as_str())
-                else {
+                let Some(revision) = view.button["view_revision"].as_str() else {
                     return;
                 };
                 *expected_revision = Some(revision.to_owned());
@@ -438,14 +438,25 @@ impl App {
     }
     fn key_editor(&mut self, ui: &mut egui::Ui, look: &Look, id: &str) {
         self.prepare_state_tab(ui);
+        let view = self.editable_inspection();
         let reveal = ui.ctx().animate_bool_with_time(
             egui::Id::new(("key-reveal", self.selection)),
-            self.inspection.is_some(),
+            view.is_some(),
             REVEAL_SECONDS,
         );
-        let Some(view) = &self.inspection else {
+        let Some(view) = view else {
             let (preview, _) = ui.allocate_exact_size(egui::Vec2::splat(80.), egui::Sense::hover());
             self.paint_preview(ui, look, id, preview);
+            if self.connected && !self.inspect_needed && !self.force && !self.worker.busy() {
+                if ui.button(tr(self.es, "Retry")).clicked() {
+                    self.retry_board();
+                }
+                return;
+            }
+            if self.moving_selected() {
+                ui.label(look.muted_text(tr(self.es, "Checking what changed…")));
+                return;
+            }
             let waited = self.selected_at.elapsed();
             if waited >= super::LOADING_DELAY {
                 ui.spinner();

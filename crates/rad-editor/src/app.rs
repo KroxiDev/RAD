@@ -62,6 +62,10 @@ enum Drag {
     Folder,
     Reorder(usize),
 }
+enum FolderMove {
+    Submitted,
+    Checking,
+}
 #[derive(Clone, Default)]
 struct Draft {
     source: Option<Inspection>,
@@ -307,6 +311,7 @@ pub struct App {
     unknown_saves: Vec<(u64, Draft)>,
     icon_library: icon_library::Library,
     key_panel: inspector::KeyPanel,
+    moving_keys: std::collections::BTreeMap<String, FolderMove>,
     palette_search_focused: bool,
     selected_slot: Option<usize>,
     last_key_click: Option<(usize, u64)>,
@@ -441,6 +446,7 @@ impl App {
             unknown_saves: Vec::new(),
             icon_library: Default::default(),
             key_panel: Default::default(),
+            moving_keys: Default::default(),
             palette_search_focused: false,
             selected_slot: None,
             last_key_click: None,

@@ -36,7 +36,7 @@ pub(super) fn worker(mut run: impl FnMut(Job) -> Event + Send + 'static) -> Work
         event
     })
 }
-fn board(revision: u64) -> Board {
+pub(super) fn board(revision: u64) -> Board {
     let revision = revision.to_string();
     let mut slots = vec![Value::Null; 32];
     slots[1] = json!({"visibility":"visible","id":"b2"});
@@ -49,7 +49,7 @@ fn board(revision: u64) -> Board {
         }],
     }
 }
-fn inspection(revision: u64, actions: Vec<Value>) -> Inspection {
+pub(super) fn inspection(revision: u64, actions: Vec<Value>) -> Inspection {
     Inspection {
         button: json!({"id":"b2","view_revision":revision.to_string(),"fields":{"name":"Key","mode":"sequential","gesture":"press"}}),
         appearance: json!({"text":"Key","image":null,"text_position":"bottom","visual_type":null}),
@@ -624,6 +624,9 @@ fn an_incomplete_refresh_retains_the_draft_until_a_coherent_inspector_arrives() 
             std::thread::yield_now();
         }
         assert!(app.inspection.is_none());
+        assert!(app.unsaved(), "leaving must still protect the draft");
+        app.save();
+        assert!(!app.worker.busy(), "a stale draft cannot be published");
         app.worker.submit(Job::Inspect("b2".into())).unwrap();
         while app.worker.busy() {
             let _ = app.pump_replies(&ctx);

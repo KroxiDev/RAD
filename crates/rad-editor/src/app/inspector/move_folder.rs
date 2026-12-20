@@ -1,5 +1,11 @@
 use super::{App, Icon, KeyPanel, Look, Page, labeled_button, tr};
-use crate::{app::folder_picker, commands, native::Job, preferences::Language, session::Board};
+use crate::{
+    app::{FolderMove, folder_picker},
+    commands,
+    native::Job,
+    preferences::Language,
+    session::Board,
+};
 use eframe::egui;
 use serde_json::Value;
 
@@ -13,6 +19,12 @@ impl KeyPanel {
 }
 
 impl App {
+    pub(super) fn moving_selected(&self) -> bool {
+        self.control
+            .selected()
+            .is_some_and(|id| self.moving_keys.contains_key(id))
+    }
+
     pub(super) fn move_folder_button(&mut self, ui: &mut egui::Ui, look: &Look, source: &str) {
         let Some(board) = self
             .board
@@ -68,8 +80,7 @@ impl App {
             if !self.worker.busy() && self.ahead.attempted_folder(destination) {
                 ui.colored_label(look.warn, tr(es, "Could not read this folder."));
                 if ui.button(tr(es, "Retry")).clicked() {
-                    self.ahead.retry_missing();
-                    self.force = true;
+                    self.retry_board();
                 }
             }
             return;
@@ -84,8 +95,7 @@ impl App {
         if !self.worker.busy() && self.ahead.incomplete(board) {
             ui.colored_label(look.warn, tr(es, "Some keys could not be read."));
             if ui.button(tr(es, "Retry")).clicked() {
-                self.ahead.retry_missing();
-                self.force = true;
+                self.retry_board();
                 return;
             }
         }
@@ -108,6 +118,9 @@ impl App {
                         .clicked()
                     && self.command(job)
                 {
+                    self.moving_keys
+                        .insert(self.draft.id.clone(), FolderMove::Submitted);
+                    self.force = true;
                     self.key_panel.page = Page::Key;
                 }
                 if ui
