@@ -1,5 +1,5 @@
-mod advanced;
 mod appearance;
+mod move_folder;
 mod steps;
 
 use super::{
@@ -27,7 +27,12 @@ enum Page {
     Adding,
     Image,
     Style,
-    Advanced,
+    MoveFolder {
+        revision: String,
+        path: super::folder_picker::MovePath,
+        destination: String,
+        position: Option<usize>,
+    },
     Action {
         source: ActionSource,
         change: Option<ActionFields>,
@@ -115,7 +120,7 @@ impl App {
             self.icon_library.cancel();
         }
         let dirty = self.unsaved();
-        if dirty && !self.editing_action() && self.key_panel.page != Page::Advanced {
+        if dirty && !self.editing_action() {
             self.key_panel.page = Page::Key;
         }
         self.key_panel.leave.request(dirty)
@@ -151,26 +156,34 @@ impl App {
                     return;
                 };
                 let number = format!("{} {}", tr(self.es, "Key"), position + 1);
-                let name = self
-                    .inspection
-                    .as_ref()
-                    .map(|_| self.draft.name.as_str())
-                    .filter(|s| !s.is_empty());
                 let mut close = false;
                 title_bar(ui, |ui| {
-                    let title = name.unwrap_or(&number);
-                    look.heading_label(
-                        ui,
-                        single_line(
-                            ui.painter(),
-                            title,
-                            ui.available_width() - 124.,
-                            18.,
-                            look.text,
-                        ),
-                    );
-                    if name.is_some() {
+                    if self.inspection.is_some()
+                        && self.key_panel.page == Page::Key
+                        && !self.app_picker.open()
+                    {
+                        ui.add(
+                            look.field(&mut self.draft.name, tr(self.es, "Name"))
+                                .id_salt(("key-name", self.selection))
+                                .font(egui::TextStyle::Heading)
+                                .desired_width(ui.available_width() - 112.),
+                        )
+                        .on_hover_text(tr(self.es, "Name"));
                         ui.label(look.muted_text(&number).size(12.5));
+                    } else if self.inspection.is_some() && !self.draft.name.is_empty() {
+                        look.heading_label(
+                            ui,
+                            single_line(
+                                ui.painter(),
+                                &self.draft.name,
+                                ui.available_width() - 124.,
+                                18.,
+                                look.text,
+                            ),
+                        );
+                        ui.label(look.muted_text(&number).size(12.5));
+                    } else {
+                        look.heading(ui, &number, 18.);
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         close =
@@ -447,7 +460,7 @@ impl App {
         ui.multiply_opacity(reveal);
         let space = ui.available_height();
         let footer = match self.key_panel.page {
-            Page::Key | Page::Advanced if !self.app_picker.open() => {
+            Page::Key if !self.app_picker.open() => {
                 if space < 560. {
                     56.
                 } else {
@@ -473,10 +486,7 @@ impl App {
                 ui.spacing_mut().item_spacing.y = if space < 560. { 8. } else { 12. };
                 match &self.key_panel.page {
                     Page::Key => self.key_body(ui, look, id, &actions, space),
-                    Page::Advanced => {
-                        self.tool_title(ui, look, tr(self.es, "Advanced"));
-                        self.advanced(ui, look, id, &actions);
-                    }
+                    Page::MoveFolder { .. } => self.move_folder_panel(ui, look, &actions),
                     Page::Image | Page::Style => {
                         let image = self.key_panel.page == Page::Image;
                         ui.vertical_centered(|ui| {
@@ -634,18 +644,8 @@ impl App {
                 {
                     self.delete_selected();
                 }
-                if self.key_panel.page == Page::Key
-                    && labeled_button(
-                        ui,
-                        Icon::Phosphor("faders-horizontal"),
-                        tr(self.es, "Advanced"),
-                        look.sub,
-                        false,
-                        0.,
-                    )
-                    .clicked()
-                {
-                    self.key_panel.page = Page::Advanced;
+                if !dirty && let Some(source) = commands::folder_destination(actions) {
+                    self.move_folder_button(ui, look, source);
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if dirty {

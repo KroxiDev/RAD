@@ -88,7 +88,7 @@ impl Exceptions {
                 board.folder["id"].as_str().unwrap_or_default(),
             );
             ui.add_enabled_ui(enabled, |ui| {
-                next = folder_picker::choose(ui, look, es, board, ahead);
+                next = folder_picker::choose(ui, look, es, board, ahead, None);
             });
         };
         let mut key = |ui: &mut egui::Ui| {

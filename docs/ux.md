@@ -89,7 +89,10 @@ el estado del dispositivo y el acceso a Ajustes o la vuelta a las teclas.
   de Acciones. La rejilla conserva el tamaño y la posición para que se pueda
   pasar de una tecla a otra sin perder la referencia. Cerrar la edición devuelve
   la paleta. «Añadir» permite elegir una acción para la tecla actual y volver.
-- **Edición.** En una ventana de escritorio, la vista previa, el texto, la
+- **Edición.** El título de la tecla permite editar su nombre. El número de
+  tecla sigue visible y el nombre se guarda o descarta junto con el resto
+  del borrador. El texto que aparece en la tecla se edita junto a la vista
+  previa. En una ventana de escritorio, la vista previa, el texto, la
   imagen, el gesto y una secuencia habitual de hasta tres acciones deben caber
   sin desplazar el panel. Para planes largos o ventanas pequeñas, se desplaza
   el contenido y las acciones del pie siguen al alcance.
@@ -156,8 +159,8 @@ el estado del dispositivo y el acceso a Ajustes o la vuelta a las teclas.
   La acción se guarda al elegir, sin selección predeterminada. En una posición
   vacía, la tecla se crea en ese momento. Conserva el nombre escrito por el
   usuario o toma el de la aplicación y usa su icono cuando está disponible.
-  Los cambios de aplicación de un lanzador existente se guardan con «Guardar»,
-  también desde «Avanzado».
+  En un lanzador existente se elige otra aplicación desde la acción y se
+  confirma el cambio de la tecla con «Guardar».
 - **Iconos de Aplicaciones.** Solo la lista de la paleta muestra el icono propio
   de cada aplicación. Las filas comparten un recuadro de 29×29 px y radio de
   7 px, que baja a 26×26 px en la vista compacta. El icono cabe centrado en
@@ -251,6 +254,17 @@ el estado del dispositivo y el acceso a Ajustes o la vuelta a las teclas.
   de la paleta se arrastran con su nombre. Si la tecla seleccionada cambia de
   posición en el tablero, sigue seleccionada. Si desaparece, queda seleccionada
   la posición, que puede recibir otra tecla.
+- **Mover una carpeta.** Sin cambios pendientes, el editor de su tecla de
+  entrada ofrece «Mover carpeta». Se elige la carpeta de destino por nombre
+  y una posición libre en su rejilla. La posición de la entrada distingue
+  nombres iguales. Recorrer las carpetas mantiene la navegación del deck y
+  excluye la carpeta que se mueve y sus descendientes. «Volver» permanece
+  en su carpeta. Al cambiar de destino se vuelve a elegir la posición.
+  «Mover» comprueba de nuevo la carpeta, la revisión y el hueco antes de
+  enviar la petición. Si la vista cambió se vuelve a elegir el destino.
+  Esta comprobación y `MoveFolder` son dos peticiones. Si otra edición ocupa
+  el hueco entre ambas, el runtime puede intercambiar las teclas y conserva
+  las dos. Ctrl+Z permite deshacer el movimiento.
 - **Progreso.** Las transferencias muestran una barra.
 - **Puesta en marcha.** El editor arranca RAD y ofrece «Iniciar RAD con el equipo»;
   el usuario nunca usa la terminal ([ADR 0012](adr/0012-servicio-gestionado-por-el-editor.md)).
@@ -364,7 +378,7 @@ confianza en GitHub oficial y sus límites están en
 - [ ] En el uso normal no aparecen IDs, códigos, rutas, bytes, nombres de procesos
       ni estados internos (S1).
 - [ ] Los permisos e identificadores están en «Automatización» y los demás
-      detalles en «Avanzado» de la tecla, «Ver registro» o «Ver detalles» (S2).
+      detalles en «Ver registro» o «Ver detalles» (S2).
 - [ ] Cada error dice qué pasó en lenguaje llano y ofrece una acción (S3).
 - [ ] Al usuario solo se le pide lo que el sistema no puede decidir (S4).
 - [ ] Cada control aparece solo cuando se puede usar (S5).

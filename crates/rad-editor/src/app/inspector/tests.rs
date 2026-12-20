@@ -280,7 +280,6 @@ fn unapplied_permissions_survive_other_edits_but_do_not_use_key_save() {
     app.board = Some(board);
     app.select(1, Some("b2".into()));
     let ctx = egui::Context::default();
-    click(&ctx, &mut app, "Advanced");
     let fields = render(&ctx, &mut app, vec![]);
     assert!(
         !fields
@@ -289,7 +288,7 @@ fn unapplied_permissions_survive_other_edits_but_do_not_use_key_save() {
     );
     assert!(
         !app.unsaved(),
-        "opening Advanced created a permissions edit"
+        "opening the key editor created a permissions edit"
     );
 
     app.open_settings(Section::Automation);

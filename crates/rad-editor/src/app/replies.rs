@@ -44,6 +44,9 @@ impl App {
                 || matches!(event.result, Ok(Reply::Connected | Reply::RecoveryRequired))
             {
                 self.recent_log = Default::default();
+                if self.key_panel.move_destination().is_some() {
+                    self.key_panel = Default::default();
+                }
             } else if abandoned_log_error {
                 return ControlFlow::Break(());
             }
@@ -353,6 +356,13 @@ impl App {
                     }
                 }
                 Ok(Reply::FolderBoard(folder)) => self.ahead.keep_folder(folder),
+                Ok(Reply::MoveDestinationChanged) => {
+                    self.force = true;
+                    self.warn(tr(
+                        self.es,
+                        "The deck changed. Choose the destination again.",
+                    ));
+                }
                 Ok(Reply::Response { operation, .. }) if operation == "launcher_catalog" => {}
                 Ok(Reply::Response {
                     operation,
