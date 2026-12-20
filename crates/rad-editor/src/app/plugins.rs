@@ -31,8 +31,6 @@ pub(super) struct PluginUi {
     pub form_loading: bool,
     form_load_current: bool,
     pub settings_reload: Option<String>,
-    pub log_selected: String,
-    pub log: Option<rad_api::PluginLogView>,
     pub resources: BTreeMap<
         String,
         (
@@ -135,7 +133,6 @@ impl PluginUi {
         self.adding = false;
         self.source_edited = true;
         self.dependency_credentials = None;
-        self.log = None;
         self.resources.clear();
         self.manifest_pending = None;
         self.manifest_invalidated = false;
@@ -971,6 +968,7 @@ impl App {
         }
     }
     pub(super) fn discard_plugin_page(&mut self) {
+        self.recent_log.dismiss();
         if !self.key_form_open()
             && (self.plugins.settings_asked.is_some() || self.plugins.form.is_some())
         {
@@ -1087,7 +1085,10 @@ impl App {
                 .is_some_and(|item| item["has_settings"] == true)
         {
             self.open_plugin_form(&id, None, FormTarget::Settings(id.clone()));
-            self.plugins.settings_asked = self.plugins.form_loading.then_some(id);
+            self.plugins.settings_asked = self.plugins.form_loading.then(|| id.clone());
+        }
+        if self.plugins.selected_item().is_some() {
+            self.show_recent_log(ui, look, Some(&id));
         }
         let can_change = idle && !self.plugin_settings_unapplied();
         plugin_more(ui, look, &mut self.plugins, can_change, self.es);

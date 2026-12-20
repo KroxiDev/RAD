@@ -20,6 +20,7 @@ mod deck;
 mod icon_library;
 mod inspector;
 mod launcher;
+mod logs;
 mod look;
 mod machine;
 mod options;
@@ -377,7 +378,7 @@ pub struct App {
     recovery_due: bool,
     recovery_reset_confirm: bool,
     previous_exit_seen: Option<(String, String)>,
-    runtime_log: Option<rad_api::RuntimeLogView>,
+    recent_log: logs::RecentLog,
 }
 impl App {
     pub fn new(runtime: PathBuf) -> Self {
@@ -507,7 +508,7 @@ impl App {
             recovery_due: false,
             recovery_reset_confirm: false,
             previous_exit_seen: None,
-            runtime_log: None,
+            recent_log: Default::default(),
         };
         if let Some(error) = preference_error {
             app.warn(tr(
@@ -579,6 +580,7 @@ impl App {
         self.machine_request_failed();
         ctx.request_repaint();
         self.connected = false;
+        self.recent_log = Default::default();
         self.icon_library.reset();
         self.attempted = true;
         self.transfer_active = false;
@@ -878,11 +880,9 @@ impl App {
     fn pump_notices(&mut self) {
         if let Some(notices) = &self.notices {
             let (connection, changed) = notices.take();
-            if connection == Some(true) {
-                self.reconnect_needed = true;
-                self.connected = false;
-            }
-            if connection == Some(false) {
+            if let Some(connected) = connection {
+                self.recent_log.dismiss();
+                self.reconnect_needed |= connected;
                 self.connected = false;
             }
             for kind in changed {

@@ -38,6 +38,13 @@ impl App {
             self.finish_application_catalog(&event.result);
             ctx.request_repaint();
             let connection_lost = self.connected && !event.connected;
+            if !event.connected
+                || matches!(event.result, Ok(Reply::Connected | Reply::RecoveryRequired))
+            {
+                self.recent_log = Default::default();
+            } else if event.result.is_err() && self.recent_log.discard_late_error() {
+                return ControlFlow::Break(());
+            }
             if matches!(&event.result, Ok(reply) if !matches!(reply, Reply::Connected)) {
                 self.worker_respawn.answered();
             }
@@ -372,12 +379,8 @@ impl App {
                         }
                         return ControlFlow::Break(());
                     }
-                    if operation == "plugin_log" {
-                        if let rad_api::ResponseData::PluginLog(log) = r.data
-                            && log.plugin_id == self.plugins.log_selected
-                        {
-                            self.plugins.log = Some(log);
-                        }
+                    if matches!(operation.as_str(), "plugin_log" | "runtime_log") {
+                        self.recent_log.accept(r.data);
                         return ControlFlow::Break(());
                     }
                     if operation == "plugin_dependencies" {
