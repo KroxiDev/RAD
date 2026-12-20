@@ -5,7 +5,6 @@ use crate::{
 };
 use eframe::egui;
 use serde_json::Value;
-use std::path::PathBuf;
 
 const WIDTH: f32 = 440.;
 
@@ -111,17 +110,15 @@ impl App {
         ui.label(egui::RichText::new(screen.title(self.es)).heading());
         ui.add_space(12.);
         if screen.offers(Action::Restore) {
-            ui.add(
-                look.field(&mut self.backup_path, tr(self.es, "/path/to/backup.rad"))
-                    .desired_width(f32::INFINITY),
-            );
+            let restore_path = self.backup_field(ui, look);
             let restore = ui.add_enabled(
-                !self.transfer_active && !self.backup_path.trim().is_empty(),
+                !self.transfer_active && restore_path.is_some(),
                 look.primary(Action::Restore.label(self.es)),
             );
             if restore.clicked()
+                && let Some(path) = restore_path
                 && self.command(Job::Transfer {
-                    path: PathBuf::from(self.backup_path.trim()),
+                    path,
                     kind: TransferKind::Restore,
                 })
             {
@@ -157,9 +154,13 @@ impl App {
             ui.add_space(8.);
         }
         if screen.offers(Action::Details) {
-            ui.collapsing(Action::Details.label(self.es), |ui| {
-                ui.label(screen.details(self.es));
-            });
+            super::clipboard::diagnostic(
+                ui,
+                self.es,
+                &mut self.copied_key,
+                "recovery",
+                &screen.details(self.es),
+            );
         }
     }
 }

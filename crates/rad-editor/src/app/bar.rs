@@ -1,5 +1,6 @@
 use super::{
-    App,
+    App, MessageKind,
+    clipboard::{copy_button, diagnostic},
     look::{Icon, Look, icon_button, paint_icon, state_pill},
     string, tr,
 };
@@ -213,22 +214,26 @@ impl App {
         }
         ui.horizontal_wrapped(|ui| {
             ui.colored_label(look.warn, tr(self.es, "RAD restarted after an error"));
-            ui.collapsing(tr(self.es, "View details"), |ui| {
-                ui.label(crate::diagnostics::previous_exit_details(&code, &at));
-            });
+            diagnostic(
+                ui,
+                self.es,
+                &mut self.copied_key,
+                "previous-exit",
+                &crate::diagnostics::previous_exit_details(&code, &at),
+            );
             if ui.button(tr(self.es, "Dismiss")).clicked() {
                 self.previous_exit_seen = Some((code, at));
             }
         });
     }
     fn service_bar(&mut self, ui: &mut egui::Ui, look: &Look) {
-        let Some(failure) = self.service_notice() else {
+        let Some((kind, code)) = self.service_notice() else {
             ui.colored_label(look.muted, tr(self.es, "Starting RAD…"));
             return;
         };
         ui.horizontal_wrapped(|ui| {
-            ui.colored_label(look.warn, tr(self.es, failure.kind.message()));
-            for action in failure.kind.actions() {
+            ui.colored_label(look.warn, tr(self.es, kind.message()));
+            for action in kind.actions() {
                 match action {
                     Action::Retry => {
                         if ui.add(look.primary(tr(self.es, "Retry"))).clicked() {
@@ -236,9 +241,13 @@ impl App {
                         }
                     }
                     Action::ViewDetails => {
-                        ui.collapsing(tr(self.es, "View details"), |ui| {
-                            ui.label(&failure.details);
-                        });
+                        diagnostic(
+                            ui,
+                            self.es,
+                            &mut self.copied_key,
+                            "service",
+                            &super::service::service_diagnostic(code),
+                        );
                     }
                 }
             }
@@ -246,24 +255,31 @@ impl App {
     }
     pub(super) fn has_status(&self) -> bool {
         !self.message.is_empty()
-            || !self.message_code.is_empty()
+            || matches!(&self.message_kind, MessageKind::Error(detail) if !detail.is_empty())
             || self.connected
                 && self.status["storage_state"]
                     .as_str()
                     .is_some_and(|s| s != "ready" && !s.is_empty())
     }
-    pub(super) fn status_line(&self, ui: &mut egui::Ui, look: &Look) {
+    pub(super) fn status_line(&mut self, ui: &mut egui::Ui, look: &Look) {
         ui.horizontal_wrapped(|ui| {
-            let color = if self.message_is_error {
+            let color = if matches!(self.message_kind, MessageKind::Error(_)) {
                 look.danger
             } else {
                 look.muted
             };
             ui.label(egui::RichText::new(&self.message).color(color).small());
-            if !self.message_code.is_empty() {
-                ui.collapsing(tr(self.es, "View details"), |ui| {
-                    ui.label(&self.message_code);
-                });
+            match &self.message_kind {
+                MessageKind::Info => {}
+                MessageKind::Error(detail) => {
+                    diagnostic(ui, self.es, &mut self.copied_key, "status", detail)
+                }
+                MessageKind::Exported => {
+                    if let Some(path) = self.exported_backup.as_ref().and_then(|path| path.to_str())
+                    {
+                        copy_button(ui, &mut self.copied_key, tr(self.es, "Copy path"), path);
+                    }
+                }
             }
             let storage = string(&self.status["storage_state"]);
             if self.connected && !storage.is_empty() && storage != "ready" {

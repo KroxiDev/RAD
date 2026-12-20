@@ -124,7 +124,6 @@ impl FailureKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Failure {
     pub kind: FailureKind,
-    /// Technical text for "View details"; never part of the normal view.
     pub details: String,
 }
 impl Failure {
@@ -142,7 +141,6 @@ impl Failure {
 /// Autostart could not be migrated, but the installed unit can still be started.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AutostartWarning {
-    /// Technical text for "View details"; never part of the normal view.
     pub details: String,
 }
 

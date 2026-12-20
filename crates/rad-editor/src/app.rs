@@ -270,6 +270,12 @@ fn visual_type<'a>(board: &'a Board, id: &str) -> Option<&'a Value> {
         .filter(|visual| visual.is_string())
 }
 use crate::texts::tr;
+enum MessageKind {
+    Info,
+    Error(String),
+    Exported,
+}
+
 pub struct App {
     preferences: crate::preferences::Preferences,
     preferences_path: Option<PathBuf>,
@@ -311,8 +317,7 @@ pub struct App {
     selected_slot: Option<usize>,
     last_key_click: Option<(usize, u64)>,
     message: String,
-    message_is_error: bool,
-    message_code: String,
+    message_kind: MessageKind,
     es: crate::preferences::Language,
     palette: Palette,
     styled: Option<Palette>,
@@ -338,6 +343,7 @@ pub struct App {
     image_cleanup_due: Instant,
     image_path: String,
     backup_path: String,
+    exported_backup: Option<PathBuf>,
     restore_token: Option<String>,
     restore_summary: String,
     global_permissions: Value,
@@ -447,8 +453,7 @@ impl App {
             selected_slot: None,
             last_key_click: None,
             message: String::new(),
-            message_is_error: false,
-            message_code: String::new(),
+            message_kind: MessageKind::Info,
             es,
             palette: Palette::default(),
             styled: None,
@@ -474,6 +479,7 @@ impl App {
             image_cleanup_due: Instant::now(),
             image_path: String::new(),
             backup_path: String::new(),
+            exported_backup: None,
             restore_token: None,
             restore_summary: String::new(),
             global_permissions: Value::Null,
@@ -508,11 +514,13 @@ impl App {
             recent_log: Default::default(),
         };
         if let Some(error) = preference_error {
-            app.warn(tr(
-                es,
-                "Could not read preferences — select your language again",
-            ));
-            app.message_code = error;
+            app.warn_with_detail(
+                tr(
+                    es,
+                    "Could not read preferences — select your language again",
+                ),
+                error,
+            );
         }
         app
     }
@@ -521,28 +529,38 @@ impl App {
     }
     fn say(&mut self, text: impl Into<String>) {
         self.message = text.into();
-        self.message_is_error = false;
-        self.message_code.clear();
+        self.message_kind = MessageKind::Info;
     }
     fn warn(&mut self, text: impl Into<String>) {
-        self.message = text.into();
-        self.message_is_error = true;
-        self.message_code.clear();
+        self.warn_with_detail(text, String::new());
     }
-    fn say_run(&mut self, execution: &Value, state: &str) {
-        let text = match state {
-            "running" => tr(self.es, "Running…"),
-            "succeeded" => tr(self.es, "Done"),
-            "failed" => tr(self.es, "Failed"),
-            _ => tr(self.es, "Something went wrong"),
+    fn warn_with_detail(&mut self, text: impl Into<String>, detail: String) {
+        self.message = text.into();
+        self.message_kind = MessageKind::Error(detail);
+    }
+    fn set_failure_detail(&mut self, error: &crate::session::Error) {
+        self.message_kind = MessageKind::Error(match &error.cause {
+            Some(cause) => format!("{}: {cause}", error.code),
+            None => error.code.clone(),
+        });
+    }
+    fn say_run(&mut self, result: rad_api::ExecutionResult) {
+        use rad_api::ExecutionState;
+        let (message, state) = match result.state {
+            ExecutionState::Running => return self.say(tr(self.es, "Running…")),
+            ExecutionState::Succeeded => return self.say(tr(self.es, "Done")),
+            ExecutionState::Failed => (tr(self.es, "Failed"), "failed"),
+            ExecutionState::TimedOut => (tr(self.es, "The action timed out"), "timed_out"),
+        };
+        let mut detail = format!("{} · {state}", result.execution_id);
+        for step in result.steps {
+            if let rad_api::ExecutionStep::Visible(step) = step
+                && let Some(code) = step.code
+            {
+                detail.push_str(&format!("\n{} · {}", step.index, code.as_str()));
+            }
         }
-        .to_owned();
-        if state == "failed" {
-            self.warn(text);
-        } else {
-            self.say(text);
-        }
-        self.message_code = string(execution);
+        self.warn_with_detail(message, detail);
     }
     fn command(&mut self, job: Job) -> bool {
         let refused = self.worker.enqueue(job).err();

@@ -162,8 +162,13 @@ fn board_selection_changes_preserve_unapplied_plugin_settings() {
         assert_eq!(app.control.selected(), selection);
         assert!(app.plugin_settings_unapplied());
         let out = ctx.run_ui(Default::default(), |ui| {
-            app.credentials
-                .show(ui, &mut app.credential_worker, false, app.es)
+            app.credentials.show(
+                ui,
+                &mut app.credential_worker,
+                false,
+                app.es,
+                &mut app.copied_key,
+            )
         });
         assert!(out.shapes.iter().any(|shape| matches!(
             &shape.shape, egui::Shape::Text(text) if text.galley.text()=="Synthetic slot"
