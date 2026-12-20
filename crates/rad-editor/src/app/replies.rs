@@ -16,11 +16,13 @@ impl App {
             Polled::Ready(_) | Polled::Pending => {}
         }
         if let Polled::Ready(mut event) = polled {
+            let mut indicator_save = false;
             if let Ok(Reply::Saved { ticket, result }) = event.result {
                 if let Some((selection, draft)) = self.saves.remove(&ticket)
                     && selection == self.selection
                     && draft.id == self.draft.id
                 {
+                    indicator_save = draft.indicator_changes();
                     match &*result {
                         Ok(Reply::Response { response, .. })
                             if response.status == rad_api::Status::Applied =>
@@ -34,6 +36,11 @@ impl App {
                 }
                 event.result = *result;
             }
+            let key_created = matches!(event.result, Ok(Reply::IndicatorAssignment(_)));
+            if let Ok(Reply::IndicatorAssignment(result)) = event.result {
+                self.force = true;
+                event.result = result.map(Reply::PluginApplied);
+            }
             let machine_failed = matches!(&event.result, Ok(Reply::MachineFailed(_)));
             self.finish_application_catalog(&event.result);
             ctx.request_repaint();
@@ -44,6 +51,7 @@ impl App {
             self.connected = event.connected;
             match event.result {
                 Ok(Reply::Saved { .. }) => unreachable!("Save result unwrapped above"),
+                Ok(Reply::IndicatorAssignment(_)) => unreachable!(),
                 Ok(Reply::PluginApplied(r)) => {
                     self.plugins.form_pending = false;
                     if r.status == rad_client::response::Status::Applied {
@@ -180,6 +188,8 @@ impl App {
                             "{}: {reason}",
                             tr(self.es, "Checking what changed…")
                         ));
+                    } else if key_created {
+                        self.warn(tr(self.es, "The key was created, but the indicator was not saved. Check the key and try again."));
                     } else if event.plugin_apply && e.code == "cursor_expired" {
                         self.warn(tr(
                             self.es,
@@ -187,7 +197,7 @@ impl App {
                         ));
                     } else if e.code == "cursor_expired"
                         && !event.background
-                        && self.draft.state.is_some()
+                        && (indicator_save || self.draft.state.is_some())
                     {
                         self.reread_appearance();
                     } else if e.code == "runtime_unavailable" {

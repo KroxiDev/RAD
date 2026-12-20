@@ -9,6 +9,7 @@ use eframe::egui::{self, CornerRadius};
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Category {
     Native,
+    Indicators,
     Plugin(String),
     Applications,
 }
@@ -159,18 +160,9 @@ fn row(
         } else {
             look.sub
         };
-        let visual = matches!(drag,Drag::Add{action:NewAction::Plugin(entry),..} if entry.visual);
-        let width = rect.width() - side - 54. - if visual { 24. } else { 0. };
+        let width = rect.width() - side - 54.;
         let galley = single_line(painter, name, width, 14., color);
         let at = middle + egui::vec2(21. + side, -galley.size().y / 2.);
-        if visual {
-            paint_icon(
-                painter,
-                middle + egui::vec2(41. + side + galley.size().x, 0.),
-                Icon::Phosphor("eye"),
-                look.muted,
-            );
-        }
         painter.galley(at, galley, color);
         if hover {
             paint_icon(
@@ -282,6 +274,7 @@ impl App {
     fn category(&mut self, ui: &mut egui::Ui, look: &Look, category: Category) -> bool {
         let (title, icon) = match &category {
             Category::Native => (tr(self.es, "RAD").to_owned(), Icon::Apps),
+            Category::Indicators => (tr(self.es, "Indicators").to_owned(), Icon::Phosphor("eye")),
             Category::Plugin(id) => (self.plugin_group_name(id), super::plugins::plugin_icon(id)),
             Category::Applications => (
                 tr(self.es, "Applications").to_owned(),
@@ -423,27 +416,33 @@ impl App {
         if !self.connected {
             return false;
         }
-        let mut groups = std::collections::BTreeMap::<String, Vec<_>>::new();
-        for entry in self
-            .plugins
-            .catalog
-            .iter()
-            .filter(|entry| entry.ready && !entry.linked_visual())
-        {
+        let mut groups = std::collections::BTreeMap::<Category, Vec<_>>::new();
+        let actions_only = self.adding_action() && self.control.selected().is_some();
+        for entry in self.plugins.catalog.iter().filter(|entry| {
+            entry.ready && (!entry.visual || (!actions_only && entry.is_indicator()))
+        }) {
             if let Some(id) = crate::plugins::plugin_id(&entry.type_key)
                 && (self.matches_query(entry.shown(self.es))
+                    || (entry.visual && self.matches_query(tr(self.es, "Indicators")))
                     || self.matches_query(&self.plugin_group_name(id)))
             {
-                groups.entry(id.to_owned()).or_default().push(entry.clone());
+                let group = if entry.visual {
+                    Category::Indicators
+                } else {
+                    Category::Plugin(id.to_owned())
+                };
+                groups
+                    .entry(group)
+                    .or_default()
+                    .push((super::plugins::plugin_icon(id), entry.clone()));
             }
         }
         let found = !groups.is_empty();
         let usable = !self.plugins.form_pending && !self.plugins.form_loading;
-        for (id, entries) in groups {
-            let icon = super::plugins::plugin_icon(&id);
-            if self.category(ui, look, Category::Plugin(id)) {
+        for (category, entries) in groups {
+            if self.category(ui, look, category) {
                 ui.add_enabled_ui(usable, |ui| {
-                    for entry in entries {
+                    for (icon, entry) in entries {
                         self.list_action(ui, look, Badge::Icon(icon), NewAction::Plugin(entry));
                     }
                 });

@@ -885,6 +885,73 @@ fn manual_inspection_after_removing_a_linked_action_saves_the_visible_base_face(
 }
 
 #[test]
+fn a_late_indicator_failure_preserves_the_new_selection_and_never_replays() {
+    for unknown in [true, false] {
+        let mut app = app();
+        app.board = Some(board(1));
+        app.select(0, None);
+        app.plugins.form_pending = true;
+        let (sent, received) = std::sync::mpsc::channel();
+        app.worker = worker(move |job| {
+            sent.send(job).unwrap();
+            let error = crate::session::Error {
+                code: if unknown {
+                    "io_error"
+                } else {
+                    "cursor_expired"
+                }
+                .into(),
+                unknown,
+                ..crate::session::Error::protocol()
+            };
+            Event {
+                plugin_apply: true,
+                connected: !unknown,
+                ..event(Ok(Reply::IndicatorAssignment(Err(error))))
+            }
+        });
+        app.worker
+            .submit(Job::CreateIndicator {
+                slot: crate::plugins::IndicatorSlot {
+                    folder: "f1".into(),
+                    position: 0,
+                    name: "Memory".into(),
+                },
+                source: rad_api::VisualSource {
+                    type_key: "org.rad.gauges#memory".into(),
+                    parameters: Some(rad_api::PluginParameters {
+                        schema_version: 1,
+                        values: Default::default(),
+                    }),
+                },
+            })
+            .unwrap();
+        let mut other = board(3);
+        other.folder["id"] = json!("f2");
+        app.board = Some(other);
+        app.select(1, Some("b2".into()));
+        app.adopt_inspection(inspection(3, vec![]));
+        app.draft.name = "Local".into();
+        app.force = false;
+        let ctx = egui::Context::default();
+        let deadline = Instant::now() + std::time::Duration::from_secs(2);
+        while app.worker.busy() {
+            assert!(Instant::now() < deadline);
+            let _ = app.pump_replies(&ctx);
+            std::thread::yield_now();
+        }
+        assert_eq!(app.control.selected(), Some("b2"));
+        assert_eq!(app.draft.name, "Local");
+        assert_eq!(app.folder().as_deref(), Some("f2"));
+        assert!(app.force && !app.plugins.form_pending);
+        assert_eq!(app.message_is_error, !unknown);
+        assert_eq!(app.resolving_unknown, unknown);
+        assert_eq!(received.try_iter().count(), 1);
+        assert!(app.pending_action.is_none());
+    }
+}
+
+#[test]
 fn appearance_conflict_rereads_without_replaying_and_retains_only_the_same_visual_edits() {
     for same_visual in [true, false] {
         let ctx = egui::Context::default();

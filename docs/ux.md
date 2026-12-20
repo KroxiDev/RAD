@@ -121,11 +121,11 @@ el estado del dispositivo y el acceso a Ajustes o la vuelta a las teclas.
   un plugin funcione, no se muestran mensajes.
 - **Paleta de acciones.** «RAD» reúne Carpeta, Esperar, Suspender, Brillo y
   Abrir aplicación. «Aplicaciones» conserva los accesos directos y empieza
-  colapsado. Cada plugin tiene su propio grupo con sus acciones y visuales.
-  Arrastrar un visual configura la apariencia sin agregar un paso al plan. La
-  búsqueda general dice «Buscar acciones» y filtra la paleta. Además de arrastrar,
-  se puede elegir una acción y luego pulsar la tecla de destino. Esc cancela la
-  elección. Desde «Añadir», el destino es la tecla abierta. Al elegir Esperar
+  colapsado. Cada plugin agrupa sus acciones. «Indicadores» reúne los visuales
+  independientes de todos los plugins. La búsqueda filtra por el nombre del
+  indicador, el plugin o la categoría. Se puede arrastrar una acción o indicador
+  o elegirlo y pulsar la tecla de destino. Esc cancela la elección. Desde
+  «Añadir», el destino es la tecla abierta. Al elegir Esperar
   o Brillo por clic, se puede ajustar el valor antes de añadir la acción.
   Cancelar deja libre una posición que estaba vacía.
 - **Abrir aplicación.** El buscador del inspector permite elegir la aplicación.
@@ -238,18 +238,42 @@ el estado del dispositivo y el acceso a Ajustes o la vuelta a las teclas.
   «Ver detalles». Al cerrar el aviso, esa sesión del editor solo vuelve a mostrarlo
   si el runtime comunica otra salida.
 
+## Indicadores
+
+Un indicador cambia la apariencia sin añadir un paso al plan. En una posición
+vacía, si el esquema admite los valores iniciales sin campos obligatorios ni
+contraseñas, se crea la tecla y se asigna el indicador sin pedir «Aplicar».
+Si falta información, se abre el formulario del plugin antes de crear la tecla.
+Cancelar conserva la posición vacía.
+
+La creación y la asignación son dos ediciones que se deshacen por separado.
+El editor comprueba la carpeta, la posición y el contenido de la tecla recién
+creada y envía la segunda edición con la revisión de la vista. Si no puede
+confirmar el destino, avisa y evita repetir la operación o borrar contenido.
+La tecla puede haber quedado sin indicador. Si se pierde una respuesta, vuelve
+a leer el estado. Cambiar de selección durante el guardado conserva la nueva
+selección.
+
+El panel de la tecla muestra la vista previa del indicador y permite elegir
+otro o volver a Manual. Los visuales independientes de opciones fijas muestran
+sus campos junto a la vista previa, con los textos del plugin. Métricas ofrece
+Estilo («Texto» o «Barra de uso») y Nombre («Visible» u «Oculto»). En RAM y
+VRAM, Valor ofrece «Actual y total», «Solo actual» y «Porcentaje». «Guardar»
+publica los cambios y la vista previa se actualiza cuando el plugin entrega la
+nueva lectura. Volver a elegir el mismo indicador conserva sus opciones.
+Los visuales con opciones dinámicas o contraseñas conservan «Configurar…».
+
+Si solo hay un indicador, «Añadir acción» abre la paleta de acciones. Cuando la
+tecla también tiene acciones, conserva el plan y sus controles de edición.
+
 ## Teclas con dos estados observados
 
 Al guardar una acción con visual vinculado, la tecla muestra su estado sin elegir
 otro visual. Cambiar sus parámetros sincroniza el visual; retirarla vuelve a
 Manual si era el visual vinculado. Un visual externo ajeno se conserva. Los
-visuales vinculados no se ofrecen en paleta ni combo; Multimedia y Métricas siguen
-ofreciendo sus visuales independientes. Las teclas antiguas ganan el vínculo al
-guardar su acción, no mediante una migración automática.
-
-En «Configurar…», cada tecla de Métricas permite elegir el Estilo («Texto» o
-«Barra de uso») y mostrar u ocultar el Nombre. En RAM y VRAM, Valor ofrece
-«Actual y total», «Solo actual» y «Porcentaje».
+visuales vinculados quedan fuera de «Indicadores» y del selector de apariencia.
+Las teclas antiguas ganan el vínculo al guardar su acción, sin migración
+automática.
 
 Cambiar el visual a otro plugin o tipo, o pasar a Manual, borra el texto y la
 imagen propios de cada estado; Ctrl+Z los recupera. Cambiar solo el dispositivo,

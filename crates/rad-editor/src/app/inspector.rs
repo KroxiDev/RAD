@@ -294,6 +294,9 @@ impl App {
             || self.key_changes()
     }
     fn key_changes(&self) -> bool {
+        self.draft.indicator_changes() || self.other_key_changes()
+    }
+    fn other_key_changes(&self) -> bool {
         self.icon_library.dirty_for(&self.draft.id)
             || self.inspection.as_ref().is_some_and(|published| {
                 let mut published = Draft::load(published);
@@ -381,7 +384,11 @@ impl App {
             expected_revision,
         } = &mut request
         {
-            if self.draft.state.is_some() || self.icon_library.dirty_for(&self.draft.id) {
+            let indicator = self.draft.indicator_changes();
+            if indicator
+                || self.draft.state.is_some()
+                || self.icon_library.dirty_for(&self.draft.id)
+            {
                 let Some(revision) = self
                     .inspection
                     .as_ref()
@@ -390,6 +397,25 @@ impl App {
                     return;
                 };
                 *expected_revision = Some(revision.to_owned());
+            }
+            if indicator {
+                let parameters = self.draft.visual_parameters.as_ref();
+                let Some(entry) = self
+                    .indicator_entry()
+                    .filter(|entry| entry.indicator_form(parameters).is_some())
+                else {
+                    return self.warn(tr(self.es, "Incompatible plugin — configuration preserved"));
+                };
+                if !self.other_key_changes() {
+                    changes.clear();
+                }
+                changes.push(rad_api::Change::Set {
+                    id: self.draft.id.clone(),
+                    edit: rad_api::FieldEdit::Visual(rad_api::VisualSource {
+                        type_key: entry.type_key.clone(),
+                        parameters: self.draft.visual_parameters.clone(),
+                    }),
+                });
             }
             for change in changes {
                 if let rad_api::Change::Set {
@@ -544,8 +570,26 @@ impl App {
         } else {
             (ui.available_width() * 0.26).clamp(86., 100.)
         };
-        self.key_appearance(ui, look, id, side);
+        let indicator = self.indicator_appearance(ui, look, id, side);
+        if !indicator {
+            self.key_appearance(ui, look, id, side);
+        }
         ui.separator();
+        if indicator && actions.is_empty() {
+            if labeled_button(
+                ui,
+                Icon::Phosphor("plus"),
+                tr(self.es, "Add action"),
+                look.accent,
+                false,
+                0.,
+            )
+            .clicked()
+            {
+                self.open_action_picker();
+            }
+            return;
+        }
         let nav = actions.iter().any(|a| {
             matches!(
                 a["fields"]["type"].as_str(),

@@ -8,6 +8,7 @@ use crate::{
         text_style, tr,
     },
     native::{Job, TransferKind},
+    plugins::CatalogEntry,
 };
 use eframe::egui;
 use std::path::PathBuf;
@@ -44,6 +45,73 @@ fn style_choice<T: Copy + Eq>(
 }
 
 impl App {
+    pub(super) fn indicator_entry(&self) -> Option<&CatalogEntry> {
+        let key = self.draft.visual_type.as_deref()?;
+        self.plugins
+            .catalog
+            .iter()
+            .find(|e| e.type_key == key && e.is_indicator() && e.states().is_empty())
+    }
+
+    pub(super) fn indicator_appearance(
+        &mut self,
+        ui: &mut egui::Ui,
+        look: &Look,
+        id: &str,
+        side: f32,
+    ) -> bool {
+        let Some(entry) = self.indicator_entry() else {
+            return false;
+        };
+        let form = entry.indicator_form(self.draft.visual_parameters.as_ref());
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 16.;
+            let (preview, _) =
+                ui.allocate_exact_size(egui::Vec2::splat(side), egui::Sense::hover());
+            self.paint_preview(ui, look, id, preview);
+            ui.vertical(|ui| {
+                ui.set_width(ui.available_width());
+                ui.spacing_mut().item_spacing = egui::vec2(8., 8.);
+                ui.add_space(4.);
+                ui.label(look.muted_text(tr(self.es, "Indicator")));
+                ui.horizontal(|ui| {
+                    ui.add_enabled_ui(self.appearance_visible() && !self.unsaved(), |ui| {
+                        self.appearance_control(ui, look, id, form.is_some());
+                    });
+                });
+            });
+        });
+        if let Some(mut form) = form {
+            let width = side + 16. - ui.spacing().item_spacing.x;
+            crate::app::plugins::form_ui(ui, look, &mut form, self.es, Some(width));
+            if form.dirty
+                && let Some(original) = self
+                    .draft
+                    .source
+                    .as_ref()
+                    .and_then(crate::session::Inspection::visual_parameters)
+            {
+                form.restore_implicit_choices(&original);
+                if let Ok(Some(value)) = form.publish() {
+                    self.draft.visual_parameters =
+                        Some(serde_json::from_value(value).expect("validated plugin draft"));
+                } else {
+                    self.warn(tr(
+                        self.es,
+                        "Not saved: check required fields, types and limits",
+                    ));
+                }
+            }
+            if self.draft.indicator_changes() {
+                ui.label(
+                    look.muted_text(tr(self.es, "The preview updates when you save."))
+                        .small(),
+                );
+            }
+        }
+        true
+    }
+
     pub(super) fn key_appearance(&mut self, ui: &mut egui::Ui, look: &Look, id: &str, side: f32) {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 16.;
@@ -117,7 +185,9 @@ impl App {
                 self.key_panel.page = Page::Image;
             }
             if self.appearance_visible() {
-                self.appearance_control(ui, look, id);
+                ui.add_enabled_ui(!self.unsaved(), |ui| {
+                    self.appearance_control(ui, look, id, false);
+                });
             } else {
                 ui.label(look.muted_text(tr(self.es, "Manual")))
                     .on_hover_text(tr(self.es, "Appearance"));

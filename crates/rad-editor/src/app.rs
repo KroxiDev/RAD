@@ -64,6 +64,7 @@ enum Drag {
 struct Draft {
     source: Option<Inspection>,
     visual_type: Option<String>,
+    visual_parameters: Option<rad_api::PluginParameters>,
     state: Option<String>,
     state_initialized: bool,
     states: std::collections::BTreeMap<String, rad_api::StateFace>,
@@ -132,7 +133,29 @@ impl Draft {
             .unwrap_or_default();
         self.state = Some(id);
     }
+    fn indicator_changes(&self) -> bool {
+        self.source
+            .as_ref()
+            .is_some_and(|view| view.visual_parameters() != self.visual_parameters)
+    }
     fn retain_appearance_edits(&mut self, before: &Self, edited: &Self) {
+        if let (Some(fresh), Some(previous), Some(local)) = (
+            &mut self.visual_parameters,
+            &before.visual_parameters,
+            &edited.visual_parameters,
+        ) && fresh.schema_version == previous.schema_version
+            && fresh.schema_version == local.schema_version
+        {
+            for key in previous.values.keys().chain(local.values.keys()) {
+                if previous.values.get(key) != local.values.get(key) {
+                    if let Some(value) = local.values.get(key) {
+                        fresh.values.insert(key.clone(), value.clone());
+                    } else {
+                        fresh.values.remove(key);
+                    }
+                }
+            }
+        }
         let published_image = self.published_image.clone();
         if let Some(state) = &edited.state {
             let local = edited.state_faces();
@@ -214,6 +237,7 @@ impl Draft {
         Self {
             source: Some(v.clone()),
             visual_type: v.appearance["visual_type"].as_str().map(str::to_owned),
+            visual_parameters: v.visual_parameters(),
             state: None,
             state_initialized: false,
             states: text_style::states(&v.appearance["states"]),
@@ -776,11 +800,7 @@ impl App {
             NewAction::Plugin(entry) => self.open_plugin_form(
                 &entry.type_key,
                 None,
-                if entry.visual {
-                    crate::plugins::FormTarget::Visual(button.into())
-                } else {
-                    crate::plugins::FormTarget::AddAction(button.into())
-                },
+                crate::plugins::FormTarget::AddAction(button.into()),
             ),
             NewAction::Wait(milliseconds) => self.send(crate::commands::add_action(
                 button,
@@ -808,7 +828,11 @@ impl App {
         }
     }
     fn place_action(&mut self, position: usize, action: &NewAction) {
-        if matches!(action, NewAction::OpenApp) {
+        if let NewAction::Plugin(entry) = action
+            && entry.visual
+        {
+            self.place_indicator(position, &entry.type_key);
+        } else if matches!(action, NewAction::OpenApp) {
             self.begin_application_choice(position);
         } else if let Some(id) = self.slot_id(position) {
             self.add_action(&id, action);

@@ -249,6 +249,11 @@ pub struct Inspection {
     pub appearance: Value,
     pub actions: Vec<Value>,
 }
+impl Inspection {
+    pub(crate) fn visual_parameters(&self) -> Option<rad_api::PluginParameters> {
+        serde_json::from_value(self.appearance.get("visual_parameters")?.clone()).ok()
+    }
+}
 impl<P: Port> Session<P> {
     pub fn inspect(&mut self, id: &str) -> Result<Inspection, Error> {
         let rad_api::ResponseData::Inspector(view) =
@@ -271,9 +276,17 @@ impl<P: Port> Session<P> {
                 same_revision(action, &view.view_revision)?;
             }
         }
+        let mut appearance =
+            serde_json::to_value(view.appearance).map_err(|_| Error::protocol())?;
+        if let Some(plugin) = view.plugin
+            && appearance["visual_type"] == plugin.type_key
+        {
+            appearance["visual_parameters"] =
+                serde_json::to_value(plugin.parameters).map_err(|_| Error::protocol())?;
+        }
         Ok(Inspection {
             button,
-            appearance: serde_json::to_value(view.appearance).map_err(|_| Error::protocol())?,
+            appearance,
             actions,
         })
     }

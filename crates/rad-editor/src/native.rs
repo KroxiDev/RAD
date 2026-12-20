@@ -25,6 +25,10 @@ pub enum TransferKind {
 #[derive(Debug)]
 pub enum Job {
     PluginApply(Request),
+    CreateIndicator {
+        slot: crate::plugins::IndicatorSlot,
+        source: rad_api::VisualSource,
+    },
     LinkedAction(crate::linked_actions::LinkedAction),
     PluginCatalog,
     Plugins,
@@ -88,6 +92,7 @@ pub enum Reply {
     },
     MachineFailed(Error),
     PluginApplied(Response),
+    IndicatorAssignment(Result<Response, Error>),
     PluginCatalog(Vec<crate::plugins::CatalogEntry>),
     Plugins {
         catalog: Vec<crate::plugins::CatalogEntry>,
@@ -388,7 +393,10 @@ pub fn start_with_clock(
             Job::Request(Request::SetMachineSettings { .. } | Request::MachineSettings {})
         );
         let paste = matches!(&job, Job::Request(Request::Duplicate { replace: true, .. }));
-        let plugin_apply = matches!(&job, Job::PluginApply(_) | Job::LinkedAction(_));
+        let plugin_apply = matches!(
+            &job,
+            Job::PluginApply(_) | Job::LinkedAction(_) | Job::CreateIndicator { .. }
+        );
         let plugin_admin = matches!(&job,Job::Request(r) if r.operation().as_str()=="plugin_admin");
         let plugin_manifest = matches!(&job, Job::Request(Request::PluginManifest { .. }));
         let plugin_dependencies =
@@ -473,6 +481,14 @@ pub fn start_with_clock(
                 }),
                 Some(s) => match other {
                     Job::PluginApply(request) => s.request(request).map(Reply::PluginApplied),
+                    Job::CreateIndicator { slot, source } => s.request(slot.create()).and_then(|r| {
+                        if r.status != rad_api::Status::Applied
+                            || !matches!(r.data, rad_api::ResponseData::Applied(data) if data.changed)
+                        {
+                            return Err(Error::protocol());
+                        }
+                        Ok(Reply::IndicatorAssignment(slot.assign(s, source)))
+                    }),
                     Job::LinkedAction(action) => action.publish(s).map(Reply::PluginApplied),
                     Job::PluginCatalog => s.plugin_catalog().map(Reply::PluginCatalog),
                     Job::Plugins => s.plugin_catalog().and_then(|catalog| {
