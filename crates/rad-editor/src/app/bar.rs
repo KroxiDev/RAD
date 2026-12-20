@@ -272,7 +272,18 @@ impl App {
             }
         });
     }
-    pub(super) fn has_status(&self) -> bool {
+    pub(super) fn prepare_status(&mut self, ui: &egui::Ui) -> bool {
+        if let MessageKind::Confirmation { expires_at } = &mut self.message_kind {
+            let now = ui.input(|i| i.time);
+            let remaining = *expires_at.get_or_insert(now + 10.) - now;
+            if remaining <= 0. {
+                self.say("");
+            } else if remaining <= 1. {
+                ui.ctx().request_repaint();
+            } else {
+                ui.ctx().request_repaint_after_secs((remaining - 1.) as f32);
+            }
+        }
         !self.message.is_empty()
             || matches!(&self.message_kind, MessageKind::Error(detail) if !detail.is_empty())
             || self.connected
@@ -282,14 +293,19 @@ impl App {
     }
     pub(super) fn status_line(&mut self, ui: &mut egui::Ui, look: &Look) {
         ui.horizontal_wrapped(|ui| {
-            let color = if matches!(self.message_kind, MessageKind::Error(_)) {
-                look.danger
-            } else {
-                look.muted
+            let color = match self.message_kind {
+                MessageKind::Error(_) => look.danger,
+                MessageKind::Confirmation {
+                    expires_at: Some(end),
+                } => {
+                    let remaining = end - ui.input(|i| i.time);
+                    look.muted.gamma_multiply(remaining.clamp(0., 1.) as f32)
+                }
+                _ => look.muted,
             };
             ui.label(egui::RichText::new(&self.message).color(color).small());
             match &self.message_kind {
-                MessageKind::Info => {}
+                MessageKind::Info | MessageKind::Confirmation { .. } => {}
                 MessageKind::Error(detail) => {
                     diagnostic(ui, self.es, &mut self.copied_key, "status", detail)
                 }

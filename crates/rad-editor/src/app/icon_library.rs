@@ -822,7 +822,7 @@ impl App {
             self.inspection = None;
         }
         match result {
-            Ok(_) if applied => self.say(tr(self.es, "Saved")),
+            Ok(_) if applied => self.confirm(tr(self.es, "Saved")),
             Ok(_) => self.warn(tr(self.es, "Not confirmed — draft retained")),
             Err(error) => {
                 if error.code == "recovery_required" {

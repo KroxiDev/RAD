@@ -229,7 +229,7 @@ impl App {
     }
     pub(super) fn deck(&mut self, ui: &mut egui::Ui, look: &Look) {
         let Some(model) = self.board.as_ref().map(|board| board.grid) else {
-            if self.has_status() {
+            if self.prepare_status(ui) {
                 self.status_line(ui, look);
             }
             return;
@@ -301,7 +301,8 @@ impl App {
     }
     fn board_footer(&mut self, ui: &mut egui::Ui, look: &Look) {
         let pick = self.picked_action_name();
-        if pick.is_none() && self.has_status() {
+        let has_status = self.prepare_status(ui);
+        if pick.is_none() && has_status {
             self.status_line(ui, look);
             return;
         }
@@ -360,7 +361,7 @@ impl App {
                 ui.label(back);
             }
         });
-        if pick.is_some() && self.has_status() {
+        if pick.is_some() && has_status {
             self.status_line(ui, look);
         }
     }

@@ -85,6 +85,12 @@ El editor usa una paleta propia de grafito con acentos ámbar. Cambiar el tema
 del escritorio deja intactos los colores de RAD. La cabecera mantiene visibles
 el estado del dispositivo y el acceso a Ajustes o la vuelta a las teclas.
 
+- **Confirmaciones.** En el tablero y en Ajustes, los mensajes breves como
+  «Guardado» y «Tecla copiada» se ven durante nueve segundos y se desvanecen
+  durante el décimo, incluso sin interacción. Cada confirmación reinicia el
+  plazo. Los errores, los avisos que requieren una acción, las operaciones en
+  curso y la opción «Copiar ruta» siguen visibles hasta que otro mensaje los
+  reemplace o se resuelva la situación.
 - **Teclas.** La rejilla se centra en el espacio a la izquierda del panel de
   Acciones. El nombre de la carpeta y los controles de historial quedan junto
   al tablero. En una subcarpeta, Esc regresa a la carpeta superior una vez
