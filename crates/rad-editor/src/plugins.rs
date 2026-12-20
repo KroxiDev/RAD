@@ -813,7 +813,7 @@ impl IndicatorSlot {
         session: &mut Session<P>,
         created_revision: &str,
         source: rad_api::VisualSource,
-    ) -> Result<rad_api::Response, Error> {
+    ) -> Result<(String, rad_api::Response), Error> {
         let changed = || Error {
             code: "cursor_expired".into(),
             ..Error::protocol()
@@ -821,6 +821,7 @@ impl IndicatorSlot {
         let board = session.folder_board(&self.folder)?;
         let id = board.folder["fields"]["slots"][self.position]["id"]
             .as_str()
+            .filter(|id| !id.is_empty())
             .ok_or_else(changed)?;
         let slot = board
             .buttons
@@ -850,13 +851,19 @@ impl IndicatorSlot {
         {
             return Err(changed());
         }
-        session.request(Request::Edit {
+        let response = session.request(Request::Edit {
             expected_revision: Some(view_revision.into()),
             changes: vec![rad_api::Change::Set {
                 id: id.into(),
                 edit: rad_api::FieldEdit::Visual(source),
             }],
-        })
+        })?;
+        if response.status != rad_api::Status::Applied
+            || !matches!(&response.data, rad_api::ResponseData::Applied(data) if data.changed)
+        {
+            return Err(Error::protocol());
+        }
+        Ok((id.into(), response))
     }
 }
 
@@ -1056,7 +1063,9 @@ mod binding_tests {
                 values: Default::default(),
             }),
         };
-        slot.assign(&mut Session::new(occupant), "71", source)
+        let (button, response) = slot.assign(&mut Session::new(occupant), "71", source)?;
+        assert_eq!(button, "b9");
+        Ok(response)
     }
 
     #[test]

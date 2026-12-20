@@ -92,7 +92,7 @@ pub enum Reply {
     },
     MachineFailed(Error),
     PluginApplied(Response),
-    IndicatorAssignment(Result<Response, Error>),
+    IndicatorAssignment(Result<(String, Response), Error>),
     PluginCatalog(Vec<crate::plugins::CatalogEntry>),
     Plugins {
         catalog: Vec<crate::plugins::CatalogEntry>,

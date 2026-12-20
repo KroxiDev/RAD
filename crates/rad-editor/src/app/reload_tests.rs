@@ -890,6 +890,48 @@ fn manual_inspection_after_removing_a_linked_action_saves_the_visible_base_face(
 }
 
 #[test]
+fn a_saved_indicator_follows_only_its_own_button_when_the_slot_is_replaced() {
+    for moved in [true, false] {
+        let mut app = app();
+        app.board = Some(board(1));
+        app.select(0, None);
+        app.new_name = "Key".into();
+        let slot = crate::plugins::IndicatorSlot {
+            folder: "f1".into(),
+            position: 0,
+            name: app.new_name.clone(),
+        };
+        app.pending_indicator = Some(PendingIndicator::AwaitingBoard {
+            slot,
+            button: "b9".into(),
+        });
+
+        let mut changed = board(2);
+        let slots = changed.folder["fields"]["slots"].as_array_mut().unwrap();
+        slots.swap(0, 1);
+        changed.buttons[0].appearance["visual_type"] = json!("org.rad.fixture#memory");
+        if moved {
+            slots[1] = json!({"visibility":"visible","id":"b9"});
+            let mut original = changed.buttons[0].clone();
+            original.entity["id"] = json!("b9");
+            changed.buttons.push(original);
+        }
+        app.board = Some(changed);
+        app.follow_selection(false);
+        if moved {
+            assert_eq!(app.control.selected(), Some("b9"));
+            assert_eq!(app.selected_slot, Some(1));
+            assert!(!app.update_drafts());
+        } else {
+            assert!(app.control.selected().is_none() && app.selected_slot.is_none());
+            assert!(app.update_drafts() && !app.choose_indicator_slot(0));
+            assert!(app.choose_indicator_slot(1));
+            assert_eq!(app.typed_name(1), Some("Key"));
+        }
+    }
+}
+
+#[test]
 fn a_displaced_key_name_is_recovered_only_on_an_explicit_empty_selection() {
     let mut app = app();
     app.board = Some(board(1));

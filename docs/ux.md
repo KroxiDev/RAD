@@ -165,6 +165,8 @@ el estado del dispositivo y el acceso a Ajustes o la vuelta a las teclas.
   La acción se guarda al elegir, sin selección predeterminada. En una posición
   vacía, la tecla se crea en ese momento. Conserva el nombre escrito por el
   usuario o toma el de la aplicación y usa su icono cuando está disponible.
+  Si la posición deja de estar disponible antes de elegir la aplicación, el
+  buscador se cierra. El nombre escrito se puede recuperar en otra posición vacía.
   Los cambios de aplicación de un lanzador existente se guardan con «Guardar»,
   también desde «Avanzado».
 - **Iconos de Aplicaciones.** Solo la lista de la paleta muestra el icono propio
@@ -298,7 +300,10 @@ repetir la operación o borrar contenido. La tecla puede quedar sin indicador.
 Si se pierde una respuesta, el editor espera a leer el tablero antes de
 aceptar otro destino para el borrador. Si falla la lectura tras guardar o
 perder la respuesta, «Reintentar» repite solo esa lectura.
-Cambiar de selección durante el guardado conserva la nueva selección.
+Al releer el tablero después de guardar, el editor selecciona la tecla creada
+aunque se haya movido dentro de la misma carpeta. Si ya no está, conserva
+el nombre escrito y deja la selección vacía aunque otra tecla se vea igual.
+Si el usuario eligió otra tecla durante el guardado, se respeta su elección.
 
 El panel de la tecla muestra la vista previa del indicador y permite elegir
 otro o volver a Manual. Los visuales independientes de opciones fijas muestran

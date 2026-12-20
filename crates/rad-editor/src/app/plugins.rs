@@ -997,10 +997,10 @@ impl App {
     pub(super) fn indicator_progress(&mut self, ui: &mut egui::Ui, look: &Look) {
         let (name, message) = match &self.pending_indicator {
             Some(PendingIndicator::LoadingForm(name)) => (name, "Loading…"),
-            Some(PendingIndicator::Creating(slot, _)) => {
+            Some(PendingIndicator::Creating(slot)) => {
                 (&slot.name, "Saving — awaiting durable confirmation")
             }
-            Some(PendingIndicator::AwaitingBoard(slot, _)) => {
+            Some(PendingIndicator::AwaitingBoard { slot, .. }) => {
                 (&slot.name, "Checking what changed…")
             }
             None => return,
@@ -1010,7 +1010,7 @@ impl App {
         }
         if matches!(
             self.pending_indicator,
-            Some(PendingIndicator::AwaitingBoard(..))
+            Some(PendingIndicator::AwaitingBoard { .. })
         ) && self.offer_board_retry(ui)
         {
             return;
@@ -1107,7 +1107,7 @@ impl App {
                 slot: slot.clone(),
                 source,
             }) {
-                self.begin_indicator(PendingIndicator::Creating(slot, key.to_owned()));
+                self.begin_indicator(PendingIndicator::Creating(slot));
                 self.plugins.form_pending = true;
             }
         } else {
@@ -1591,10 +1591,7 @@ impl App {
             && self.command(request)
         {
             if let FormTarget::NewIndicator(slot) = &target {
-                self.begin_indicator(PendingIndicator::Creating(
-                    slot.clone(),
-                    loaded.type_key.clone(),
-                ));
+                self.begin_indicator(PendingIndicator::Creating(slot.clone()));
             }
             self.plugins.form_pending = true;
         }
@@ -1618,11 +1615,11 @@ impl App {
     }
     fn close_form(&mut self) {
         if self.local_indicator_draft() {
-            self.new_name.clear();
-            self.pending_indicator = None;
+            self.deselect();
+        } else {
+            self.plugins.clear_form();
+            self.credentials.clear();
         }
-        self.plugins.clear_form();
-        self.credentials.clear();
         self.form_leave.reset();
     }
     pub(super) fn key_form(&mut self, ui: &mut egui::Ui, look: &Look) {

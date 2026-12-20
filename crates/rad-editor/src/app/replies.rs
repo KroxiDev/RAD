@@ -48,7 +48,13 @@ impl App {
             }
             if let Ok(Reply::IndicatorAssignment(result)) = event.result {
                 self.force = true;
-                event.result = result.map(Reply::PluginApplied);
+                event.result = result.map(|(button, response)| {
+                    if let Some(PendingIndicator::Creating(slot)) = self.pending_indicator.take() {
+                        self.pending_indicator =
+                            Some(PendingIndicator::AwaitingBoard { slot, button });
+                    }
+                    Reply::PluginApplied(response)
+                });
             }
             let machine_failed = matches!(&event.result, Ok(Reply::MachineFailed(_)));
             self.finish_application_catalog(&event.result);
@@ -71,13 +77,6 @@ impl App {
                 Ok(Reply::IndicatorAssignment(_)) => unreachable!(),
                 Ok(Reply::PluginApplied(r)) => {
                     self.plugins.form_pending = false;
-                    if key_created
-                        && let Some(PendingIndicator::Creating(slot, key)) =
-                            self.pending_indicator.take()
-                        && r.status == rad_client::response::Status::Applied
-                    {
-                        self.pending_indicator = Some(PendingIndicator::AwaitingBoard(slot, key));
-                    }
                     if r.status == rad_client::response::Status::Applied {
                         self.plugins.form = None;
                         self.plugins.settings_asked = None;

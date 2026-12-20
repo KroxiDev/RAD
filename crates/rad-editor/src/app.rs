@@ -48,8 +48,11 @@ const LOADING_DELAY: std::time::Duration = std::time::Duration::from_millis(400)
 
 enum PendingIndicator {
     LoadingForm(String),
-    Creating(crate::plugins::IndicatorSlot, String),
-    AwaitingBoard(crate::plugins::IndicatorSlot, String),
+    Creating(crate::plugins::IndicatorSlot),
+    AwaitingBoard {
+        slot: crate::plugins::IndicatorSlot,
+        button: String,
+    },
 }
 
 #[derive(Clone)]
@@ -639,7 +642,7 @@ impl App {
                 self.pending_indicator = None;
             }
             Some(PendingIndicator::LoadingForm(_)) => self.pending_indicator = None,
-            Some(PendingIndicator::AwaitingBoard(..)) | None => {}
+            Some(PendingIndicator::AwaitingBoard { .. }) | None => {}
         }
         self.pending_paste = None;
         self.catalog_read = None;
@@ -713,6 +716,14 @@ impl App {
             .as_str()
             .map(str::to_owned)
     }
+    fn button_position(&self, button: &str) -> Option<usize> {
+        let board = self.board.as_ref()?;
+        board.folder["fields"]["slots"]
+            .as_array()?
+            .iter()
+            .take(board.grid.key_count())
+            .position(|slot| slot["id"] == button)
+    }
     fn empty_slot(&self, position: usize) -> bool {
         self.board.as_ref().is_some_and(|board| {
             position < board.grid.key_count()
@@ -778,23 +789,21 @@ impl App {
         if changed_folder {
             self.pending_paste = None;
         }
-        if let Some(PendingIndicator::AwaitingBoard(slot, key)) = &self.pending_indicator {
-            let saved = self.board.as_ref().is_some_and(|board| {
-                board.folder["id"] == slot.folder
-                    && self.slot_id(slot.position).is_some_and(|id| {
-                        board.buttons.iter().any(|button| {
-                            button.entity["id"] == id
-                                && button.entity["fields"]["name"] == slot.name
-                                && button.appearance["visual_type"] == key.as_str()
-                        })
-                    })
-            });
-            self.pending_indicator = None;
-            if !saved {
+        if let Some(PendingIndicator::AwaitingBoard { slot, button }) = &self.pending_indicator {
+            if let Some(board) = &self.board
+                && board.folder["id"] == slot.folder
+                && board
+                    .buttons
+                    .iter()
+                    .any(|key| key.entity["id"] == button.as_str())
+                && let Some(position) = self.button_position(button)
+            {
+                self.select(position, Some(button.clone()));
+            } else {
+                self.pending_indicator = None;
                 self.selected_slot = None;
-                return;
             }
-            self.new_name.clear();
+            return;
         }
         if let Some(slot) = self.plugins.new_indicator_slot() {
             if !self.indicator_slot_ready(slot) {
@@ -808,6 +817,7 @@ impl App {
                     .selected_slot
                     .is_some_and(|position| !self.empty_slot(position))
             {
+                self.app_picker.cancel();
                 self.selected_slot = None;
             }
             return;
@@ -820,8 +830,7 @@ impl App {
         }
         match self.selected() {
             Some(id) => {
-                let position = (0..self.board.as_ref().map_or(0, |b| b.grid.key_count()))
-                    .find(|&p| self.slot_id(p).as_deref() == Some(id.as_str()));
+                let position = self.button_position(&id);
                 if position.is_some() {
                     self.selected_slot = position;
                 } else {
@@ -880,9 +889,7 @@ impl App {
                 self.add_application(button, entry);
             }
             NewAction::OpenApp => {
-                if let Some(position) = (0..self.board.as_ref().map_or(0, |b| b.grid.key_count()))
-                    .find(|&p| self.slot_id(p).as_deref() == Some(button))
-                {
+                if let Some(position) = self.button_position(button) {
                     self.begin_application_choice(position);
                 }
             }
