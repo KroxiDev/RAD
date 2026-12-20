@@ -97,8 +97,11 @@ el estado del dispositivo y el acceso a Ajustes o la vuelta a las teclas.
   la paleta. «Añadir» permite elegir una acción para la tecla actual y volver.
 - **Edición.** El título de la tecla permite editar su nombre. El número de
   tecla sigue visible y el nombre se guarda o descarta junto con el resto
-  del borrador. El texto que aparece en la tecla se edita junto a la vista
-  previa. En una ventana de escritorio, la vista previa, el texto, la
+  del borrador. El nombre pendiente se conserva al cambiar el visual, incluso
+  al añadir o quitar una acción vinculada. Las caras y las imágenes se toman
+  de la nueva lectura de la tecla.
+  El texto que aparece en la tecla se edita junto a la vista previa.
+  En una ventana de escritorio, la vista previa, el texto, la
   imagen, el gesto y una secuencia habitual de hasta tres acciones deben caber
   sin desplazar el panel. Para planes largos o ventanas pequeñas, se desplaza
   el contenido y las acciones del pie siguen al alcance.
@@ -241,7 +244,8 @@ el estado del dispositivo y el acceso a Ajustes o la vuelta a las teclas.
   editor. Los parámetros de cada acción se comparan por separado. Si falla la
   lectura de la tecla, su nombre sigue visible y salir con cambios pendientes
   requiere confirmación. «Reintentar» recupera la lectura para seguir editando.
-  Deshacer o rehacer confirmado reemplaza el borrador con el resultado del historial.
+  Al deshacer, rehacer o restaurar una copia, el editor reemplaza el borrador
+  de la tecla por los datos publicados cuando el runtime confirma la operación.
 - **Borrar.** La papelera del panel o Supr borran la tecla seleccionada, o la
   carpeta a la que entra, sin confirmación. Supr solo actúa en la vista
   principal de la tecla, con las mismas restricciones que copiar y pegar.

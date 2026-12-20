@@ -676,19 +676,8 @@ impl App {
             .filter(|(selection, draft)| *selection == self.selection && draft.id == fresh.id)
             .map(|(_, draft)| draft)
             .collect();
-        let rebase = |fresh: &mut super::Draft,
-                      published: &crate::session::Inspection,
-                      edited: &super::Draft| {
-            let before = saved
-                .as_ref()
-                .map(|(_, draft)| draft.clone())
-                .unwrap_or_else(|| super::Draft::load(published));
-            fresh.retain_appearance_edits(&before, edited);
-            for sent in &unknown {
-                fresh.retain_appearance_edits(sent, edited);
-            }
-        };
-        let same_visual = fresh.id == self.draft.id && fresh.visual_type == self.draft.visual_type;
+        let same_key = fresh.id == self.draft.id;
+        let same_visual = same_key && fresh.visual_type == self.draft.visual_type;
         if !same_visual {
             self.discard_imports();
             self.icon_library.reset();
@@ -702,9 +691,31 @@ impl App {
             fresh.state_initialized = self.draft.state_initialized;
         }
         let retry = self.appearance_retry.take();
-        if let Some(before) = &retry {
+        if same_key && let Some(source) = retry.as_ref().or(self.draft.source.as_ref()) {
+            let published = super::Draft::load(source);
+            let before = saved.as_ref().map_or(&published, |(_, sent)| sent);
+            if self.draft.name != before.name
+                || unknown.iter().any(|sent| sent.name != self.draft.name)
+            {
+                fresh.name.clone_from(&self.draft.name);
+            }
             if same_visual {
-                rebase(&mut fresh, before, &self.draft);
+                let baseline = if before.visual_type == fresh.visual_type {
+                    before
+                } else {
+                    &published
+                };
+                fresh.retain_appearance_edits(baseline, &self.draft);
+                for sent in unknown
+                    .iter()
+                    .filter(|sent| sent.visual_type == self.draft.visual_type)
+                {
+                    fresh.retain_appearance_edits(sent, &self.draft);
+                }
+            }
+        }
+        if retry.is_some() {
+            if same_visual {
                 self.warn(tr(
                     self.es,
                     "The key changed. Your appearance changes are still here. Save again.",
@@ -712,12 +723,6 @@ impl App {
             } else {
                 self.warn(tr(self.es, "The appearance changed and your edit was not saved. Check the key and try again."));
             }
-        }
-        if retry.is_none()
-            && same_visual
-            && let Some(before) = &self.draft.source
-        {
-            rebase(&mut fresh, before, &self.draft);
         }
         if retry.is_none()
             && (!self.icon_library.owns_draft(&fresh.id)
@@ -918,41 +923,49 @@ mod tests {
         );
     }
     #[test]
-    fn confirmed_undo_and_redo_discard_the_library_draft_and_late_render() {
+    fn confirmed_history_and_restore_discard_the_key_draft_and_late_render() {
         use crate::{
             Request,
             native::{Job, Reply},
         };
-        for request in [Request::Undo {}, Request::Redo {}] {
+        for request in [
+            Request::Undo {},
+            Request::Redo {},
+            Request::RestoreCommit {
+                transfer_id: "backup".into(),
+                confirm_replace: true,
+            },
+        ] {
             let ctx = egui::Context::default();
             let mut app = app();
             app.connected = true;
+            app.draft.name = "Local title".into();
             app.icon_library.begin("b7", None);
             prepare(&mut app.icon_library, &ctx, Choice::default());
             let generation = app.icon_library.generation;
             assert!(app.unsaved());
             let mut fresh = app.inspection.clone().unwrap();
             fresh.button["view_revision"] = json!("2");
+            fresh.button["fields"]["name"] = json!("Historical name");
             fresh.appearance["text"] = json!("Historical text");
             let (sent, received) = std::sync::mpsc::channel();
+            let operation = request.operation();
             app.worker = super::super::reload_tests::worker(move |job| {
                 super::super::reload_tests::event(Ok(match job {
-                    Job::Request(request @ (Request::Undo {} | Request::Redo {})) => {
-                        Reply::Response {
-                            operation: request.operation().as_str().into(),
-                            response: rad_api::Response {
-                                v: 1,
-                                id: None,
-                                session_id: None,
-                                status: rad_api::Status::Applied,
-                                data: rad_api::ResponseData::Applied(rad_api::Applied {
-                                    changed: true,
-                                    revision: "2".into(),
-                                }),
-                                error: None,
-                            },
-                        }
-                    }
+                    Job::Request(request) if request.operation() == operation => Reply::Response {
+                        operation: request.operation().as_str().into(),
+                        response: rad_api::Response {
+                            v: 1,
+                            id: None,
+                            session_id: None,
+                            status: rad_api::Status::Applied,
+                            data: rad_api::ResponseData::Applied(rad_api::Applied {
+                                changed: true,
+                                revision: "2".into(),
+                            }),
+                            error: None,
+                        },
+                    },
                     job => {
                         sent.send(job).unwrap();
                         Reply::Theme
@@ -973,6 +986,7 @@ mod tests {
                 Choice::default(),
                 Renderer::default().render(Choice::default()),
             );
+            assert_eq!(app.draft.name, "Historical name");
             assert_eq!(app.draft.text, "Historical text");
             assert!(
                 !app.unsaved(),

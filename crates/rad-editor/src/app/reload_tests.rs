@@ -817,6 +817,9 @@ fn manual_inspection_after_removing_a_linked_action_saves_the_visible_base_face(
             std::thread::yield_now();
         }
         app.draft.select_state("muted".into());
+        app.draft.name = "Pending title".into();
+        app.draft.text = "Old state text".into();
+        app.draft.image = "old-state-image".into();
         if route == 2 {
             let mut input = egui::RawInput::default();
             input.events.push(egui::Event::Key {
@@ -851,6 +854,10 @@ fn manual_inspection_after_removing_a_linked_action_saves_the_visible_base_face(
             let _ = app.pump_replies(&ctx);
             std::thread::yield_now();
         }
+        let expected_name = if route == 2 { "Key" } else { "Pending title" };
+        assert_eq!(app.draft.name, expected_name);
+        assert_eq!(app.draft.text, "Key");
+        assert!(app.draft.image.is_empty());
         app.draft.text = "Visible manual text".into();
         app.draft.image = "visible-manual-image".into();
         assert!(
@@ -886,6 +893,9 @@ fn manual_inspection_after_removing_a_linked_action_saves_the_visible_base_face(
             .iter()
             .find(|change| change["field"] == "appearance")
             .unwrap();
+        assert!(request["changes"].as_array().unwrap().iter().any(|change| {
+            change["id"] == "b2" && change["field"] == "name" && change["value"] == expected_name
+        }));
         assert_eq!(appearance["value"]["text"], "Visible manual text");
         assert_eq!(appearance["value"]["image"], "visible-manual-image");
         assert!(app.draft.state.is_none(), "Manual has no hidden state tab");

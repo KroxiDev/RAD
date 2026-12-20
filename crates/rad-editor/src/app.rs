@@ -181,7 +181,6 @@ impl Draft {
                 *fresh = edited.clone();
             }
         }
-        retain(&mut self.name, &before.name, &edited.name);
         retain(&mut self.mode, &before.mode, &edited.mode);
         retain(&mut self.gesture, &before.gesture, &edited.gesture);
         if self.action_ids == before.action_ids {

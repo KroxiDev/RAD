@@ -704,19 +704,20 @@ impl App {
         );
     }
 
-    fn reset_key_draft(&mut self) {
-        let Some(view) = self.inspection.take() else {
-            return;
-        };
+    pub(super) fn reset_key_draft(&mut self) {
+        let view = self.inspection.take();
         let state = self.draft.state.clone();
         self.abandon_appearance();
+        self.key_panel = KeyPanel::default();
+        let Some(view) = view else {
+            return;
+        };
         self.draft = Draft::load(&view);
         if let Some(state) = state {
             self.draft.select_state(state);
             self.draft.state_initialized = true;
         }
         self.inspection = Some(view);
-        self.key_panel = KeyPanel::default();
     }
 }
 #[cfg(test)]

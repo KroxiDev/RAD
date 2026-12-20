@@ -410,6 +410,13 @@ impl App {
                         }
                         return ControlFlow::Break(());
                     }
+                    if r.status == rad_api::Status::Applied
+                        && matches!(operation.as_str(), "undo" | "redo" | "restore_commit")
+                    {
+                        self.reset_key_draft();
+                        self.saved_draft = None;
+                        self.unknown_saves.clear();
+                    }
                     if self.recovery_response(&operation, &r)
                         || self.machine_response(&operation, &r)
                     {
@@ -465,14 +472,6 @@ impl App {
                     match r.status {
                         rad_client::response::Status::Admitted => self.say(tr(self.es, "Running…")),
                         rad_client::response::Status::Applied => {
-                            if matches!(operation.as_str(), "undo" | "redo") {
-                                self.key_panel = Default::default();
-                                self.draft.source = None;
-                                self.saved_draft = None;
-                                self.unknown_saves.clear();
-                                self.appearance_retry = None;
-                                self.icon_library.reset();
-                            }
                             if operation == "set_permissions" {
                                 self.overview_due = true;
                                 self.ahead.forget_inspections();
