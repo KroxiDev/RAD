@@ -1,5 +1,5 @@
 use super::{
-    App, MessageKind, PendingIndicator,
+    App, MessageKind,
     clipboard::{copy_button, diagnostic},
     look::{Icon, Look, icon_button, paint_icon, state_pill},
     string, tr,
@@ -187,11 +187,7 @@ impl App {
             && !self.force
             && !self.worker.busy()
             && !self.transfer_active
-            && (self.resolving_unknown
-                || matches!(
-                    self.pending_indicator,
-                    Some(PendingIndicator::AwaitingBoard { .. })
-                ))
+            && self.awaiting_board()
     }
     fn notices_bar(&mut self, ui: &mut egui::Ui, look: &Look) {
         if self.attempted && !self.connected {

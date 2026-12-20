@@ -329,6 +329,7 @@ pub struct App {
     notices: Option<crate::notices::Notices>,
     overview_due: bool,
     resolving_unknown: bool,
+    board_after_creation: bool,
     reconnect_needed: bool,
     started: Instant,
     connected: bool,
@@ -466,6 +467,7 @@ impl App {
             notices: None,
             overview_due: false,
             resolving_unknown: false,
+            board_after_creation: false,
             reconnect_needed: false,
             started: Instant::now(),
             connected: false,
@@ -1030,6 +1032,9 @@ impl App {
                 }
             }
         }
+    }
+    fn awaiting_board(&self) -> bool {
+        self.resolving_unknown || self.board_after_creation
     }
     fn reads_due(&self) -> bool {
         self.force

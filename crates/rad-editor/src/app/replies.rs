@@ -47,6 +47,7 @@ impl App {
                 self.pending_indicator = None;
             }
             if let Ok(Reply::IndicatorAssignment(result)) = event.result {
+                self.board_after_creation = true;
                 self.force = true;
                 event.result = result.map(|(button, response)| {
                     if let Some(PendingIndicator::Creating(slot)) = self.pending_indicator.take() {
@@ -300,6 +301,7 @@ impl App {
                         self.status = r.status;
                     }
                     if let Some(board) = r.board {
+                        self.board_after_creation = false;
                         if self.resolving_unknown {
                             self.resolving_unknown = false;
                             self.say(tr(

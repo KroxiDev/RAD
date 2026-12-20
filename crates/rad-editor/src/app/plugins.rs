@@ -1011,7 +1011,7 @@ impl App {
         }
     }
     fn request_empty_slot(&self, ui: &mut egui::Ui, look: &Look) {
-        if self.resolving_unknown {
+        if self.awaiting_board() {
             if !self.can_retry_board() {
                 ui.label(look.muted_text(tr(self.es, "Checking what changed…")));
             }
@@ -1032,7 +1032,7 @@ impl App {
             || !self.local_indicator_draft()
             || self.pending_indicator.is_some()
             || self.plugins.form_pending
-            || self.resolving_unknown
+            || self.awaiting_board()
             || !self.empty_slot(position)
         {
             return false;

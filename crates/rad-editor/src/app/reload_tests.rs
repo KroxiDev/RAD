@@ -956,6 +956,64 @@ fn a_displaced_key_name_is_recovered_only_on_an_explicit_empty_selection() {
 }
 
 #[test]
+fn leaving_a_saved_indicator_keeps_the_failed_board_read_retryable() {
+    let mut app = app();
+    app.board = Some(board(1));
+    app.select(0, None);
+    app.force = false;
+    let slot = crate::plugins::IndicatorSlot {
+        folder: "f1".into(),
+        position: 0,
+        name: "Memory".into(),
+    };
+    app.pending_indicator = Some(PendingIndicator::Creating(slot.clone()));
+    app.worker = worker(|job| match job {
+        Job::CreateIndicator { .. } => {
+            let response = rad_api::Response {
+                v: 1,
+                id: Some("1".into()),
+                session_id: None,
+                status: rad_api::Status::Applied,
+                data: rad_api::ResponseData::Applied(rad_api::Applied {
+                    changed: true,
+                    revision: "3".into(),
+                }),
+                error: None,
+            };
+            Event {
+                plugin_apply: true,
+                ..event(Ok(Reply::IndicatorAssignment(Ok(("b3".into(), response)))))
+            }
+        }
+        Job::Refresh { board: true, .. } => event(Err(crate::session::Error::protocol())),
+        other => panic!("unexpected job {other:?}"),
+    });
+    app.worker
+        .submit(Job::CreateIndicator {
+            slot,
+            source: rad_api::VisualSource {
+                type_key: "org.rad.fixture#memory".into(),
+                parameters: None,
+            },
+        })
+        .unwrap();
+    let ctx = egui::Context::default();
+    pump_until(&mut app, &ctx, |app| app.message == "Saved");
+    app.select(2, None);
+    let deadline = Instant::now() + std::time::Duration::from_secs(2);
+    while app.worker.busy() {
+        assert!(Instant::now() < deadline);
+        let _ = app.pump_replies(&ctx);
+        std::thread::yield_now();
+    }
+    assert!(!app.force && !app.update_drafts());
+    super::clipboard_tests::click_view(&ctx, &mut app, "Retry", |app, ui, look| {
+        app.keys_screen(ui, look, true)
+    });
+    assert!(app.force && app.selected_slot == Some(2));
+}
+
+#[test]
 fn an_unknown_change_can_retry_the_board_read_without_a_draft() {
     for selection in [None, Some("b2")] {
         let mut app = app();
