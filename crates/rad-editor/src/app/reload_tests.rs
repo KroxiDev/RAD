@@ -914,6 +914,52 @@ fn a_displaced_key_name_is_recovered_only_on_an_explicit_empty_selection() {
 }
 
 #[test]
+fn an_unknown_indicator_needs_a_fresh_board_before_retargeting_the_draft() {
+    let mut app = app();
+    app.board = Some(board(1));
+    app.new_name = "My indicator".into();
+    app.resolving_unknown = true;
+    app.force = false;
+    let (sent, received) = std::sync::mpsc::channel();
+    app.worker = worker(move |job| {
+        let Job::Refresh { board: read, .. } = job else {
+            panic!("expected a read, got {job:?}");
+        };
+        sent.send(read).unwrap();
+        event(Ok(Reply::Refresh(Refresh {
+            status: json!({"view_revision":"2"}),
+            board: read.then(|| board(2)),
+            inspection: None,
+        })))
+    });
+    let ctx = egui::Context::default();
+    let drain = |app: &mut App| {
+        let deadline = Instant::now() + std::time::Duration::from_secs(2);
+        while app.worker.busy() {
+            assert!(Instant::now() < deadline);
+            let _ = app.pump_replies(&ctx);
+            std::thread::yield_now();
+        }
+    };
+    app.worker
+        .submit(Job::Refresh {
+            board: false,
+            overview: true,
+            selected: None,
+        })
+        .unwrap();
+    drain(&mut app);
+    assert!(!app.choose_indicator_slot(0));
+    super::clipboard_tests::click_view(&ctx, &mut app, "Retry", App::inspector);
+    app.pump_reads();
+    drain(&mut app);
+    assert_eq!(received.try_iter().collect::<Vec<_>>(), [false, true]);
+    assert!(app.choose_indicator_slot(0));
+    assert_eq!(app.typed_name(0), Some("My indicator"));
+    assert!(!app.worker.busy());
+}
+
+#[test]
 fn a_late_indicator_failure_preserves_the_new_selection_and_never_replays() {
     for (unknown, code) in [(true, "io_error"), (false, "cursor_expired")] {
         let mut app = app();

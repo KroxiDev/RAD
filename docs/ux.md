@@ -295,8 +295,9 @@ crear la tecla. Así detecta incluso el intercambio de dos teclas idénticas sin
 añadir pasos al historial. La asignación usa la misma revisión de la vista que
 la comprobación. Si el editor no puede confirmar el destino, avisa y evita
 repetir la operación o borrar contenido. La tecla puede quedar sin indicador.
-Si se pierde una respuesta, vuelve a leer el estado. Si falla la lectura del
-tablero tras confirmar el guardado, «Reintentar» repite solo esa lectura.
+Si se pierde una respuesta, el editor espera a leer el tablero antes de
+aceptar otro destino para el borrador. Si falla la lectura tras guardar o
+perder la respuesta, «Reintentar» repite solo esa lectura.
 Cambiar de selección durante el guardado conserva la nueva selección.
 
 El panel de la tecla muestra la vista previa del indicador y permite elegir

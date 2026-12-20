@@ -300,14 +300,14 @@ impl App {
                         }
                         self.status = r.status;
                     }
-                    if self.resolving_unknown {
-                        self.resolving_unknown = false;
-                        self.say(tr(
-                            self.es,
-                            "State refreshed — check your change before trying again",
-                        ));
-                    }
                     if let Some(board) = r.board {
+                        if self.resolving_unknown {
+                            self.resolving_unknown = false;
+                            self.say(tr(
+                                self.es,
+                                "State refreshed — check your change before trying again",
+                            ));
+                        }
                         let changed_folder = self
                             .board
                             .as_ref()

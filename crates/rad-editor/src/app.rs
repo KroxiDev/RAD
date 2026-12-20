@@ -1118,8 +1118,7 @@ impl App {
                     |ui| {
                         let local_form = !self.connected
                             && !self.transfer_active
-                            && self.selected_slot.is_none()
-                            && self.key_form_open();
+                            && self.local_indicator_draft();
                         ui.add_enabled_ui(editable || local_form, |ui| {
                             if self.selected_slot.is_some()
                                 || self.icon_library.open

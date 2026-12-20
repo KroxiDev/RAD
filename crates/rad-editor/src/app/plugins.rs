@@ -977,13 +977,22 @@ impl App {
                 .is_some_and(|board| board.folder["id"] == slot.folder)
             && self.empty_slot(slot.position)
     }
-    fn displaced_indicator(&self) -> bool {
-        self.selected_slot.is_none()
+    pub(super) fn local_indicator_draft(&self) -> bool {
+        (!self.connected || self.selected_slot.is_none())
             && (self.plugins.new_indicator_slot().is_some() || self.has_new_name())
     }
     fn begin_indicator(&mut self, pending: PendingIndicator) {
         self.selected_at = std::time::Instant::now();
         self.pending_indicator = Some(pending);
+    }
+    fn offer_board_retry(&mut self, ui: &mut egui::Ui) -> bool {
+        if !self.connected || self.force || self.worker.busy() {
+            return false;
+        }
+        if ui.button(tr(self.es, "Retry")).clicked() {
+            self.force = true;
+        }
+        true
     }
     pub(super) fn indicator_progress(&mut self, ui: &mut egui::Ui, look: &Look) {
         let (name, message) = match &self.pending_indicator {
@@ -1002,13 +1011,8 @@ impl App {
         if matches!(
             self.pending_indicator,
             Some(PendingIndicator::AwaitingBoard(..))
-        ) && !self.force
-            && !self.worker.busy()
-            && self.connected
+        ) && self.offer_board_retry(ui)
         {
-            if ui.button(tr(self.es, "Retry")).clicked() {
-                self.force = true;
-            }
             return;
         }
         let waited = self.selected_at.elapsed();
@@ -1019,9 +1023,11 @@ impl App {
                 .request_repaint_after(super::LOADING_DELAY - waited);
         }
     }
-    fn request_empty_slot(&self, ui: &mut egui::Ui, look: &Look) {
+    fn request_empty_slot(&mut self, ui: &mut egui::Ui, look: &Look) {
         if self.resolving_unknown {
-            ui.label(look.muted_text(tr(self.es, "Checking what changed…")));
+            if !self.offer_board_retry(ui) {
+                ui.label(look.muted_text(tr(self.es, "Checking what changed…")));
+            }
             return;
         }
         let available = self.board.as_ref().is_some_and(|board| {
@@ -1035,7 +1041,8 @@ impl App {
         ui.colored_label(look.warn, tr(self.es, prompt));
     }
     pub(super) fn choose_indicator_slot(&mut self, position: usize) -> bool {
-        if !self.displaced_indicator()
+        if !self.connected
+            || !self.local_indicator_draft()
             || self.pending_indicator.is_some()
             || self.plugins.form_pending
             || self.resolving_unknown
@@ -1596,13 +1603,13 @@ impl App {
     pub(super) fn key_form_open(&self) -> bool {
         match &self.plugins.form {
             Some((target, _)) => !matches!(target, FormTarget::Settings(_)),
-            None => self.displaced_indicator(),
+            None => self.local_indicator_draft(),
         }
     }
     pub(super) fn form_unapplied(&self) -> bool {
         self.plugins.form_edited()
             || self.credentials.editing()
-            || (self.selected_slot.is_none() && self.has_new_name())
+            || (self.local_indicator_draft() && self.has_new_name())
     }
     pub(super) fn leave_key_form(&mut self) {
         if self.form_leave.request(self.form_unapplied()) {
@@ -1610,7 +1617,7 @@ impl App {
         }
     }
     fn close_form(&mut self) {
-        if self.displaced_indicator() {
+        if self.local_indicator_draft() {
             self.new_name.clear();
             self.pending_indicator = None;
         }
@@ -1660,11 +1667,20 @@ impl App {
                     .auto_shrink(false)
                     .id_salt(("key-form", self.selection, &title))
                     .show(ui, |ui| {
+                        if self.plugins.new_indicator_slot().is_some()
+                            && self.has_new_name()
+                            && (self.plugins.form_pending || !self.connected)
+                        {
+                            ui.label(&self.new_name);
+                        }
+                        if !self.connected && self.local_indicator_draft() {
+                            return;
+                        }
                         if self.plugins.form.is_some() {
                             self.plugin_form_ui(ui, look);
                         } else if self.pending_indicator.is_some() {
                             self.indicator_progress(ui, look);
-                        } else if self.displaced_indicator() {
+                        } else if self.local_indicator_draft() {
                             self.request_empty_slot(ui, look);
                         }
                         ui.add_space(10.);
