@@ -181,12 +181,6 @@ impl App {
                 if close && self.can_leave_key() {
                     return self.deselect();
                 }
-                if self.draft.permissions_changed() {
-                    ui.colored_label(
-                        look.warn,
-                        tr(self.es, "Apply permissions separately in Advanced."),
-                    );
-                }
                 if self.key_panel.leave.asking(true) && !self.unsaved() {
                     self.key_panel.leave.reset();
                 }
@@ -290,7 +284,6 @@ impl App {
                     ..
                 }
             )
-            || self.draft.permissions_changed()
             || self.key_changes()
     }
     fn key_changes(&self) -> bool {
@@ -659,8 +652,7 @@ impl App {
     }
 
     fn key_footer(&mut self, ui: &mut egui::Ui, look: &Look, actions: &[Value], height: f32) {
-        let saveable = self.key_changes();
-        let dirty = saveable || self.draft.permissions_changed();
+        let dirty = self.key_changes();
         let kind = actions.first().and_then(|a| a["fields"]["type"].as_str());
         let top = ui.next_widget_position();
         ui.painter().hline(
@@ -701,13 +693,12 @@ impl App {
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if dirty {
-                        if saveable
-                            && ui
-                                .add(
-                                    look.primary(tr(self.es, "Save"))
-                                        .min_size(egui::vec2(0., 36.)),
-                                )
-                                .clicked()
+                        if ui
+                            .add(
+                                look.primary(tr(self.es, "Save"))
+                                    .min_size(egui::vec2(0., 36.)),
+                            )
+                            .clicked()
                         {
                             self.save();
                         }

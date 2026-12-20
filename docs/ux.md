@@ -16,11 +16,17 @@ detalle.
 
 - **S1 · Funcionamiento, no mecanismo.** En el uso normal no aparecen IDs,
   revisiones, generaciones, códigos, rutas, bytes ni nombres de procesos.
-- **S2 · Detalles técnicos.** En una tecla, «Avanzado» reúne los IDs para
-  copiar y los permisos de la tecla y sus acciones. En Ajustes, «Automatización»
-  controla los permisos globales y «Avanzado» reúne los registros de RAD y
-  de los plugins. La versión actual se muestra directamente en Actualizaciones.
-  Cada error tiene «Ver detalles».
+- **S2 · Detalles técnicos.** En Ajustes, «Automatización» reúne los permisos
+  y los identificadores para scripts. «Ver registro» abre el registro de RAD en
+  Aplicación y el de cada plugin compatible en su ficha. La versión actual se
+  muestra directamente en Actualizaciones.
+  «Ver detalles» se reserva para errores con diagnóstico. «Copiar diagnóstico»
+  copia el detalle mostrado solo al pulsarlo, sin incluir contraseñas, datos
+  de formularios ni registros. En fallos del servicio, del inicio automático
+  o de una actualización, el detalle combina un código de error con la unidad
+  del servicio o la versión de RAD. Excluye rutas y salidas de comandos.
+  Los formularios sin fallos y las operaciones satisfactorias, incluidas
+  «Probar» y las actualizaciones, omiten estos controles.
 - **S3 · Mensajes llanos con una acción.** Cada error dice qué pasó y ofrece qué
   hacer; siempre hay una salida.
 - **S4 · El sistema decide lo que puede decidir solo.** Conserva los IDs al restaurar
@@ -70,7 +76,7 @@ Referencia en español; el catálogo inglés usa sus equivalentes.
 | Carpeta de datos insegura | «RAD no puede usar su carpeta de datos» | Ver detalles |
 | El runtime no arranca | «RAD no pudo arrancar» | Reintentar · Ver detalles |
 | Tope de reinicios alcanzado | «RAD se detuvo por un error» | Reintentar · Ver detalles |
-| Instalar un plugin | Qué se instala y de dónde, con «Instala solo plugins de fuentes en las que confíes» | Instalar · Ver detalles |
+| Instalar un plugin | Qué se instala y de dónde, con «Instala solo plugins de fuentes en las que confíes» | Instalar |
 | Actualización desde otro origen | Ambos orígenes, en lenguaje llano | Confirmar |
 
 ## Distribución del editor
@@ -94,7 +100,7 @@ el estado del dispositivo y el acceso a Ajustes o la vuelta a las teclas.
   sin desplazar el panel. Para planes largos o ventanas pequeñas, se desplaza
   el contenido y las acciones del pie siguen al alcance.
 - **Ajustes.** El menú lateral separa Stream Deck, Aplicación, Plugins, Copias,
-  Automatización, Actualizaciones y Avanzado. El contenido muestra una sección
+  Automatización y Actualizaciones. El contenido muestra una sección
   por vez. En ventanas estrechas, un selector ofrece las mismas secciones.
 - **Transiciones.** Al entrar en la edición se desliza solo el contenido del
   panel, de derecha a izquierda. Al entrar en Ajustes se desliza la pantalla
@@ -106,19 +112,46 @@ el estado del dispositivo y el acceso a Ajustes o la vuelta a las teclas.
 - **Resolver antes de preguntar.** Ante un resultado desconocido, el editor vuelve a
   leer el estado y muestra lo que ocurrió; solo si no puede saberlo lo dice en
   lenguaje llano. La acción se repite solo si el usuario la pide.
+- **Automatización.** En Ajustes, «Consultar», «Modificar» y «Ejecutar»
+  definen los permisos globales. «Excepciones e identificadores» permite
+  recorrer carpetas sin cambiar la carpeta activa del deck. Parte de la
+  tecla seleccionada, si la hay. Las posiciones distinguen a las teclas con
+  el mismo nombre. Se pueden copiar los identificadores de la carpeta, la
+  tecla y cada acción del plan.
+  La tecla hereda los permisos globales y cada acción hereda los de la
+  tecla. Al desactivar la herencia, los permisos propios empiezan con los valores
+  efectivos publicados. Cada «Aplicar permisos» guarda solo el cambio de su
+  fila. Los permisos globales se aplican por separado. Tras enviarlos,
+  el editor espera a leer los permisos publicados antes de admitir otro
+  cambio. Si falla esa lectura, «Volver a leer los permisos» recupera los
+  permisos globales y después el tablero si falta para las excepciones.
+  Si las revisiones difieren, el editor vuelve a leer ambas vistas una vez.
+  «Reintentar» permite recuperar las excepciones sin repetir el envío ni
+  perder los borradores. Modificar o ejecutar activa la consulta y
+  desactivar la consulta quita también los otros dos permisos.
 - **Copias.** En Ajustes → Copias, «Export Backup» («Exportar copia» en español)
   guarda con un clic la configuración publicada en `~/RAD Backups`, fuera de los
   datos de RAD, con un nombre nuevo sin sobrescribir otras copias. No exporta al
   abrir la sección. Ambas opciones de exportación piden guardar los borradores
-  antes de iniciar. La exportación usa el worker cliente, muestra la ubicación bajo
-  «Ver detalles» al terminar y la deja seleccionada para la restauración manual.
+  antes de iniciar. Al terminar, el editor deja la copia seleccionada para la
+  restauración manual y muestra solo el nombre del archivo. «Copiar ruta» en el
+  aviso de éxito copia la ruta del archivo guardado aunque se escriba otro destino.
   La copia excluye las contraseñas y los ejecutables de plugins.
 - **Restaurar.** Se confirma en Copias y se puede deshacer. Al pasar a otra
   sección de Ajustes con una restauración pendiente, se ofrece volver a
   revisarla o cancelarla.
-- **Plugins.** Los oficiales se instalan desde una lista, con un botón; uno de
-  terceros, pegando su enlace de GitHub. Actualizar usa el origen registrado. Mientras
-  un plugin funcione, no se muestran mensajes.
+- **Plugins.** Los oficiales se instalan desde una lista, con un botón. Para
+  instalar uno de terceros se pega su enlace de GitHub. Actualizar usa el origen
+  registrado. «Información del plugin» muestra el origen y permite consultar los
+  recursos declarados. «Mantenimiento» agrupa «Reinstalar» y «Volver a anterior»
+  cuando están disponibles. Mientras un plugin funcione, no se muestran mensajes.
+- **Registros.** Solo al pulsar «Ver registro» se solicitan los mensajes recientes.
+  El editor indica si no hay mensajes y cuántos descartó RAD, si corresponde.
+  Al salir de la sección, cerrar la ficha o perder la conexión, el editor oculta
+  el registro e ignora las respuestas pendientes. Una operación que cambia la
+  selección de un plugin o un aviso de plugins invalida solo el registro del
+  plugin. Los paquetes incompatibles conservan su diagnóstico sin ofrecer
+  «Ver registro».
 - **Paleta de acciones.** «RAD» reúne Carpeta, Esperar, Suspender, Brillo y
   Abrir aplicación. «Aplicaciones» conserva los accesos directos y empieza
   colapsado. Cada plugin agrupa sus acciones. «Indicadores» reúne los visuales
@@ -365,7 +398,8 @@ confianza en GitHub oficial y sus límites están en
 
 - [ ] En el uso normal no aparecen IDs, códigos, rutas, bytes, nombres de procesos
       ni estados internos (S1).
-- [ ] El detalle técnico está en «Avanzado» o en «Ver detalles» (S2).
+- [ ] Los permisos e identificadores están en «Automatización» y los demás
+      detalles en «Avanzado» de la tecla, «Ver registro» o «Ver detalles» (S2).
 - [ ] Cada error dice qué pasó en lenguaje llano y ofrece una acción (S3).
 - [ ] Al usuario solo se le pide lo que el sistema no puede decidir (S4).
 - [ ] Cada control aparece solo cuando se puede usar (S5).

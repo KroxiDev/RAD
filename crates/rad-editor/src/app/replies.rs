@@ -18,6 +18,7 @@ impl App {
         if let Polled::Ready(mut event) = polled {
             let mut indicator_save = false;
             if let Ok(Reply::Saved { ticket, result }) = event.result {
+                self.permission_result(ticket, &result);
                 if let Some((selection, draft)) = self.saves.remove(&ticket)
                     && selection == self.selection
                     && draft.id == self.draft.id
@@ -45,6 +46,14 @@ impl App {
             self.finish_application_catalog(&event.result);
             ctx.request_repaint();
             let connection_lost = self.connected && !event.connected;
+            let abandoned_log_error = event.result.is_err() && self.recent_log.discard_late_error();
+            if !event.connected
+                || matches!(event.result, Ok(Reply::Connected | Reply::RecoveryRequired))
+            {
+                self.recent_log = Default::default();
+            } else if abandoned_log_error {
+                return ControlFlow::Break(());
+            }
             if matches!(&event.result, Ok(reply) if !matches!(reply, Reply::Connected)) {
                 self.worker_respawn.answered();
             }
@@ -81,7 +90,11 @@ impl App {
                             })
                         })
                     });
+                    let previous_version = self.plugins.version_for_log().cloned();
                     self.plugins.status = status;
+                    if previous_version.as_ref() != self.plugins.version_for_log() {
+                        self.recent_log.dismiss_plugin();
+                    }
                     if selection_changed {
                         self.plugins.dependencies.reset();
                     }
@@ -171,6 +184,9 @@ impl App {
                     if event.transfer_job || !event.connected {
                         self.transfer_active = false;
                     }
+                    if abandoned_log_error {
+                        return ControlFlow::Continue(());
+                    }
                     if matches!(e.code.as_str(), "not_found" | "result_expired") {
                         self.control.terminal();
                     }
@@ -205,16 +221,16 @@ impl App {
                     } else {
                         self.warn(reason);
                     }
-                    self.message_code = match &e.cause {
-                        Some(cause) => format!("{}: {cause}", e.code),
-                        None => e.code.clone(),
-                    };
+                    self.set_failure_detail(&e);
                     if e.code == "runtime_unavailable" || e.code == "deadline_exceeded" {
                         self.connected = false;
                     }
                 }
                 Ok(Reply::RecoveryRequired) => self.enter_recovery(),
                 Ok(Reply::Connected) => {
+                    self.permission_save.connected();
+                    self.ahead = Default::default();
+                    self.inspect_needed = self.selected().is_some();
                     self.recovery = Default::default();
                     self.recovery_due = false;
                     self.machine = None;
@@ -248,9 +264,10 @@ impl App {
                                 }
                             }
                         }
-                        if self.global_permissions["own"] == self.status["global_permissions"] {
-                            self.global_permissions["own"] = r.status["global_permissions"].clone();
-                        }
+                        self.refresh_permissions(
+                            &r.status["global_permissions"],
+                            r.board.is_some(),
+                        );
                         if self.status["view_revision"] != r.status["view_revision"] {
                             self.plugins.dependencies.reset();
                             self.plugins.dependency_status_due = true;
@@ -349,16 +366,10 @@ impl App {
                     response: r,
                 }) if operation == "result" => {
                     if let rad_api::ResponseData::Execution(result) = r.data {
-                        let state = match result.state {
-                            rad_api::ExecutionState::Running => "running",
-                            rad_api::ExecutionState::Succeeded => "succeeded",
-                            rad_api::ExecutionState::Failed => "failed",
-                            rad_api::ExecutionState::TimedOut => "timed_out",
-                        };
-                        self.say_run(&json!(result.execution_id), state);
                         if result.state != rad_api::ExecutionState::Running {
                             self.control.terminal();
                         }
+                        self.say_run(result);
                     }
                 }
                 Ok(Reply::NoAppIcon) => {
@@ -379,15 +390,12 @@ impl App {
                             && let Err(error) = self.plugins.accept_manifest(view)
                         {
                             self.warn(crate::status::describe_failure(&error, self.es));
+                            self.set_failure_detail(&error);
                         }
                         return ControlFlow::Break(());
                     }
-                    if operation == "plugin_log" {
-                        if let rad_api::ResponseData::PluginLog(log) = r.data
-                            && log.plugin_id == self.plugins.log_selected
-                        {
-                            self.plugins.log = Some(log);
-                        }
+                    if matches!(operation.as_str(), "plugin_log" | "runtime_log") {
+                        self.recent_log.accept(r.data);
                         return ControlFlow::Break(());
                     }
                     if operation == "plugin_dependencies" {
@@ -396,7 +404,7 @@ impl App {
                         ) && error.code != "cursor_expired"
                         {
                             self.warn(crate::status::describe_failure(&error, self.es));
-                            self.message_code = error.code;
+                            self.set_failure_detail(&error);
                         }
                         return ControlFlow::Break(());
                     }
@@ -453,11 +461,7 @@ impl App {
                         return ControlFlow::Continue(());
                     }
                     match r.status {
-                        rad_client::response::Status::Admitted => {
-                            if let rad_api::ResponseData::Admitted(data) = &r.data {
-                                self.say_run(&json!(data.execution_id), "running")
-                            }
-                        }
+                        rad_client::response::Status::Admitted => self.say(tr(self.es, "Running…")),
                         rad_client::response::Status::Applied => {
                             if matches!(operation.as_str(), "undo" | "redo") {
                                 self.key_panel = Default::default();
@@ -466,6 +470,10 @@ impl App {
                                 self.unknown_saves.clear();
                                 self.appearance_retry = None;
                                 self.icon_library.reset();
+                            }
+                            if operation == "set_permissions" {
+                                self.overview_due = true;
+                                self.ahead.forget_inspections();
                             }
                             if operation == "edit" {
                                 self.discard_imports();
@@ -567,8 +575,9 @@ impl App {
                         TransferKind::Export => {
                             self.say(tr(self.es, "Export finished"));
                             if let Some(path) = path {
-                                self.backup_path = path.display().to_string();
-                                self.message_code = self.backup_path.clone();
+                                self.backup_path.clear();
+                                self.exported_backup = Some(path);
+                                self.message_kind = super::MessageKind::Exported;
                             }
                         }
                     }

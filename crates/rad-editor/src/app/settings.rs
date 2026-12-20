@@ -13,6 +13,7 @@ use serde_json::json;
 use std::path::PathBuf;
 
 const WIDTH: f32 = 740.;
+pub(super) mod automation;
 mod device;
 pub(super) mod layout;
 mod navigation;
@@ -53,12 +54,18 @@ impl App {
             self.updates.enter();
             self.update_outcome_asked = false;
         }
+        if self.navigation.screen() != Screen::Settings(section) {
+            self.recent_log.dismiss();
+        }
         self.navigation.open(section);
     }
     pub(super) fn general_unapplied(&self) -> bool {
         !self.status["settings"].is_null() && self.settings != self.status["settings"]
     }
     pub(super) fn permissions_unapplied(&self) -> bool {
+        self.global_permissions_unapplied() || self.exceptions.dirty()
+    }
+    fn global_permissions_unapplied(&self) -> bool {
         !self.status["global_permissions"].is_null()
             && self.global_permissions["own"] != self.status["global_permissions"]
     }
@@ -113,6 +120,7 @@ impl App {
         self.update_outcome_asked = false;
         self.settings = self.status["settings"].clone();
         self.global_permissions = json!({"own":self.status["global_permissions"]});
+        self.exceptions = Default::default();
         self.discard_plugin_page();
     }
     pub(super) fn settings_screen(&mut self, ui: &mut egui::Ui, look: &Look) {
@@ -209,7 +217,13 @@ impl App {
     fn section_title(&mut self, ui: &mut egui::Ui, look: &Look, section: Section) {
         let save_label = match section {
             Section::General if self.general_unapplied() => Some("Save settings"),
-            Section::Automation if self.permissions_unapplied() => Some("Apply permissions"),
+            Section::Automation
+                if self.global_permissions_unapplied()
+                    && !self.permission_save.busy()
+                    && !self.transfer_active =>
+            {
+                Some("Apply global permissions")
+            }
             _ => None,
         };
         let narrow = ui.available_width() < 465.;
@@ -236,17 +250,17 @@ impl App {
         ui.spacing_mut().interact_size.y = 36.;
         let permissions = section == Section::Automation;
         if self.connected && ui.add(look.primary(tr(self.es, label))).clicked() {
-            self.send(if permissions {
-                crate::Request::SetPermissions {
-                    target: "global".into(),
-                    value: serde_json::from_value(self.global_permissions.clone())
+            if permissions {
+                self.save_permissions(
+                    "global".into(),
+                    serde_json::from_value(self.global_permissions.clone())
                         .expect("permissions draft"),
-                }
+                );
             } else {
-                crate::Request::SetSettings {
+                self.send(crate::Request::SetSettings {
                     changes: serde_json::from_value(self.settings.clone()).expect("settings draft"),
-                }
-            });
+                });
+            }
         }
         if !self.navigation.asking(self.settings_unapplied())
             && ui
@@ -270,9 +284,21 @@ impl App {
                 Section::Application => self.application(ui, look),
                 Section::Plugins => self.plugin_settings(ui, look),
                 Section::Backup => self.backup(ui, look),
-                Section::Automation => self.automation(ui, look),
+                Section::Automation => {
+                    if (self.permission_save.reading()
+                        || !self.status["global_permissions"].is_object())
+                        && !self.worker.busy()
+                        && !self.overview_due
+                        && ui.button(tr(self.es, "Read permissions again")).clicked()
+                    {
+                        self.overview_due = true;
+                    }
+                    ui.add_enabled_ui(
+                        !self.permission_save.busy() && !self.transfer_active,
+                        |ui| self.automation(ui, look),
+                    );
+                }
                 Section::Updates => self.updates_view(ui, look),
-                Section::Advanced => self.logs(ui, look),
             },
         );
     }
@@ -329,119 +355,8 @@ impl App {
                 );
             }
         });
+        self.automation_exceptions(ui, look);
     }
-    fn logs(&mut self, ui: &mut egui::Ui, look: &Look) {
-        let choices: Vec<_> = self.plugins.status["items"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|item| {
-                Some((
-                    item["id"].as_str()?,
-                    super::plugins::plugin_name(item, self.es),
-                ))
-            })
-            .collect();
-        let previous = self.plugins.log_selected.clone();
-        let selected_name = choices.iter().find(|(id, _)| *id == previous);
-        if selected_name.is_none() {
-            self.plugins.log_selected.clear();
-        }
-        let rad = tr(self.es, "RAD");
-        let display = |(id, name): &(&str, String)| {
-            if name == rad
-                || choices
-                    .iter()
-                    .any(|(other, label)| other != id && label == name)
-            {
-                format!("{name} · {id}")
-            } else {
-                name.clone()
-            }
-        };
-        let selected = selected_name.map_or_else(|| rad.to_owned(), display);
-        layout::card(ui, look, |ui| {
-            layout::row(
-                ui,
-                look,
-                Some(Icon::Phosphor("clipboard-text")),
-                tr(self.es, "Log"),
-                tr(self.es, "Recent messages from RAD or a plugin."),
-                230.,
-                |ui| {
-                    if choices.is_empty() {
-                        ui.label(rad);
-                        return;
-                    }
-                    layout::combo("log-source", 230., look)
-                        .selected_text(&selected)
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut self.plugins.log_selected, String::new(), rad);
-                            for plugin in &choices {
-                                ui.selectable_value(
-                                    &mut self.plugins.log_selected,
-                                    plugin.0.to_owned(),
-                                    display(plugin),
-                                );
-                            }
-                        })
-                        .response
-                        .on_hover_text(&selected);
-                },
-            );
-        });
-        if self.plugins.log_selected != previous {
-            self.plugins.log = None;
-        }
-        let runtime = self.plugins.log_selected.is_empty();
-        ui.add_space(8.);
-        if self.connected
-            && !self.worker.busy()
-            && ui.button(tr(self.es, "Read recent log")).clicked()
-        {
-            self.send(if runtime {
-                crate::Request::RuntimeLog {}
-            } else {
-                crate::Request::PluginLog {
-                    plugin_id: self.plugins.log_selected.clone(),
-                }
-            });
-        }
-        let (mut text, dropped) = if runtime {
-            let Some(log) = self.runtime_log.as_ref() else {
-                return;
-            };
-            let lines = log
-                .entries
-                .iter()
-                .map(crate::diagnostics::log_line)
-                .collect::<Vec<_>>();
-            (lines.join("\n"), log.dropped.as_str())
-        } else {
-            let Some(log) = self.plugins.log.as_ref() else {
-                return;
-            };
-            (log.lines.join("\n"), "0")
-        };
-        if text.is_empty() {
-            ui.label(look.muted_text(tr(self.es, "No recent messages")));
-        } else {
-            ui.add(
-                egui::TextEdit::multiline(&mut text)
-                    .font(egui::TextStyle::Monospace)
-                    .interactive(false)
-                    .desired_rows(8)
-                    .desired_width(f32::INFINITY),
-            );
-        }
-        if dropped != "0" {
-            ui.label(format!(
-                "{dropped} {}",
-                tr(self.es, "older messages were discarded")
-            ));
-        }
-    }
-
     fn can_export(&self) -> bool {
         self.connected && self.recovery.is_normal() && !self.transfer_active && !self.updates.busy()
     }
@@ -465,6 +380,25 @@ impl App {
         };
         if self.command(job) {
             self.transfer_active = true;
+            self.say("");
+        }
+    }
+    pub(super) fn backup_field(&mut self, ui: &mut egui::Ui, look: &Look) -> Option<PathBuf> {
+        let hint = self
+            .exported_backup
+            .as_ref()
+            .and_then(|path| path.file_name()?.to_str())
+            .unwrap_or(tr(self.es, "/path/to/backup.rad"));
+        ui.add(
+            look.field(&mut self.backup_path, hint)
+                .margin(egui::vec2(10., 9.))
+                .desired_width(f32::INFINITY),
+        );
+        let entered = self.backup_path.trim();
+        if entered.is_empty() {
+            self.exported_backup.clone()
+        } else {
+            Some(PathBuf::from(entered))
         }
     }
     fn backup(&mut self, ui: &mut egui::Ui, look: &Look) {
@@ -509,11 +443,7 @@ impl App {
             self.es,
             "Enter a destination or choose a backup to restore.",
         )));
-        ui.add(
-            look.field(&mut self.backup_path, tr(self.es, "/path/to/backup.rad"))
-                .margin(egui::vec2(10., 9.))
-                .desired_width(f32::INFINITY),
-        );
+        let restore_path = self.backup_field(ui, look);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().interact_size.y = 36.;
             let has_path = !self.backup_path.trim().is_empty();
@@ -529,12 +459,13 @@ impl App {
             }
             if ui
                 .add_enabled(
-                    !self.transfer_active && has_path,
+                    !self.transfer_active && restore_path.is_some(),
                     egui::Button::new(tr(self.es, "Restore from this file…")),
                 )
                 .clicked()
+                && let Some(path) = restore_path
                 && self.command(Job::Transfer {
-                    path: PathBuf::from(self.backup_path.trim()),
+                    path,
                     kind: TransferKind::Restore,
                 })
             {
@@ -609,7 +540,10 @@ impl App {
 mod tests {
     use super::*;
 
-    struct InMemoryUpdates;
+    #[derive(Default)]
+    struct InMemoryUpdates {
+        outcome: Option<rad_update::coordinator::OperationResult>,
+    }
     impl crate::updates::Backend for InMemoryUpdates {
         fn check(&self, _: &rad_update::Cancellation) -> Result<rad_update::CheckResult, String> {
             panic!("checking was not requested")
@@ -628,13 +562,17 @@ mod tests {
         fn discard(&self, _: &rad_update::Prepared) {
             panic!("no prepared update exists")
         }
+        fn outcome(&self) -> Result<Option<rad_update::coordinator::OperationResult>, String> {
+            Ok(self.outcome.clone())
+        }
     }
     fn app() -> App {
         let root = std::env::temp_dir().join(format!("rad-backup-ui-{}", std::process::id()));
         let mut app = App::with_preferences_path(root.clone(), None);
         app.connected = true;
         app.es = crate::preferences::Language::En;
-        app.updates = crate::updates::Controller::new(std::sync::Arc::new(InMemoryUpdates));
+        app.updates =
+            crate::updates::Controller::new(std::sync::Arc::new(InMemoryUpdates::default()));
         app
     }
     fn finish_job(app: &mut App) {
@@ -662,6 +600,275 @@ mod tests {
             }
         })
         .collect()
+    }
+    fn click(app: &mut App, label: &str) {
+        click_in(&egui::Context::default(), app, label);
+    }
+    fn click_in(ctx: &egui::Context, app: &mut App, label: &str) -> Vec<String> {
+        super::super::clipboard_tests::click_view(ctx, app, label, App::settings_screen)
+    }
+
+    #[test]
+    fn failed_update_diagnostic_excludes_private_command_output() {
+        let mut app = app();
+        app.updates = crate::updates::Controller::new(std::sync::Arc::new(InMemoryUpdates {
+            outcome: Some(rad_update::coordinator::OperationResult {
+                success: false,
+                details: "pacman exit Some(1)\nfile /home/private/conflict".into(),
+            }),
+        }));
+        texts(&mut app, Section::Updates);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while app.updates.busy() {
+            app.updates.poll();
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        let ctx = egui::Context::default();
+        assert!(click_in(&ctx, &mut app, "View details").is_empty());
+        let copied = click_in(&ctx, &mut app, "Copy diagnostic");
+        assert_eq!(copied.len(), 1);
+        assert!(
+            !copied[0].contains("pacman") && !copied[0].contains("/home/"),
+            "{copied:?}"
+        );
+        let release = rad_update::current_release().unwrap();
+        assert!(copied[0].contains(&format!("RAD {}-{}", release.version, release.pkgrel)));
+        assert!(copied[0].contains("update"));
+    }
+
+    #[test]
+    fn plugin_diagnostics_copy_only_the_failure_on_request() {
+        let mut app = app_with_logs();
+        let ctx = egui::Context::default();
+        app.open_settings(Section::Plugins);
+        app.copied_key = Some("b2".into());
+        assert!(click_in(&ctx, &mut app, "First").is_empty());
+        assert!(click_in(&ctx, &mut app, "View log").is_empty());
+        finish_job(&mut app);
+        assert!(click_in(&ctx, &mut app, "View details").is_empty());
+        assert_eq!(app.copied_key.as_deref(), Some("b2"));
+        let copied = click_in(&ctx, &mut app, "Copy diagnostic");
+        assert_eq!(copied.len(), 1);
+        for detail in [
+            "org.test.one",
+            "1.1.0",
+            "1.0.0",
+            "failed",
+            "unsupported_version",
+        ] {
+            assert!(copied[0].contains(detail), "{copied:?}");
+        }
+        assert!(!copied[0].contains("first log"));
+        assert!(app.copied_key.is_none());
+        app.escape_settings();
+        click_in(&ctx, &mut app, "Second");
+        let labels = texts(&mut app, Section::Plugins);
+        for hidden in ["View details", "Maintenance", "org.test.two"] {
+            assert!(
+                !labels.iter().any(|label| label.contains(hidden)),
+                "{labels:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn replacing_the_same_plugin_invalidates_its_current_and_pending_log() {
+        for action in ["Update", "Reinstall", "Rollback"] {
+            for pending in [false, true] {
+                let mut app = app_with_logs();
+                let ctx = egui::Context::default();
+                app.open_settings(Section::Plugins);
+                click_in(&ctx, &mut app, "First");
+                click_in(&ctx, &mut app, "View log");
+                let first_log = String::from("first log");
+                if !pending {
+                    finish_job(&mut app);
+                    assert!(texts(&mut app, Section::Plugins).contains(&first_log));
+                }
+                if action != "Update" {
+                    click_in(&ctx, &mut app, "Maintenance");
+                }
+                click_in(&ctx, &mut app, action);
+                finish_job(&mut app);
+                let labels = texts(&mut app, Section::Plugins);
+                assert!(
+                    labels
+                        .iter()
+                        .any(|label| label == "Preparing — not yet activated"),
+                    "{action}: {labels:?}"
+                );
+                assert!(
+                    !labels.contains(&first_log),
+                    "{action}, pending={pending}: {labels:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_new_version_for_the_same_plugin_drops_the_old_log() {
+        use crate::app::reload_tests::{event, worker};
+        let mut app = app_with_logs();
+        app.open_settings(Section::Plugins);
+        click(&mut app, "First");
+        click(&mut app, "View log");
+        finish_job(&mut app);
+        let first = String::from("first log");
+        assert!(texts(&mut app, Section::Plugins).contains(&first));
+        let mut status = app.plugins.status.clone();
+        status["items"][0]["selected"]["major"] = json!(2);
+        app.worker = worker(move |job| {
+            assert!(matches!(job, Job::Plugins));
+            event(Ok(crate::native::Reply::Plugins {
+                catalog: Vec::new(),
+                status: status.clone(),
+            }))
+        });
+        assert!(app.command(Job::Plugins));
+        finish_job(&mut app);
+        let labels = texts(&mut app, Section::Plugins);
+        assert!(labels.iter().any(|label| label == "2.1.0"));
+        assert!(!labels.contains(&first), "{labels:?}");
+    }
+
+    #[test]
+    fn a_log_error_that_disconnects_the_editor_belongs_only_to_its_original_page() {
+        use crate::app::reload_tests::{event, worker};
+        for left in [false, true] {
+            let mut app = app_with_logs();
+            app.worker = worker(|job| {
+                assert!(matches!(
+                    job,
+                    Job::Request(crate::Request::PluginLog { .. })
+                ));
+                let mut result = event(Err(crate::session::Error::protocol()));
+                result.connected = false;
+                result
+            });
+            app.open_settings(Section::Plugins);
+            click(&mut app, "First");
+            click(&mut app, "View log");
+            assert!(app.worker.busy());
+            if left {
+                app.escape_settings();
+                click(&mut app, "Second");
+            }
+            finish_job(&mut app);
+            assert!(!app.connected && app.reconnect_needed);
+            let labels = texts(&mut app, Section::Plugins);
+            assert_eq!(
+                labels
+                    .iter()
+                    .any(|label| label == "That request is not valid"),
+                !left,
+                "{labels:?}"
+            );
+            assert_eq!(labels.iter().any(|label| label == "View details"), !left);
+        }
+    }
+
+    fn app_with_logs() -> App {
+        use crate::app::reload_tests::{event, worker};
+        use crate::{Request, native::Reply};
+        use rad_api::{PluginLogView, ResponseData, RuntimeLogView};
+
+        let mut app = app();
+        app.plugins.status = json!({"state":"idle", "items":[
+            {"id":"org.test.one","name":"First","host":"failed","diagnostic":"unsupported_version",
+             "source":"https://github.com/example/one","source_trusted":true,
+             "selected":{"major":1,"minor":1,"patch":0},"previous":{"major":1,"minor":0,"patch":0}},
+            {"id":"org.test.two","name":"Second","host":"ready"}
+        ]});
+        app.worker = worker(|job| {
+            let Job::Request(request) = job else {
+                panic!("expected a request")
+            };
+            let operation = request.operation().as_str().to_owned();
+            let data = match request {
+                Request::PluginAdmin {
+                    plugin_id: Some(id),
+                    ..
+                } if id == "org.test.one" => {
+                    ResponseData::PluginAdministration(rad_api::PluginAdministration {
+                        operation_id: "27".into(),
+                        state: rad_api::PluginAdminState::Preparing,
+                    })
+                }
+                Request::PluginLog { plugin_id } if plugin_id == "org.test.one" => {
+                    ResponseData::PluginLog(PluginLogView {
+                        plugin_id,
+                        lines: vec!["first log".into()],
+                    })
+                }
+                Request::PluginLog { plugin_id } if plugin_id == "org.test.two" => {
+                    return event(Err(crate::session::Error::protocol()));
+                }
+                Request::RuntimeLog {} => ResponseData::RuntimeLog(RuntimeLogView {
+                    entries: vec![],
+                    dropped: "42".into(),
+                }),
+                _ => panic!("unexpected log source"),
+            };
+            event(Ok(Reply::Response {
+                operation,
+                response: rad_api::Response {
+                    v: 1,
+                    id: None,
+                    session_id: None,
+                    status: rad_api::Status::Ok,
+                    error: None,
+                    data,
+                },
+            }))
+        });
+        app
+    }
+    #[test]
+    fn log_replies_stay_on_the_page_that_requested_them() {
+        let mut app = app_with_logs();
+        let first_log = String::from("first log");
+        app.open_settings(Section::Plugins);
+        click(&mut app, "First");
+        click(&mut app, "View log");
+        assert!(app.worker.busy());
+        app.escape_settings();
+        click(&mut app, "Second");
+        finish_job(&mut app);
+        assert!(!texts(&mut app, Section::Plugins).contains(&first_log));
+
+        click(&mut app, "View log");
+        assert!(app.worker.busy());
+        app.escape_settings();
+        click(&mut app, "First");
+        finish_job(&mut app);
+        assert!(app.message.is_empty());
+        assert!(!texts(&mut app, Section::Plugins).contains(&first_log));
+
+        click(&mut app, "View log");
+        finish_job(&mut app);
+        assert!(texts(&mut app, Section::Plugins).contains(&first_log));
+
+        app.open_settings(Section::Application);
+        click(&mut app, "View log");
+        assert!(app.worker.busy());
+        app.open_settings(Section::Plugins);
+        app.open_settings(Section::Application);
+        finish_job(&mut app);
+        let labels = texts(&mut app, Section::Application);
+        assert!(
+            !labels
+                .iter()
+                .any(|label| label == "42 older messages were discarded")
+        );
+        click(&mut app, "View log");
+        finish_job(&mut app);
+        let labels = texts(&mut app, Section::Application);
+        assert!(
+            labels
+                .iter()
+                .any(|label| label == "42 older messages were discarded")
+        );
     }
     #[test]
     fn a_late_restore_preview_requires_confirmation_in_backups() {
@@ -790,6 +997,93 @@ mod tests {
         app.leave_settings();
         assert_eq!(app.draft.text, "Editing");
     }
+    #[test]
+    fn copy_and_restore_use_the_completed_export_without_exposing_its_path() {
+        use crate::app::reload_tests::{event, worker};
+        use crate::native::Reply;
+        const FILE: &str = "/synthetic/RAD Backups/finished-2.rad";
+        for automatic in [true, false] {
+            let mut app = app();
+            let ctx = egui::Context::default();
+            let (sent, received) = std::sync::mpsc::channel();
+            let mut finished = false;
+            app.worker = worker(move |job| {
+                if finished && matches!(job, Job::ExportBackup) {
+                    let mut failed = event(Err(crate::session::Error::protocol()));
+                    failed.transfer_job = true;
+                    return failed;
+                }
+                let kind = match job {
+                    Job::ExportBackup if automatic => TransferKind::Export,
+                    Job::Transfer {
+                        kind: TransferKind::Export,
+                        ..
+                    } if !automatic => TransferKind::Export,
+                    Job::Transfer {
+                        kind: TransferKind::Restore,
+                        path,
+                    } => {
+                        sent.send(path).unwrap();
+                        TransferKind::Restore
+                    }
+                    _ => panic!("unexpected transfer"),
+                };
+                finished = true;
+                event(Ok(Reply::TransferFinished {
+                    image_token: None,
+                    path: (kind == TransferKind::Export).then(|| FILE.into()),
+                    kind,
+                    data: json!({"transfer_id":"preview"}),
+                }))
+            });
+            app.open_settings(Section::Backup);
+            app.backup_path = "/synthetic/requested.rad".into();
+            let action = if automatic {
+                "Export Backup"
+            } else {
+                "Export to this file"
+            };
+            assert!(click_in(&ctx, &mut app, action).is_empty());
+            finish_job(&mut app);
+            let labels = texts(&mut app, Section::Backup);
+            assert!(
+                labels.iter().any(|label| label == "Export finished"),
+                "{labels:?}"
+            );
+            assert!(
+                !labels
+                    .iter()
+                    .any(|label| label.contains("/synthetic/") || label == "View details"),
+                "{labels:?}"
+            );
+            assert_eq!(click_in(&ctx, &mut app, "Copy path"), [FILE]);
+            app.backup_path = "/synthetic/another.rad".into();
+            assert_eq!(click_in(&ctx, &mut app, "Copy path"), [FILE]);
+            app.backup_path.clear();
+            click_in(&ctx, &mut app, "Export Backup");
+            finish_job(&mut app);
+            let labels = texts(&mut app, Section::Backup);
+            assert!(
+                labels.iter().any(|label| label == "View details"),
+                "{labels:?}"
+            );
+            assert!(
+                !labels
+                    .iter()
+                    .any(|label| label == "Copy path" || label == "Export finished"),
+                "{labels:?}"
+            );
+            click_in(&ctx, &mut app, "Restore from this file…");
+            finish_job(&mut app);
+            assert_eq!(received.try_recv().unwrap(), PathBuf::from(FILE));
+            assert!(
+                texts(&mut app, Section::Backup)
+                    .iter()
+                    .any(|label| label == "Confirm replace all")
+            );
+        }
+    }
+
     #[test]
     fn one_click_export_is_explicit_and_blocks_duplicates_and_unsaved_drafts() {
         let mut app = app();

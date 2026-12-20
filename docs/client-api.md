@@ -337,20 +337,24 @@ que un manifest registrado ofrece ajustes.
 `plugin_log {plugin_id}` es una lectura exclusiva del editor. Devuelve
 `{plugin_id, lines}` desde la captura de stderr del Host, ya saneada y acotada.
 No inicia el plugin ni cambia el registro; la respuesta queda por debajo de
-48 KiB, incluidos escapes JSON y envelope. El editor la expone en
-Ajustes → Avanzado → Registro.
+48 KiB, incluidos escapes JSON y envelope. En Ajustes → Plugins, «Ver registro»
+en la ficha de un plugin pide únicamente el registro de ese plugin. Un paquete
+conservado con diagnóstico `incompatible_plugin` carece de manifest registrado.
+El editor omite el acceso porque la petición devolvería `not_found`.
 
-Los detalles cargan `PluginManifest` solo por demanda explícita. Las declaraciones
-opcionales de recursos se muestran desde el enum canónico, como máximo cinco,
-con un aviso de que son informativas y no se imponen; no conceden permisos. El
-editor conserva esa metadata por plugin y versión seleccionada y la invalida
-ante avisos de plugins o reconexión, sin sondeo.
+«Información del plugin» muestra el origen registrado. En la ficha de un plugin
+compatible, el editor solicita `PluginManifest` para consultar los recursos al
+pulsar «Recursos declarados». El catálogo y los ajustes del plugin también pueden
+solicitarlo. La ficha muestra hasta cinco recursos del enum canónico y aclara
+que son informativos y no conceden permisos. El editor conserva esa metadata
+por plugin y versión seleccionada y la invalida ante avisos de plugins o
+reconexión, sin sondeo.
 
 ## Registro reciente del runtime
 
 `runtime_log {}` es una lectura exclusiva del editor de los eventos recientes
-del runtime ([ADR 0011](adr/0011-salidas-y-modo-recuperacion.md)), para
-Avanzado → Registro. Devuelve
+del runtime ([ADR 0011](adr/0011-salidas-y-modo-recuperacion.md)). Se solicita
+desde Ajustes → Aplicación → Ver registro. Devuelve
 `{entries:[{seq, at_unix_ms, code, subject?}], dropped}`, del más antiguo al más
 nuevo, con todos los enteros como cadenas decimales. No es una mutación ni
 consume entradas: consultar de nuevo devuelve las mismas más las posteriores

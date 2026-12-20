@@ -17,9 +17,11 @@ mod bar;
 mod clipboard;
 mod credentials;
 mod deck;
+mod folder_picker;
 mod icon_library;
 mod inspector;
 mod launcher;
+mod logs;
 mod look;
 mod machine;
 mod options;
@@ -83,8 +85,6 @@ struct Draft {
     waits: Vec<String>,
     entries: Vec<String>,
     brightness_directions: Vec<rad_api::BrightnessDirection>,
-    permissions: Value,
-    action_permissions: Vec<Value>,
     action_ids: Vec<String>,
 }
 impl Draft {
@@ -279,12 +279,6 @@ impl Draft {
                     _ => rad_api::BrightnessDirection::Increase,
                 })
                 .collect(),
-            permissions: v.button["fields"]["permissions"].clone(),
-            action_permissions: v
-                .actions
-                .iter()
-                .map(|a| a["fields"]["permissions"].clone())
-                .collect(),
         }
     }
 }
@@ -300,6 +294,12 @@ fn visual_type<'a>(board: &'a Board, id: &str) -> Option<&'a Value> {
         .filter(|visual| visual.is_string())
 }
 use crate::texts::tr;
+enum MessageKind {
+    Info,
+    Error(String),
+    Exported,
+}
+
 pub struct App {
     preferences: crate::preferences::Preferences,
     preferences_path: Option<PathBuf>,
@@ -331,6 +331,7 @@ pub struct App {
     inspection: Option<Inspection>,
     draft: Draft,
     save_ticket: u64,
+    permission_save: settings::automation::PermissionSave,
     saves: std::collections::BTreeMap<u64, (u64, Draft)>,
     saved_draft: Option<(u64, Draft)>,
     unknown_saves: Vec<(u64, Draft)>,
@@ -340,8 +341,7 @@ pub struct App {
     selected_slot: Option<usize>,
     last_key_click: Option<(usize, u64)>,
     message: String,
-    message_is_error: bool,
-    message_code: String,
+    message_kind: MessageKind,
     es: crate::preferences::Language,
     palette: Palette,
     styled: Option<Palette>,
@@ -367,9 +367,11 @@ pub struct App {
     image_cleanup_due: Instant,
     image_path: String,
     backup_path: String,
+    exported_backup: Option<PathBuf>,
     restore_token: Option<String>,
     restore_summary: String,
     global_permissions: Value,
+    exceptions: settings::automation::Exceptions,
     catalog: crate::catalog::Catalog,
     catalog_due: Option<u64>,
     catalog_more: bool,
@@ -401,7 +403,7 @@ pub struct App {
     recovery_due: bool,
     recovery_reset_confirm: bool,
     previous_exit_seen: Option<(String, String)>,
-    runtime_log: Option<rad_api::RuntimeLogView>,
+    recent_log: logs::RecentLog,
 }
 impl App {
     pub fn new(runtime: PathBuf) -> Self {
@@ -465,6 +467,7 @@ impl App {
             inspection: None,
             draft: Draft::default(),
             save_ticket: 0,
+            permission_save: Default::default(),
             saves: Default::default(),
             saved_draft: None,
             unknown_saves: Vec::new(),
@@ -474,8 +477,7 @@ impl App {
             selected_slot: None,
             last_key_click: None,
             message: String::new(),
-            message_is_error: false,
-            message_code: String::new(),
+            message_kind: MessageKind::Info,
             es,
             palette: Palette::default(),
             styled: None,
@@ -501,9 +503,11 @@ impl App {
             image_cleanup_due: Instant::now(),
             image_path: String::new(),
             backup_path: String::new(),
+            exported_backup: None,
             restore_token: None,
             restore_summary: String::new(),
             global_permissions: Value::Null,
+            exceptions: Default::default(),
             catalog: Default::default(),
             catalog_due: None,
             catalog_more: false,
@@ -531,14 +535,16 @@ impl App {
             recovery_due: false,
             recovery_reset_confirm: false,
             previous_exit_seen: None,
-            runtime_log: None,
+            recent_log: Default::default(),
         };
         if let Some(error) = preference_error {
-            app.warn(tr(
-                es,
-                "Could not read preferences — select your language again",
-            ));
-            app.message_code = error;
+            app.warn_with_detail(
+                tr(
+                    es,
+                    "Could not read preferences — select your language again",
+                ),
+                error,
+            );
         }
         app
     }
@@ -547,28 +553,38 @@ impl App {
     }
     fn say(&mut self, text: impl Into<String>) {
         self.message = text.into();
-        self.message_is_error = false;
-        self.message_code.clear();
+        self.message_kind = MessageKind::Info;
     }
     fn warn(&mut self, text: impl Into<String>) {
-        self.message = text.into();
-        self.message_is_error = true;
-        self.message_code.clear();
+        self.warn_with_detail(text, String::new());
     }
-    fn say_run(&mut self, execution: &Value, state: &str) {
-        let text = match state {
-            "running" => tr(self.es, "Running…"),
-            "succeeded" => tr(self.es, "Done"),
-            "failed" => tr(self.es, "Failed"),
-            _ => tr(self.es, "Something went wrong"),
+    fn warn_with_detail(&mut self, text: impl Into<String>, detail: String) {
+        self.message = text.into();
+        self.message_kind = MessageKind::Error(detail);
+    }
+    fn set_failure_detail(&mut self, error: &crate::session::Error) {
+        self.message_kind = MessageKind::Error(match &error.cause {
+            Some(cause) => format!("{}: {cause}", error.code),
+            None => error.code.clone(),
+        });
+    }
+    fn say_run(&mut self, result: rad_api::ExecutionResult) {
+        use rad_api::ExecutionState;
+        let (message, state) = match result.state {
+            ExecutionState::Running => return self.say(tr(self.es, "Running…")),
+            ExecutionState::Succeeded => return self.say(tr(self.es, "Done")),
+            ExecutionState::Failed => (tr(self.es, "Failed"), "failed"),
+            ExecutionState::TimedOut => (tr(self.es, "The action timed out"), "timed_out"),
+        };
+        let mut detail = format!("{} · {state}", result.execution_id);
+        for step in result.steps {
+            if let rad_api::ExecutionStep::Visible(step) = step
+                && let Some(code) = step.code
+            {
+                detail.push_str(&format!("\n{} · {}", step.index, code.as_str()));
+            }
         }
-        .to_owned();
-        if state == "failed" {
-            self.warn(text);
-        } else {
-            self.say(text);
-        }
-        self.message_code = string(execution);
+        self.warn_with_detail(message, detail);
     }
     fn command(&mut self, job: Job) -> bool {
         let refused = self.worker.enqueue(job).err();
@@ -601,8 +617,10 @@ impl App {
         self.unknown_saves
             .extend(std::mem::take(&mut self.saves).into_values());
         self.machine_request_failed();
+        self.permission_save.lost();
         ctx.request_repaint();
         self.connected = false;
+        self.recent_log = Default::default();
         self.icon_library.reset();
         self.attempted = true;
         self.transfer_active = false;
@@ -902,11 +920,9 @@ impl App {
     fn pump_notices(&mut self) {
         if let Some(notices) = &self.notices {
             let (connection, changed) = notices.take();
-            if connection == Some(true) {
-                self.reconnect_needed = true;
-                self.connected = false;
-            }
-            if connection == Some(false) {
+            if let Some(connected) = connection {
+                self.recent_log.dismiss();
+                self.reconnect_needed |= connected;
                 self.connected = false;
             }
             for kind in changed {
@@ -925,6 +941,7 @@ impl App {
                     rad_api::NoticeKind::Overview => self.overview_due = true,
                     rad_api::NoticeKind::Execution => self.result_due = true,
                     rad_api::NoticeKind::Plugins => {
+                        self.recent_log.dismiss_plugin();
                         self.plugins.dependency_status_due = true;
                         self.plugins.resources.clear();
                         self.plugins.manifest_invalidated |=

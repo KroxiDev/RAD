@@ -162,8 +162,13 @@ fn board_selection_changes_preserve_unapplied_plugin_settings() {
         assert_eq!(app.control.selected(), selection);
         assert!(app.plugin_settings_unapplied());
         let out = ctx.run_ui(Default::default(), |ui| {
-            app.credentials
-                .show(ui, &mut app.credential_worker, false, app.es)
+            app.credentials.show(
+                ui,
+                &mut app.credential_worker,
+                false,
+                app.es,
+                &mut app.copied_key,
+            )
         });
         assert!(out.shapes.iter().any(|shape| matches!(
             &shape.shape, egui::Shape::Text(text) if text.galley.text()=="Synthetic slot"
@@ -886,7 +891,7 @@ fn manual_inspection_after_removing_a_linked_action_saves_the_visible_base_face(
 
 #[test]
 fn a_late_indicator_failure_preserves_the_new_selection_and_never_replays() {
-    for unknown in [true, false] {
+    for (unknown, code) in [(true, "io_error"), (false, "cursor_expired")] {
         let mut app = app();
         app.board = Some(board(1));
         app.select(0, None);
@@ -895,12 +900,7 @@ fn a_late_indicator_failure_preserves_the_new_selection_and_never_replays() {
         app.worker = worker(move |job| {
             sent.send(job).unwrap();
             let error = crate::session::Error {
-                code: if unknown {
-                    "io_error"
-                } else {
-                    "cursor_expired"
-                }
-                .into(),
+                code: code.into(),
                 unknown,
                 ..crate::session::Error::protocol()
             };
@@ -944,7 +944,13 @@ fn a_late_indicator_failure_preserves_the_new_selection_and_never_replays() {
         assert_eq!(app.draft.name, "Local");
         assert_eq!(app.folder().as_deref(), Some("f2"));
         assert!(app.force && !app.plugins.form_pending);
-        assert_eq!(app.message_is_error, !unknown);
+        assert!(matches!(&app.message_kind, MessageKind::Error(detail) if detail == code));
+        let notice = if unknown {
+            "Checking what changed…"
+        } else {
+            "The key was created, but the indicator was not saved. Check the key and try again."
+        };
+        assert!(app.message.starts_with(tr(app.es, notice)));
         assert_eq!(app.resolving_unknown, unknown);
         assert_eq!(received.try_iter().count(), 1);
         assert!(app.pending_action.is_none());

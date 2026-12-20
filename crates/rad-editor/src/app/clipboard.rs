@@ -1,6 +1,38 @@
 use super::{App, Job, Request, tr};
 use eframe::egui;
 
+pub(super) fn copy_button(
+    ui: &mut egui::Ui,
+    copied_key: &mut Option<String>,
+    label: &str,
+    text: &str,
+) {
+    if ui.button(label).clicked() {
+        ui.ctx().copy_text(text.to_owned());
+        *copied_key = None;
+    }
+}
+
+pub(super) fn diagnostic(
+    ui: &mut egui::Ui,
+    language: crate::preferences::Language,
+    copied_key: &mut Option<String>,
+    origin: &str,
+    detail: &str,
+) {
+    if detail.trim().is_empty() {
+        return;
+    }
+    egui::CollapsingHeader::new(tr(language, "View details"))
+        .id_salt((origin, detail))
+        .show(ui, |ui| {
+            copy_button(ui, copied_key, tr(language, "Copy diagnostic"), detail);
+            egui::ScrollArea::vertical()
+                .max_height(144.)
+                .show(ui, |ui| ui.add(egui::Label::new(detail).wrap()));
+        });
+}
+
 pub(super) struct PendingPaste {
     folder: String,
     position: usize,
