@@ -102,7 +102,7 @@ impl App {
                         self.plugins.settings_asked = None;
                         self.force = true;
                         self.inspect_needed = self.selected().is_some();
-                        self.say(tr(self.es, "Saved"));
+                        self.confirm(tr(self.es, "Saved"));
                     } else {
                         self.warn(tr(self.es, "Not confirmed — draft retained"));
                     }
@@ -476,15 +476,16 @@ impl App {
                     }
                     if operation == "restore_commit" && self.plugins.restore_result(r.status) {
                         self.credentials.clear();
+                        self.recent_log.dismiss();
                         self.navigation.open(crate::screens::Section::Plugins);
-                        self.say(tr(self.es, "Configuration restored"));
+                        self.confirm(tr(self.es, "Configuration restored"));
                         self.force = true;
                         self.inspect_needed = self.selected().is_some();
                         return ControlFlow::Break(());
                     }
                     if operation == "plugin_retry" {
                         self.plugins.dependency_status_due = true;
-                        self.say(tr(self.es, "Plugin will retry when needed"));
+                        self.confirm(tr(self.es, "Plugin will retry when needed"));
                         return ControlFlow::Break(());
                     }
                     if operation == "plugin_admin" {
@@ -531,9 +532,9 @@ impl App {
                             if operation == "edit" {
                                 self.discard_imports();
                             }
-                            self.say(tr(self.es, "Saved"));
+                            self.confirm(tr(self.es, "Saved"));
                         }
-                        _ => self.say(tr(self.es, "Updated")),
+                        _ => self.confirm(tr(self.es, "Updated")),
                     };
                     self.force = true;
                     self.inspect_needed = self.selected().is_some();
@@ -626,7 +627,7 @@ impl App {
                             };
                         }
                         TransferKind::Export => {
-                            self.say(tr(self.es, "Export finished"));
+                            self.confirm(tr(self.es, "Export finished"));
                             if let Some(path) = path {
                                 self.backup_path.clear();
                                 self.exported_backup = Some(path);

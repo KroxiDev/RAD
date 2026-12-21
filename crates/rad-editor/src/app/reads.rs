@@ -31,6 +31,9 @@ impl App {
 
     pub(super) fn pump_reads(&mut self) {
         if !self.worker.busy() && self.connected {
+            if self.send_requested_log() {
+                return;
+            }
             if (self.image_cleanup_disconnect || !self.discarded_imports.is_empty())
                 && Instant::now() >= self.image_cleanup_due
             {

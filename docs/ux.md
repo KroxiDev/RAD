@@ -85,6 +85,12 @@ El editor usa una paleta propia de grafito con acentos ámbar. Cambiar el tema
 del escritorio deja intactos los colores de RAD. La cabecera mantiene visibles
 el estado del dispositivo y el acceso a Ajustes o la vuelta a las teclas.
 
+- **Confirmaciones.** En el tablero y en Ajustes, los mensajes breves como
+  «Guardado» y «Tecla copiada» se ven durante nueve segundos y se desvanecen
+  durante el décimo, incluso sin interacción. Cada confirmación reinicia el
+  plazo. Los errores, los avisos que requieren una acción, las operaciones en
+  curso y la opción «Copiar ruta» siguen visibles hasta que otro mensaje los
+  reemplace o se resuelva la situación.
 - **Teclas.** La rejilla se centra en el espacio a la izquierda del panel de
   Acciones. El nombre de la carpeta y los controles de historial quedan junto
   al tablero. En una subcarpeta, Esc regresa a la carpeta superior una vez
@@ -154,6 +160,9 @@ el estado del dispositivo y el acceso a Ajustes o la vuelta a las teclas.
   recursos declarados. «Mantenimiento» agrupa «Reinstalar» y «Volver a anterior»
   cuando están disponibles. Mientras un plugin funcione, no se muestran mensajes.
 - **Registros.** Solo al pulsar «Ver registro» se solicitan los mensajes recientes.
+  El botón se mantiene visible mientras RAD actualiza otras vistas. Si se pulsa
+  durante una actualización, RAD consulta el registro en cuanto termina. Las
+  pulsaciones repetidas mientras la consulta está pendiente cuentan como una.
   El editor indica si no hay mensajes y cuántos descartó RAD, si corresponde.
   Al salir de la sección, cerrar la ficha o perder la conexión, el editor oculta
   el registro e ignora las respuestas pendientes. Una operación que cambia la

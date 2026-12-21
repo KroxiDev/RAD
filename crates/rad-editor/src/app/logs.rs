@@ -9,10 +9,21 @@ use eframe::egui;
 use rad_api::ResponseData;
 
 #[derive(Default)]
-pub(super) enum RecentLog {
+pub(super) struct RecentLog {
+    requested: Option<Source>,
+    state: State,
+}
+
+enum Source {
+    Runtime,
+    Plugin(String),
+}
+
+#[derive(Default)]
+enum State {
     #[default]
     Hidden,
-    Reading(Option<String>),
+    Reading(Source),
     Abandoned,
     Visible {
         plugin: Option<String>,
@@ -23,52 +34,55 @@ pub(super) enum RecentLog {
 
 impl RecentLog {
     pub(super) fn dismiss_plugin(&mut self) {
-        if matches!(
-            self,
-            Self::Reading(Some(_))
-                | Self::Visible {
-                    plugin: Some(_),
-                    ..
-                }
-        ) {
+        if matches!(self.requested, Some(Source::Plugin(_)))
+            || matches!(
+                self.state,
+                State::Reading(Source::Plugin(_))
+                    | State::Visible {
+                        plugin: Some(_),
+                        ..
+                    }
+            )
+        {
             self.dismiss();
         }
     }
 
     pub(super) fn dismiss(&mut self) {
-        *self = match self {
-            Self::Reading(_) | Self::Abandoned => Self::Abandoned,
-            _ => Self::Hidden,
+        self.requested = None;
+        self.state = match self.state {
+            State::Reading(_) | State::Abandoned => State::Abandoned,
+            _ => State::Hidden,
         };
     }
 
     pub(super) fn discard_late_error(&mut self) -> bool {
-        let abandoned = matches!(self, Self::Abandoned);
-        if abandoned || matches!(self, Self::Reading(_)) {
-            *self = Self::Hidden;
+        let abandoned = matches!(self.state, State::Abandoned);
+        if abandoned || matches!(self.state, State::Reading(_)) {
+            self.state = State::Hidden;
         }
         abandoned
     }
 
     pub(super) fn accept(&mut self, data: ResponseData) {
-        let Self::Reading(plugin) = std::mem::take(self) else {
+        let State::Reading(source) = std::mem::take(&mut self.state) else {
             return;
         };
-        let (text, dropped) = match data {
-            ResponseData::RuntimeLog(log) if plugin.is_none() => {
+        let (plugin, text, dropped) = match (source, data) {
+            (Source::Runtime, ResponseData::RuntimeLog(log)) => {
                 let lines = log
                     .entries
                     .iter()
                     .map(crate::diagnostics::log_line)
                     .collect::<Vec<_>>();
-                (lines.join("\n"), log.dropped)
+                (None, lines.join("\n"), log.dropped)
             }
-            ResponseData::PluginLog(log) if plugin.as_ref() == Some(&log.plugin_id) => {
-                (log.lines.join("\n"), "0".into())
+            (Source::Plugin(id), ResponseData::PluginLog(log)) if id == log.plugin_id => {
+                (Some(id), log.lines.join("\n"), "0".into())
             }
             _ => return,
         };
-        *self = Self::Visible {
+        self.state = State::Visible {
             plugin,
             text,
             dropped,
@@ -77,6 +91,25 @@ impl RecentLog {
 }
 
 impl App {
+    pub(super) fn send_requested_log(&mut self) -> bool {
+        if self.worker.busy() {
+            return false;
+        }
+        let Some(source) = self.recent_log.requested.take() else {
+            return false;
+        };
+        let request = match &source {
+            Source::Plugin(id) => Request::PluginLog {
+                plugin_id: id.clone(),
+            },
+            Source::Runtime => Request::RuntimeLog {},
+        };
+        if self.command(Job::Request(request)) {
+            self.recent_log.state = State::Reading(source);
+        }
+        true
+    }
+
     pub(super) fn show_recent_log(&mut self, ui: &mut egui::Ui, look: &Look, plugin: Option<&str>) {
         if !self.connected {
             self.recent_log.dismiss();
@@ -96,24 +129,22 @@ impl App {
                 "",
                 130.,
                 |ui| {
-                    if !self.worker.busy() && ui.button(tr(self.es, "View log")).clicked() {
-                        let request = match plugin {
-                            Some(id) => Request::PluginLog {
-                                plugin_id: id.to_owned(),
-                            },
-                            None => Request::RuntimeLog {},
-                        };
-                        if self.command(Job::Request(request)) {
-                            self.recent_log = RecentLog::Reading(plugin.map(str::to_owned));
-                        }
+                    if ui.button(tr(self.es, "View log")).clicked()
+                        && !matches!(self.recent_log.state, State::Reading(_))
+                    {
+                        self.recent_log.requested = Some(match plugin {
+                            Some(id) => Source::Plugin(id.to_owned()),
+                            None => Source::Runtime,
+                        });
+                        self.send_requested_log();
                     }
                 },
             );
-            let RecentLog::Visible {
+            let State::Visible {
                 plugin: source,
                 text,
                 dropped,
-            } = &self.recent_log
+            } = &self.recent_log.state
             else {
                 return;
             };

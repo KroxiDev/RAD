@@ -14,6 +14,7 @@ impl App {
             return;
         }
         self.icon_library.reset();
+        self.recent_log.dismiss();
         self.pending_paste = None;
         self.recovery = Mode::Asking;
         self.recovery_due = true;
@@ -50,7 +51,7 @@ impl App {
         self.overview_due = true;
         self.catalog_due = Some(0);
         self.machine_due = true;
-        self.say(message);
+        self.confirm(message);
     }
     pub(super) fn recovery_response(
         &mut self,
@@ -91,7 +92,11 @@ impl App {
                     .inner_margin(egui::Margin::symmetric(14, 5)),
             )
             .show_separator_line(false)
-            .show(ui, |ui| self.status_line(ui, look));
+            .show(ui, |ui| {
+                if self.prepare_status(ui) {
+                    self.status_line(ui, look);
+                }
+            });
         egui::CentralPanel::default()
             .frame(look.panel(look.background, 24))
             .show(ui, |ui| {

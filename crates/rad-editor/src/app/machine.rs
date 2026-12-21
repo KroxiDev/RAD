@@ -187,7 +187,7 @@ impl App {
                 self.machine = crate::machine::Settings::from_value(&view);
                 if operation == "set_machine_settings" {
                     self.machine_pending = None;
-                    self.say(tr(self.es, "Saved"));
+                    self.confirm(tr(self.es, "Saved"));
                 } else if self.machine_pending == Some(Pending::Reading) {
                     let sent = self.machine.zip(self.service_worker.as_mut()).is_some_and(
                         |(settings, worker)| {

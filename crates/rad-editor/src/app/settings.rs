@@ -154,7 +154,7 @@ impl App {
                     });
                 });
         }
-        if self.has_status() {
+        if self.prepare_status(ui) {
             egui::Panel::bottom("status")
                 .frame(
                     look.panel(look.surface, 4)
