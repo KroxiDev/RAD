@@ -476,6 +476,7 @@ impl App {
                     }
                     if operation == "restore_commit" && self.plugins.restore_result(r.status) {
                         self.credentials.clear();
+                        self.recent_log.dismiss();
                         self.navigation.open(crate::screens::Section::Plugins);
                         self.confirm(tr(self.es, "Configuration restored"));
                         self.force = true;

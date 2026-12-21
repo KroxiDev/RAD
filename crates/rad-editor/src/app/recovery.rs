@@ -14,6 +14,7 @@ impl App {
             return;
         }
         self.icon_library.reset();
+        self.recent_log.dismiss();
         self.pending_paste = None;
         self.recovery = Mode::Asking;
         self.recovery_due = true;
