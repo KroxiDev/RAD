@@ -6,23 +6,20 @@ no concede permiso para operar hardware, servicios o datos personales.
 
 ## Elegir la comprobación
 
-- **Comportamiento ejecutable:** ejecutar las pruebas focales y completar el gate
-  de ambos workspaces antes de declarar la entrega verificada. Los desarrolladores
-  aplican [TDD](../.agentic/skills/tdd.md). Los agentes consultan
-  [cuándo aplicar TDD](../AGENTS.md#procedimientos).
-- **Solo documentación:** comprobar enlaces locales y anclas, referencias a
-  fuentes, bloques de código y `git diff --check`. Leer también los archivos
-  nuevos: el diff de Git no incluye los que aún no están rastreados. Esto valida
-  documentación, no equivale a ejecutar tests de producto.
-- **Ver un cambio en el editor:** [capturas](#capturas) sin ventana; para usarlo
-  con datos nuevos, [probar a mano](#probar-a-mano). No sustituyen al gate.
-- **Hardware, escritorio o servicios reales:** requieren un encargo específico,
-  aislamiento y control exclusivo. La [evidencia de rendimiento](performance.md#evidencia-y-límites)
-  documenta escenarios medidos; no es permiso para repetirlos.
+- **Comportamiento ejecutable** — Ejecutar las pruebas focales y completar el
+  [gate de ambos workspaces](#validación-completa). Los desarrolladores aplican
+  [TDD](../.agentic/skills/tdd.md). Para los agentes rige el
+  [permiso para crear tests y aplicar TDD](../AGENTS.md#validación-y-tests).
+- **Solo documentación** — Comprobar enlaces locales y anclas, referencias a
+  fuentes, ejemplos, cierre de bloques de código y `git diff --check`. Leer
+  también los archivos nuevos sin rastrear, que quedan fuera del diff.
+- **Ver un cambio en el editor** — Usar [capturas](#capturas) sin ventana o
+  [probar a mano](#probar-a-mano) con datos nuevos. Ninguna opción sustituye al gate.
+- **Hardware, escritorio o servicios reales** — Requieren un encargo específico,
+  aislamiento y control exclusivo, incluso para repetir
+  [mediciones anteriores](performance.md#evidencia-y-límites).
 
-Registrar comandos, resultado, alcance y estado exacto probado. Un impedimento
-se informa como no verificado, nunca como un pase. Los checks focales ayudan a
-iterar, pero no sustituyen la validación completa de cambios ejecutables.
+Indicar qué se ejecutó, sobre qué estado, con qué resultado y qué quedó sin verificar.
 
 ## Validación completa
 
@@ -69,8 +66,8 @@ de un runner de CI se informan por separado; un límite de tiempo que interrumpe
 las comprobaciones no certifica un pase. Al cambiar la orquestación, comprobar
 también que los fallos de procesos hijos y los cambios del árbol rechazan el gate.
 
-Un gate completo en verde certifica el árbol de su `estado.txt`. Antes de
-repetirlo, comparar con `git diff --stat <árbol> HEAD`:
+Para reutilizar un gate completo en verde, comparar el árbol de su `estado.txt`
+con la entrega. Usar `git diff --stat <árbol> HEAD` para una entrega ya confirmada.
 
 - Sin diferencias, como al llevar la misma rama a `beta` y a `main`: citar ese
   resumen o el [check de la CI](#integración-continua) de ese commit.
@@ -188,10 +185,8 @@ ventana, dibuja el editor real a PNG en `target/dev-run/<corrida>/capturas/`:
 tablero, tecla seleccionada y Ajustes. No necesita sesión gráfica ni GPU y acepta
 `--plugin`. Las escenas viven en [`app/capture.rs`](../crates/rad-editor/src/app/capture.rs),
 un `#[test]` ignorado que el gate compila pero no ejecuta. Crean tres teclas por la
-API pública y no comparan contra imágenes guardadas: un cambio visual no rompe
-nada. Para capturar otra pantalla, los desarrolladores agregan su escena ahí y
-la retiran al cerrar. Para los agentes, agregar una escena cuenta como crear un
-[test temporal](#ciclo-de-vida-de-los-tests).
+API pública y no comparan contra imágenes guardadas. Agregar una escena para
+capturar otra pantalla cuenta como crear un [test temporal](#ciclo-de-vida-de-los-tests).
 
 ## Contratos del actualizador
 
@@ -210,22 +205,27 @@ personal ni una publicación:
 
 ## Ciclo de vida de los tests
 
-Tests nativos de Rust; contratos públicos críticos en `crates/<paquete>/tests/`.
-Controlar reloj, identidades e I/O en el dominio puro.
+Los agentes siguen [AGENTS.md](../AGENTS.md#validación-y-tests). Conservar las
+pruebas solicitadas salvo las temporales. Identificar y ejecutar estas últimas,
+retirar solo las de la tarea y validar el estado final. Retirar pruebas
+preexistentes requiere autorización específica.
 
-- Probar resultados y errores observables por la interface del módulo; un
-  refactor que conserve el contrato debe conservar las pruebas. Mantener casos
-  precisos por regla y recorridos integrados que comprueben la composición.
-- Verificar archivos directamente cuando sean el contrato: manifests,
+Usar tests nativos de Rust y ubicar los contratos públicos críticos en
+`crates/<paquete>/tests/`. Escribir las pruebas unitarias junto con el cambio
+que cubren y hacerlas rápidas, independientes, repetibles y autoverificables
+(F.I.R.S.T.).
+
+- Comprobar resultados y errores por la interfaz pública. Derivar lo esperado
+  del requisito o de un ejemplo independiente. Un refactor que conserve el
+  contrato debe conservar las pruebas.
+- Verificar archivos directamente cuando sean el contrato, como en manifests,
   formatos persistidos, traducciones, paquetes y dependencias permitidas.
-  Contrastar identidades y versiones entre sus fuentes, sin fijar la versión
-  actual en una prueba cuyo propósito sea otro. Evitar aserciones sobre nombres
-  privados, organización del código o secuencias internas no contractuales.
-
-Los agentes aplican la [regla 3](../.agentic/golden-rules.md) y conservan las
-pruebas solicitadas. Si el usuario pide pruebas temporales, identificarlas,
-ejecutarlas y retirar solo esas pruebas antes de validar la entrega definitiva.
-Retirar pruebas existentes requiere autorización específica.
+  Contrastar identidades y versiones entre fuentes sin fijar la versión actual
+  en pruebas ajenas a ella.
+- Controlar reloj, identidades y aleatoriedad. Usar directorios y bases de
+  datos de prueba aislados. Simular servicios externos y sus fallos en el
+  límite del sistema. Para probar transacciones o escritura atómica, ejecutar
+  la operación real sobre datos de prueba.
 
 ## Matriz de regresiones
 

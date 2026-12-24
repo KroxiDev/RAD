@@ -1,24 +1,36 @@
-# Revisión de código
+# Revisión de cambios
 
-Aplicar al evaluar cambios contra estándares y requisitos. Complementa el rol
-[Revisor](../agents/revisor.md): el revisor actual evalúa ambos ejes sobre el resultado,
-independientemente del método usado para implementarlo.
+Contrastar el resultado con los requisitos del encargo y las normas aplicables
+de RAD. Si falta un criterio, indicar qué parte queda sin verificar.
 
-## Procedimiento
+## Delimitar el cambio
 
-1. Reunir el brief o especificación autorizada, criterios de aceptación y estándares aplicables.
-   Reutilizar las fuentes y la base ya acordadas; aclarar solo ambigüedades que cambien la revisión.
-2. Fijar archivos, base y estado exacto revisado. Para elegir la comparación y cubrir commits,
-   cambios staged, locales y nuevos, consultar [alcance y estado](references/code-review.md#alcance-y-estado).
-   Un diff vacío requiere comprobar su cobertura antes de concluir que no hay cambios.
-3. **Estándares:** contrastar el cambio con las reglas documentadas del repositorio. Consultar
-   [heurísticas](references/code-review.md#heurísticas-de-diseño) cuando haya indicios de problemas
-   de diseño; justificar su consecuencia concreta y dar prioridad a los estándares locales.
-4. **Especificación:** comprobar cada requisito y buscar omisiones, ampliaciones de alcance e
-   implementaciones incorrectas. Consultar [trazabilidad](references/code-review.md#especificación).
-   Si falta una especificación suficiente, explicitar qué requisitos quedan sin verificar.
-5. Ejecutar las comprobaciones autorizadas y comprobar que la evidencia corresponde al estado
-   revisado. Mantener cualquier propuesta de corrección como hallazgo dentro del alcance del rol.
-6. Entregar secciones **Estándares** y **Especificación**, con los veredictos definidos por el rol.
-   Cada hallazgo cita ubicación, regla o requisito y consecuencia; distinguir mejoras opcionales.
-   Declarar estado, cobertura y límites reales, incluso cuando no se encuentren problemas.
+Elegir la comparación según el alcance solicitado, desde la raíz del repo.
+Identificar las versiones por commit y distinguir los cambios locales.
+
+| Alcance | Comando |
+|---|---|
+| Dos revisiones exactas | `git diff <base> <objetivo>` |
+| Commits de una PR desde la divergencia | `git diff <base>...<objetivo>` |
+| Solo el índice | `git diff --cached` |
+| Solo cambios fuera del índice | `git diff` |
+| Todos los cambios locales rastreados | `git diff HEAD` |
+
+Para incluir commits y cambios locales desde la divergencia, usar el resultado
+de `git merge-base <base> HEAD` en `git diff <ancestro>`. Si la revisión incluye
+el árbol de trabajo, consultar también `git status --short --untracked-files=all`
+y leer los archivos nuevos del alcance respetando los
+[permisos](../../AGENTS.md#seguridad). Ante un diff vacío, comprobar base,
+objetivo y rutas.
+
+## Evaluar e informar
+
+- Comprobar cada requisito, incluidas omisiones, cambios fuera del alcance y
+  efectos sobre los contratos vigentes. Separar defectos introducidos por el
+  cambio de problemas previos y mejoras opcionales.
+- Contrastar la evidencia con la versión revisada. Ejecutar las
+  [comprobaciones](../../docs/testing.md#elegir-la-comprobación) que correspondan
+  si falta evidencia y están autorizadas.
+- Informar primero los hallazgos con su ubicación, requisito o regla afectada
+  y consecuencia concreta. Indicar el alcance revisado y las limitaciones,
+  incluso si no hubo hallazgos.
