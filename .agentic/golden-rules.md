@@ -20,14 +20,12 @@
 
    5. **Necessary documentation.** When intent, constraints, or trade-offs cannot be expressed clearly through code alone, concise documentation should provide that context.
 
-3. Changes should be appropriately tested, and unit tests should be F.I.R.S.T.
+3. **Verify changes.**
 
-   1. **Fast:** Tests should run quickly.
+   1. Run the project's required checks, including applicable existing tests. Report results and anything left unverified.
 
-   2. **Independent:** Tests should not depend on each other and should be runnable in any order.
+   2. Add test cases, including temporary ones, only when the user explicitly requests new tests or TDD. A request to verify a change does not authorize new tests.
 
-   3. **Repeatable:** Tests should produce the same result in every correctly configured test environment and should not depend on nondeterministic external resources.
+   3. Preserve existing tests. Never remove, skip, or weaken them to make checks pass.
 
-   4. **Self-Validating:** Tests should produce an objective, automated pass-or-fail result without requiring manual inspection. A change should not be considered complete until the required test suite passes.
-
-   5. **Timely and Targeted:** Each change should be covered by appropriate, non-tautological automated tests. Tests should be written at the appropriate time, ideally immediately before or alongside the production code they validate.
+   4. Test observable behavior through public interfaces. Keep unit tests F.I.R.S.T. (Fast, Independent, Repeatable, Self-Validating, Timely).

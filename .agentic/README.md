@@ -13,7 +13,7 @@ su organización y escritura siguen el [estándar documental](../docs/documentat
 | Procedimiento | Cuándo se usa |
 |---|---|
 | [Golden rules](golden-rules.md) | Antes de planificar o editar |
-| [TDD](skills/tdd.md) | Cambios de comportamiento ejecutable; aplica la [política de tests](../docs/testing.md#ciclo-de-vida-de-los-tests) |
+| [TDD](skills/tdd.md) | Solo si el usuario pide TDD |
 | [Comentarios](skills/delete-comment.md) | Clasificar y retirar comentarios de código |
 | [Revisión](skills/code-review.md) | Contrastar estándares y especificación sobre commits, cambios locales y archivos nuevos |
 | [Orquestación](skills/orquestar.md) | Tareas complejas que ya tienen una especificación |

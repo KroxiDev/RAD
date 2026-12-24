@@ -6,9 +6,10 @@ no concede permiso para operar hardware, servicios o datos personales.
 
 ## Elegir la comprobación
 
-- **Comportamiento ejecutable:** aplicar [TDD](../.agentic/skills/tdd.md), ejecutar
-  las pruebas focales y completar el gate de ambos workspaces antes de declarar
-  la entrega verificada.
+- **Comportamiento ejecutable:** ejecutar las pruebas focales y completar el gate
+  de ambos workspaces antes de declarar la entrega verificada. Los desarrolladores
+  aplican [TDD](../.agentic/skills/tdd.md). Los agentes consultan
+  [cuándo aplicar TDD](../AGENTS.md#procedimientos).
 - **Solo documentación:** comprobar enlaces locales y anclas, referencias a
   fuentes, bloques de código y `git diff --check`. Leer también los archivos
   nuevos: el diff de Git no incluye los que aún no están rastreados. Esto valida
@@ -188,8 +189,9 @@ tablero, tecla seleccionada y Ajustes. No necesita sesión gráfica ni GPU y ace
 `--plugin`. Las escenas viven en [`app/capture.rs`](../crates/rad-editor/src/app/capture.rs),
 un `#[test]` ignorado que el gate compila pero no ejecuta. Crean tres teclas por la
 API pública y no comparan contra imágenes guardadas: un cambio visual no rompe
-nada. Una tarea que necesite otra pantalla agrega su escena ahí mientras dura y la
-retira al cerrar, como un test temporal.
+nada. Para capturar otra pantalla, los desarrolladores agregan su escena ahí y
+la retiran al cerrar. Para los agentes, agregar una escena cuenta como crear un
+[test temporal](#ciclo-de-vida-de-los-tests).
 
 ## Contratos del actualizador
 
@@ -220,19 +222,15 @@ Controlar reloj, identidades e I/O en el dominio puro.
   actual en una prueba cuyo propósito sea otro. Evitar aserciones sobre nombres
   privados, organización del código o secuencias internas no contractuales.
 
-- Conservar sin preguntar las pruebas de comportamiento crítico. Cualquier otra
-  prueba permanente requiere pedido explícito.
-- Durante desarrollo se permiten tests temporales, identificados como tales.
-  Al cerrar, conservar solo los críticos quitando su marca; retirar los demás,
-  salvo pedido explícito de conservarlos.
-- Ejecutar y conservar los tests existentes. La limpieza afecta únicamente a
-  temporales de la tarea, salvo autorización específica.
-- Un temporal visto fallar por el comportamiento y luego pasar aporta evidencia;
-  no dejarlo permanente no incumple por sí solo la regla 3.5 de las golden rules.
+Los agentes aplican la [regla 3](../.agentic/golden-rules.md) y conservan las
+pruebas solicitadas. Si el usuario pide pruebas temporales, identificarlas,
+ejecutarlas y retirar solo esas pruebas antes de validar la entrega definitiva.
+Retirar pruebas existentes requiere autorización específica.
 
 ## Matriz de regresiones
 
-Casos que se conservan, o se añaden si falta cobertura.
+Los desarrolladores conservan estos casos y añaden los que falten. Los agentes
+informan los casos sin cobertura que detecten.
 
 | Contrato | Casos |
 |---|---|

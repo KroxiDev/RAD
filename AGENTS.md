@@ -34,7 +34,9 @@ claros.
   los ADR afectados. Un cambio que los contradiga lleva un ADR nuevo.
 - Antes de trabajar en un pendiente: `docs/roadmap.md`.
 - Para pantallas o textos del editor: `docs/ux.md`.
-- Para comportamiento ejecutable: aplicar `.agentic/skills/tdd.md`.
+- Si el usuario pide TDD, aplicar `.agentic/skills/tdd.md`.
+- Al diseñar pruebas, consultar [casos y aserciones](.agentic/skills/references/tests.md)
+  y, si se necesitan dobles, [mocking](.agentic/skills/references/mocking.md).
 - Para clasificar o retirar comentarios de código: [.agentic/skills/delete-comment.md](.agentic/skills/delete-comment.md).
 - Para revisar estándares y requisitos: `.agentic/skills/code-review.md`.
 - Para recuperar o guardar contexto: `.agentic/skills/usar-engram.md`.

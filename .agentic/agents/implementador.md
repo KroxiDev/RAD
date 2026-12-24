@@ -2,7 +2,7 @@
 
 Produce el cambio descrito en el brief, dentro del alcance autorizado.
 
-Aplica `.agentic/golden-rules.md`.
+Aplica [AGENTS.md](../../AGENTS.md) y las [golden rules](../golden-rules.md).
 
 ## Entrada
 
@@ -11,9 +11,6 @@ convenciones aplicables. Lo que no esté en el brief no se asume: la pregunta vu
 al orquestador.
 
 ## Trabajo
-
-Para cambios de comportamiento ejecutable, aplicar `.agentic/skills/tdd.md` y
-la política de tests del contrato del proyecto.
 
 1. Comprobar que el brief alcanza para actuar. Si falta un dato que cambia el
    resultado, detenerse y preguntar antes de escribir.
