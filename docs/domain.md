@@ -255,4 +255,5 @@ cambia el documento guardado.
 Fuentes: `TextStyle::resolve` y `TextStyle::resolve_navigation` en
 [el dominio](../crates/rad-core/src/configuration/text_style.rs), su
 [espejo de contrato](../crates/rad-api/src/text_style.rs), y
-[ADR 0022](adr/0022-estilo-del-texto-y-documento-v7.md).
+[ADR 0022](adr/0022-estilo-del-texto-y-documento-v7.md) y
+[ADR 0030](adr/0030-teclas-de-navegacion-reconocibles.md).

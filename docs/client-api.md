@@ -558,7 +558,8 @@ esta operación. Un cambio aplicado se deshace con un solo `undo`.
 `native_icon` añade `folder` y `return` para las teclas de navegación sin imagen ni
 visual externo, tanto en las apariencias compuestas como en `get_section`. Con
 posición automática, su `text_position` pasa de `middle` a `below_image`, o a
-`hidden` si el retorno conserva su nombre original y no tiene texto.
+`hidden` si el retorno conserva su nombre original y no tiene texto, según
+[ADR 0030](adr/0030-teclas-de-navegacion-reconocibles.md).
 
 Estas adiciones conservan el framing y JSON CLI en v1. Un cliente con DTO cerrado
 necesita actualizarse para leer `navigation` y los valores nuevos de `native_icon`.
