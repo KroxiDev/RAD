@@ -579,10 +579,10 @@ distribuyen juntos. El documento guardado no cambia.
 
 Aparece en cada elemento ocupado de `keys` en `board`, para cualquier carpeta, y en el
 visual de esa tecla. `plugin_visual` lo entrega solo al editor: para automatización
-podría revelar algo sobre acciones restringidas. Si cambia por la fuente, aumenta la
-`revision` del visual, sin tocar `view_revision`. Si cambia por los plugins instalados,
-aumenta `view_revision`. En ambos casos se emite un aviso Board. Es solo presentación:
-el cliente puede pedir `run` con cualquier valor.
+podría revelar algo sobre acciones restringidas, y ahí su ausencia no indica nada.
+Si cambia por la fuente, aumenta la `revision` del visual, sin tocar `view_revision`.
+Si cambia por los plugins instalados, aumenta `view_revision`. En ambos casos se emite
+un aviso Board. Es solo presentación: el cliente puede pedir `run` con cualquier valor.
 
 No equivale a `availability`, que conserva su significado y describe la observación
 actual del visual. Puede valer `unavailable` con una tecla `usable`: mientras se

@@ -314,6 +314,7 @@ impl App {
     ) {
         let face = self.plugins.visuals.get(id);
         let state = self.draft.state.as_ref();
+        let observed = face.filter(|face| state.is_none() || face.visual_state.as_ref() == state);
         let now = ui.input(|i| i.time);
         let state_key = state.map(|state| {
             format!(
@@ -336,13 +337,13 @@ impl App {
                     .map(|(_, texture)| (texture, 1.))
             })
             .or_else(|| {
-                face.filter(|face| state.is_none() || face.visual_state.as_ref() == state)
+                observed
                     .and_then(|face| face.texture.as_ref())
                     .map(|texture| (texture.color(), 1.))
             });
         let broken = self.icon_library.preview(id).is_none()
             && if self.draft.image.is_empty() {
-                face.is_some_and(|face| face.broken_image)
+                observed.is_some_and(|face| face.broken_image)
             } else {
                 self.pictures.broken(&self.draft.image)
             };
