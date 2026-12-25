@@ -1,11 +1,9 @@
 # Experiencia de usuario
 
-Norma de cómo se comporta y cómo habla el editor. El estilo visual (simple, oscuro
-y profesional, cercano a Elgato sin clonar su identidad) está en
-[AGENTS.md](../AGENTS.md); la arquitectura que lo sostiene, en
-[architecture.md](architecture.md). Es una norma de diseño para quienes mantienen
-la interfaz, no un manual de usuario ni una afirmación de que todo esté terminado.
-Los pendientes y su aplazamiento están en el [roadmap](roadmap.md#ux-pendiente).
+Esta norma define el aspecto, el comportamiento y los textos del editor.
+El estilo visual debe ser simple, oscuro y profesional, cercano a Elgato sin
+clonar su identidad. La [arquitectura](architecture.md) define las responsabilidades
+del editor y el [roadmap](roadmap.md#ux-pendiente) recoge los cambios pendientes.
 
 ## Principio
 
