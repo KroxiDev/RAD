@@ -4,5 +4,5 @@ description: Revisar de forma independiente un cambio contra los requisitos y la
 tools: Read, Grep, Glob, Bash
 ---
 
-Aplicar el [rol de revisor](../../.agentic/agents/revisor.md).
-Usar Bash solo para comprobaciones.
+Leer y aplicar `.agentic/agents/revisor.md`.
+Usar Bash solo para comprobaciones. No modificar archivos.

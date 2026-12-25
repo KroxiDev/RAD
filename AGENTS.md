@@ -7,7 +7,8 @@ Cada plugin activo corre en su propio proceso.
 ## Alcance
 
 - Antes de editar, comprobar rama, `git status` y diff. Preservar cambios ajenos.
-- Preguntar solo si falta un permiso o una decisión que cambie el resultado.
+- Antes de hacer cambios, preguntar hasta aclarar el objetivo y el cómo.
+  Preguntar también si falta un permiso o una decisión que cambie el resultado.
 - Consultar el [roadmap](docs/roadmap.md) antes de abordar un pendiente.
   Los pendientes y los cambios fuera de la arquitectura aprobada requieren
   encargo explícito.
@@ -49,7 +50,8 @@ y el [índice técnico](docs/README.md).
 
 - En `KroxiDev/RAD`, crear la rama de trabajo desde `beta`. Usar Conventional
   Commits breves en inglés. Subir la rama y abrir PR a `beta`. Hacer merge
-  cuando pase el check `gate`. Promover de `beta` a `main` por el mismo flujo.
+  cuando pase el check `gate`. Promover de `beta` a `main` solo para publicar
+  una versión, por el mismo flujo.
 - El push directo a `beta` o `main` requiere pedido explícito. Borrar ramas,
   reescribir historia, forzar un push, descartar cambios o configurar remotos
   requiere autorización explícita y específica.

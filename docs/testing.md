@@ -205,10 +205,12 @@ personal ni una publicación:
 
 ## Ciclo de vida de los tests
 
-Los agentes siguen [AGENTS.md](../AGENTS.md#validación-y-tests). Conservar las
-pruebas solicitadas salvo las temporales. Identificar y ejecutar estas últimas,
-retirar solo las de la tarea y validar el estado final. Retirar pruebas
-preexistentes requiere autorización específica.
+Los agentes siguen [AGENTS.md](../AGENTS.md#validación-y-tests): los casos nuevos
+requieren pedido. Adaptar las pruebas existentes cuando el cambio pedido lo exija,
+sin reducir lo que comprueban. Conservar las pruebas solicitadas salvo las
+temporales. Identificar y ejecutar estas últimas, retirar solo las de la tarea y
+validar el estado final. Retirar pruebas preexistentes requiere autorización
+específica.
 
 Usar tests nativos de Rust y ubicar los contratos públicos críticos en
 `crates/<paquete>/tests/`. Escribir las pruebas unitarias junto con el cambio
