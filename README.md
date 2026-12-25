@@ -16,7 +16,8 @@ The deck keeps working when the editor is closed.
 
 ## Features
 
-- A 32-key layout with folders, drag and drop, and undo/redo.
+- A 32-key layout with folders, undo/redo, and drag and drop, even into folders.
+- Keys that react when pressed and show a red border if their action fails.
 - Up to 20 actions per key, run in sequence or in parallel.
 - Applications from your desktop's catalog, opened with one key.
 - Custom text, PNG/JPEG images and a built-in icon library.
@@ -32,8 +33,10 @@ Screenshots use a demo configuration.
 
 ## Install
 
-RAD ships as the Arch package `rust-action-deck`, built for **Omarchy 4.0.6
-x86-64**. Download `rust-action-deck-<version>-<pkgrel>-x86_64.pkg.tar.zst` from the
+RAD ships as the Arch package `rust-action-deck`, built for
+**Omarchy x86-64**. Keep the system up to date: pacman rejects the package if your
+glibc is older than it needs. Download
+`rust-action-deck-<version>-<pkgrel>-x86_64.pkg.tar.zst` from the
 [latest release](https://github.com/KroxiDev/RAD/releases/latest) and install it:
 
 ```bash
