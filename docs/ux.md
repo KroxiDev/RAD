@@ -247,6 +247,19 @@ el estado del dispositivo y el acceso a Ajustes o la vuelta a las teclas.
   se elige directamente en el menú, sin casilla «Fijar». Si falta el valor,
   el menú muestra la primera opción. El plugin debe usarla como predeterminada
   para que la selección visible coincida con su comportamiento.
+- **Detalle de las acciones de plugins.** En la lista de acciones de la tecla, la
+  segunda línea dice qué hace cada una: «Alternar» o «Micrófono USB · Alternar».
+  Reúne las opciones elegidas en el orden del formulario, separadas por « · », y se
+  recorta si no cabe, sin cambiar el tamaño de la fila. Una opción fija opcional sin
+  valor muestra la primera, igual que el formulario. Se omite todo dato sin nombre
+  legible: nunca aparece el valor interno, tampoco si el plugin lo repite como
+  etiqueta por no conocer otro nombre. Tampoco aparecen textos libres, números ni
+  casillas: fuera del formulario les falta contexto, y un texto podría ser privado.
+  La fila aparece al instante. Los nombres que da el plugin, como una escena o un
+  dispositivo, llegan después en segundo plano, sin aviso de carga ni de error, y se
+  conserva el último conocido durante la sesión. Se piden al abrir la tecla, al
+  cambiar lo guardado o al quedar listo el plugin, como máximo una vez cada 30
+  segundos por lista, o cada 5 si no llegó ningún nombre.
 - **Gestos.** El editor ofrece pulsar, mantener o pulsación larga solo si la acción
   los admite.
 - **Pantallas.** Ajustes y los formularios ocupan la ventana o el panel de la tecla,

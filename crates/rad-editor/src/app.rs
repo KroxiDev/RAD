@@ -370,6 +370,7 @@ pub struct App {
     preferences_path: Option<PathBuf>,
     worker: Worker<Job, Event>,
     options_worker: Worker<OptionsJob, OptionsEvent>,
+    names_worker: Worker<OptionsJob, OptionsEvent>,
     credential_worker: credentials::CredentialWorker,
     worker_respawn: crate::worker::Respawner<Job, Event>,
     options_respawn: crate::worker::Respawner<OptionsJob, OptionsEvent>,
@@ -502,6 +503,7 @@ impl App {
             crate::worker::Respawner::new(move || native::start(runtime.clone()))
         };
         let options_worker = native::start_options(runtime.clone());
+        let names_worker = native::start_action_names(runtime.clone());
         let credential_worker = credentials::start(runtime.clone());
         let mut worker = native::start(runtime.clone());
         let _ = worker.submit(Job::Connect);
@@ -510,6 +512,7 @@ impl App {
             preferences_path,
             worker,
             options_worker,
+            names_worker,
             credential_worker,
             worker_respawn,
             options_respawn,
@@ -938,6 +941,7 @@ impl App {
         self.draft = ready.as_ref().map(Draft::load).unwrap_or_default();
         self.inspection = ready;
         self.inspect_needed = self.control.selected().is_some() && self.inspection.is_none();
+        self.plugins.details.opened();
     }
     fn delete_selected(&mut self) {
         let Some(inspection) = self
@@ -1243,6 +1247,13 @@ impl App {
             }
             Pulse::Quiet => {}
         }
+        self.plugins.pump_details(
+            &mut self.names_worker,
+            self.inspection
+                .as_ref()
+                .map(|inspection| inspection.actions.as_slice()),
+            self.connected,
+        );
     }
     fn shortcuts(&mut self, ctx: &egui::Context) {
         if !self.connected
@@ -1371,6 +1382,8 @@ impl eframe::App for App {
             let wake = ctx.clone();
             self.options_worker
                 .set_waker(move || wake.request_repaint());
+            let wake = ctx.clone();
+            self.names_worker.set_waker(move || wake.request_repaint());
             let wake = ctx.clone();
             self.credential_worker
                 .set_waker(move || wake.request_repaint());
