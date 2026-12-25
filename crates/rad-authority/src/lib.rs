@@ -192,6 +192,11 @@ impl From<Vec<Edit>> for Command {
         Self::Edits(v)
     }
 }
+struct PhysicalRun {
+    control: rad_core::input::ControlEvent,
+    button: EntityIdentity,
+    failed: bool,
+}
 struct ExportPin {
     connection: u64,
     revision: i64,
@@ -216,7 +221,8 @@ pub struct Authority {
     exports: BTreeMap<CommitId, ExportPin>,
     collection: Option<CommitId>,
     input: rad_core::input::Input,
-    physical: BTreeMap<ExecutionId, rad_core::input::ControlEvent>,
+    physical: BTreeMap<ExecutionId, PhysicalRun>,
+    feedback: feedback::Feedback,
     holds: [Option<ExecutionId>; 32],
     releasing_holds: std::collections::BTreeSet<ExecutionId>,
     engine: rad_core::execution::Engine,
@@ -277,6 +283,7 @@ impl Authority {
             sleep_deadline: None,
             input: rad_core::input::Input::default(),
             physical: BTreeMap::new(),
+            feedback: Default::default(),
             holds: [None; 32],
             releasing_holds: Default::default(),
             engine: rad_core::execution::Engine::new(session.get(), 1)
@@ -378,10 +385,12 @@ mod clock;
 mod display;
 mod execution;
 mod export;
+mod feedback;
 mod input;
 mod navigation;
 mod publication;
 mod queries;
+pub use feedback::KeyFeedback;
 pub use queries::*;
 
 pub mod plugins;

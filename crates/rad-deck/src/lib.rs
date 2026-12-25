@@ -36,6 +36,8 @@ pub struct KeyVisual {
     generic_launcher: bool,
     sleep_icon: bool,
     brightness_icon: bool,
+    pressed: bool,
+    failed: bool,
 }
 impl Default for KeyVisual {
     fn default() -> Self {
@@ -62,6 +64,8 @@ impl KeyVisual {
             generic_launcher,
             sleep_icon: false,
             brightness_icon: false,
+            pressed: false,
+            failed: false,
         }
     }
     /// Native fallback only: a custom image always takes precedence.
@@ -82,6 +86,14 @@ impl KeyVisual {
     /// Plugin color is independent of text/image and execution availability.
     pub fn background_color(mut self, color: Option<[u8; 4]>) -> Self {
         self.background = color;
+        self
+    }
+    pub fn pressed(mut self, pressed: bool) -> Self {
+        self.pressed = pressed;
+        self
+    }
+    pub fn failed(mut self, failed: bool) -> Self {
+        self.failed = failed;
         self
     }
     /// Text styling in device pixels; domain validation constrains size to 8–24.

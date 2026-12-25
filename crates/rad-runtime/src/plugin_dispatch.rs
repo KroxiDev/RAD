@@ -327,7 +327,7 @@ impl Plugins {
         actor: &mut Authority,
         execution: rad_core::execution::ExecutionId,
         now: u64,
-    ) -> Vec<(DispatchId, Completion)> {
+    ) -> Vec<DispatchId> {
         self.releasing.insert(execution);
         let canceled: Vec<_> = self
             .deferred
@@ -335,11 +335,9 @@ impl Plugins {
             .copied()
             .filter(|id| id.execution() == execution)
             .collect();
-        let mut done = vec![];
-        for id in canceled {
-            self.deferred.remove(&id);
-            self.end_budgets.remove(&id);
-            done.push((id, Completion::Failed(Failure::ActionFailed)));
+        for id in &canceled {
+            self.deferred.remove(id);
+            self.end_budgets.remove(id);
         }
         let sent: Vec<_> = self
             .holds
@@ -358,7 +356,7 @@ impl Plugins {
             }
         }
         self.finish_releases(actor);
-        done
+        canceled
     }
     fn finish_releases(&mut self, actor: &mut Authority) {
         let finished: Vec<_> = self
