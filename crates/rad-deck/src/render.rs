@@ -1,4 +1,4 @@
-use crate::{DeckError, KeyVisual, TextPlacement};
+use crate::{DeckError, KeyVisual, NavigationIcon, TextPlacement};
 
 const SIDE: u32 = 96;
 const PICTURE: u32 = 62;
@@ -82,6 +82,12 @@ pub fn rgb(key: &KeyVisual) -> Result<image::RgbImage, DeckError> {
             }
         }
     }
+    let navigation = key
+        .navigation_icon
+        .filter(|_| key.image.is_none() && !moon && !sun);
+    if let Some(icon) = navigation {
+        navigation_icon(&mut canvas, icon, top, height);
+    }
     if generic && !moon && !sun {
         let icon_height = height.min(PICTURE);
         let offset = top + (height - icon_height) / 2;
@@ -104,7 +110,7 @@ pub fn rgb(key: &KeyVisual) -> Result<image::RgbImage, DeckError> {
         text(
             &mut canvas,
             key,
-            key.image.is_some() || generic || moon || sun,
+            key.image.is_some() || generic || moon || sun || navigation.is_some(),
         );
     }
     if key.stale && !key.unavailable {
@@ -134,6 +140,54 @@ pub fn rgb(key: &KeyVisual) -> Result<image::RgbImage, DeckError> {
     }
     image::imageops::rotate180_in_place(&mut canvas);
     Ok(canvas)
+}
+fn navigation_icon(canvas: &mut image::RgbImage, icon: NavigationIcon, top: u32, height: u32) {
+    let radius = 22. * (height as f32 / PICTURE as f32).min(1.);
+    let center_y = top as f32 + height as f32 / 2.;
+    let rectangle = |x: f32, y: f32, [left, top, right, bottom]: [f32; 4]| {
+        let corner = 0.12;
+        let dx = ((left + corner) - x).max(x - (right - corner));
+        let dy = ((top + corner) - y).max(y - (bottom - corner));
+        dx.max(0.).hypot(dy.max(0.)) + dx.max(dy).min(0.) - corner
+    };
+    let segment = |x: f32, y: f32, [ax, ay, bx, by]: [f32; 4]| {
+        let (dx, dy) = (bx - ax, by - ay);
+        let along = (((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy)).clamp(0., 1.);
+        (x - ax - along * dx).hypot(y - ay - along * dy) - 0.1
+    };
+    for py in top..top + height {
+        for px in 0..SIDE {
+            let x = (px as f32 + 0.5 - 48.) / radius;
+            let y = (py as f32 + 0.5 - center_y) / radius;
+            let mut paint = |distance: f32, color: [u8; 3]| {
+                let shown = (0.5 - distance * radius).clamp(0., 1.);
+                if shown > 0. {
+                    let pixel = canvas.get_pixel_mut(px, py);
+                    pixel.0 = std::array::from_fn(|c| {
+                        (f32::from(pixel.0[c]) * (1. - shown) + f32::from(color[c]) * shown).round()
+                            as u8
+                    });
+                }
+            };
+            match icon {
+                NavigationIcon::Folder => {
+                    let back = rectangle(x, y, [-1., -0.75, -0.1, 0.]).min(rectangle(
+                        x,
+                        y,
+                        [-1., -0.52, 1., 0.75],
+                    ));
+                    paint(back, [150, 156, 176]);
+                    paint(rectangle(x, y, [-1., -0.26, 1., 0.75]), [225, 230, 245]);
+                }
+                NavigationIcon::Return => paint(
+                    segment(x, y, [-0.8, 0., 0.8, 0.])
+                        .min(segment(x, y, [-0.8, 0., -0.2, -0.6]))
+                        .min(segment(x, y, [-0.8, 0., -0.2, 0.6])),
+                    [225, 230, 245],
+                ),
+            }
+        }
+    }
 }
 fn pressed(face: &image::RgbImage) -> image::RgbImage {
     let mut small = image::imageops::resize(

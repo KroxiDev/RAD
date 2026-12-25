@@ -1048,6 +1048,7 @@ mod tests {
                 buttons: vec![KeyView {
                     entity: view.button.clone(),
                     appearance: view.appearance.clone(),
+                    navigation: None,
                 }],
             }
         };

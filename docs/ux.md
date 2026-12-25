@@ -316,7 +316,30 @@ el estado del dispositivo y el acceso a Ajustes o la vuelta a las teclas.
   mismo punto; la original queda atenuada hasta soltar. Las acciones y la carpeta
   de la paleta se arrastran con su nombre. Si la tecla seleccionada cambia de
   posición en el tablero, sigue seleccionada. Si desaparece, queda seleccionada
-  la posición, que puede recibir otra tecla.
+  la posición, que puede recibir otra tecla. Soltarla sobre una tecla normal
+  intercambia ambas y soltarla en un hueco la deja ahí.
+- **Mover una tecla a otra carpeta.** Al arrastrar una tecla sobre una carpeta,
+  esta se resalta con «Mover a» y su nombre. Sobre la tecla de volver, el resalte
+  dice «Mover a la carpeta superior». La tecla arrastrada se vuelve más
+  transparente para que se vea el destino. Al soltar, entra en el primer hueco
+  libre y el tablero no cambia de carpeta. Conserva sus acciones, permisos
+  y apariencia. Una carpeta arrastrada entra con todo su contenido.
+  La tecla de volver no sale de su carpeta: soltarla sobre otra tecla,
+  aunque sea una carpeta, las intercambia. Si no quedan huecos, el editor avisa
+  «No hay posiciones libres en esta carpeta» y nada cambia. Ctrl+Z deshace
+  cada movimiento en un paso.
+  Si la tecla arrastrada está seleccionada y tiene cambios sin guardar, no se
+  mueve: el editor ofrece «Seguir editando» o «Descartar», como al salir de ella.
+  Desde el envío hasta la siguiente lectura del tablero, su inspector queda en
+  modo de solo lectura.
+- **Carpetas y tecla de volver.** Sin imagen propia, una carpeta muestra un icono
+  de carpeta con su nombre debajo y la tecla de volver muestra una flecha.
+  La imagen, el texto, el estilo y los indicadores elegidos por el usuario tienen
+  prioridad. RAD crea la tecla de volver con el nombre «Return», que no se muestra.
+  Si se cambia ese nombre, se escribe un texto o se elige una posición visible en
+  «Estilo del texto», aparece junto a la flecha, debajo de ella por defecto.
+  Una posición elegida se respeta aunque el texto quede sobre el icono.
+  El editor, la vista previa y el Stream Deck siguen la misma regla.
 - **Mover una carpeta.** Sin cambios pendientes, el editor de su tecla de
   entrada ofrece «Mover carpeta». Se elige la carpeta de destino por nombre
   y una posición libre en su rejilla. La posición de la entrada distingue
@@ -448,8 +471,9 @@ oscurecimiento de fondo existente. El tamaño se escala respecto de una tecla de
 El automático es el estado inicial de cada cara. Si muestra cualquier imagen
 pero no tiene texto propio ni del plugin, el menú marca «Sin texto» y el campo
 permanece habilitado; escribir cambia inmediatamente la posición efectiva a
-Abajo. Sin imagen, el texto o el nombre aparece centrado. Los estados solo usan
-su texto propio. Elegir una posición la fija, sin opción de volver al automático.
+Abajo. Sin imagen, el texto o el nombre aparece centrado. Las carpetas y la tecla
+de volver sin imagen propia colocan el texto debajo de su icono.
+Los estados solo usan su texto propio. Elegir una posición la fija, sin opción de volver al automático.
 
 «Sin texto» elegido oculta el texto propio, el nombre y el texto del plugin solo
 en esa cara. El campo queda deshabilitado y muestra atenuado el texto guardado;

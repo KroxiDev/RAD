@@ -1,4 +1,5 @@
 use super::TextPosition;
+pub const RETURN_NAME: &str = "Return";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TextStyle {
     pub position: Option<TextPosition>,
@@ -59,5 +60,29 @@ impl TextStyle {
             color: self.color,
             band: self.band,
         }
+    }
+    pub fn resolve_navigation<'a>(
+        &self,
+        own_text: &'a str,
+        name: &'a str,
+        returns: bool,
+    ) -> ResolvedText<'a> {
+        let text = if !own_text.is_empty() {
+            own_text
+        } else if returns && name == RETURN_NAME && self.position.is_none() {
+            ""
+        } else {
+            name
+        };
+        let position = self.position.unwrap_or(if text.is_empty() {
+            TextPosition::Hidden
+        } else {
+            TextPosition::BelowImage
+        });
+        Self {
+            position: Some(position),
+            ..*self
+        }
+        .resolve(text, true, None, None)
     }
 }

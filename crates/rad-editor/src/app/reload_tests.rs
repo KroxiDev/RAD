@@ -46,6 +46,7 @@ pub(super) fn board(revision: u64) -> Board {
         buttons: vec![KeyView {
             entity: json!({"id":"b2","view_revision":revision,"fields":{"name":"Key","mode":"sequential","gesture":"press"}}),
             appearance: json!({"text":"Key","image":null,"text_position":"bottom","visual_type":null}),
+            navigation: None,
         }],
     }
 }

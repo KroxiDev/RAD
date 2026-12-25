@@ -145,6 +145,8 @@
   "Move": "Mover",
   "No free positions in this folder.": "No hay posiciones libres en esta carpeta.",
   "The deck changed. Choose the destination again.": "El deck cambió. Vuelve a elegir el destino.",
+  "Move to {folder}": "Mover a {folder}",
+  "Move to the parent folder": "Mover a la carpeta superior",
   "Move up": "Subir",
   "Moves the image": "Desplaza la imagen",
   "Name": "Nombre",

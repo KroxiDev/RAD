@@ -1,6 +1,8 @@
 # 0022 · Estilo del texto por cara y documento v7
 
 **Estado:** aceptada, 2026-11-04.
+[ADR 0030](0030-teclas-de-navegacion-reconocibles.md) modifica la posición
+automática de las teclas de carpeta y de volver con icono nativo.
 
 Cada cara de una tecla necesita controlar todo el texto mostrado, incluido el
 nombre y el enviado por un plugin. La posición compartida de

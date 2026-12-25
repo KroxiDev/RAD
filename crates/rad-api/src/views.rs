@@ -105,6 +105,8 @@ pub struct AppearanceView {
 pub enum NativeIcon {
     Sleep,
     Brightness,
+    Folder,
+    Return,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -136,6 +138,14 @@ pub struct KeyView {
     pub entity: EntityView,
     pub appearance: AppearanceView,
     pub visual: Option<VisualView>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub navigation: Option<KeyNavigation>,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum KeyNavigation {
+    EnterFolder { folder_id: String },
+    Return { folder_id: String },
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

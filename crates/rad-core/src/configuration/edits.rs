@@ -33,6 +33,7 @@ impl Configuration {
                         | Edit::AddAction { .. }
                         | Edit::DeleteButton { .. }
                         | Edit::DeleteFolder { .. }
+                        | Edit::MoveIntoFolder { .. }
                         | Edit::SetGlobalPermissions(_)
                         | Edit::SetButtonPermissions { .. }
                         | Edit::SetActionPermissions { .. }
@@ -223,49 +224,21 @@ impl Configuration {
                     button,
                     folder,
                     position,
-                } => {
-                    let (source, source_position) = locate(&data, *button)?;
+                } => move_button(&mut data, *button, *folder, *position)?,
+                Edit::MoveIntoFolder { button, folder } => {
+                    let (source, _) = locate(&data, *button)?;
                     let destination = data
                         .folders
                         .iter()
-                        .position(|f| f.binding.identity() == *folder)
+                        .find(|f| f.binding.identity() == *folder)
                         .ok_or(ConfigurationError::NotFound)?;
-                    let displaced = *data.folders[destination]
-                        .slots
-                        .get(*position)
-                        .ok_or(ConfigurationError::InvalidPosition)?;
-                    if source != destination
-                        && [Some(*button), displaced].into_iter().flatten().any(|id| {
-                            data.buttons.iter().any(|b| {
-                                b.binding.identity() == id
-                                    && b.actions.iter().any(|a| a.kind == ActionKind::Return)
-                            })
-                        })
-                    {
-                        return Err(ConfigurationError::ProtectedNavigation);
-                    }
-                    data.folders[source].slots[source_position] = displaced;
-                    data.folders[destination].slots[*position] = Some(*button);
-                    for id in [Some(*button), displaced].into_iter().flatten() {
-                        let b = data
-                            .buttons
+                    if data.folders[source].binding != destination.binding {
+                        let position = destination
+                            .slots
                             .iter()
-                            .find(|b| b.binding.identity() == id)
-                            .ok_or(ConfigurationError::NotFound)?;
-                        if let Some(ActionData {
-                            kind: ActionKind::EnterFolder(child),
-                            ..
-                        }) = b.actions.first()
-                        {
-                            let (owner, _) = locate(&data, id)?;
-                            let parent = data.folders[owner].binding.identity();
-                            let child = *child;
-                            data.folders
-                                .iter_mut()
-                                .find(|f| f.binding.identity() == child)
-                                .ok_or(ConfigurationError::NotFound)?
-                                .parent = Some(parent);
-                        }
+                            .position(Option::is_none)
+                            .ok_or(ConfigurationError::FolderFull)?;
+                        move_button(&mut data, *button, *folder, position)?;
                     }
                 }
                 Edit::AddAction { button, kind } => {
@@ -320,7 +293,7 @@ impl Configuration {
                         kind: ActionKind::EnterFolder(folder.identity()),
                         permissions: LocalPermissions::default(),
                     });
-                    let mut back_button = ButtonData::empty(back, "Return".into());
+                    let mut back_button = ButtonData::empty(back, RETURN_NAME.into());
                     back_button.actions.push(ActionData {
                         binding: back_action,
                         kind: ActionKind::Return,
@@ -394,6 +367,53 @@ fn locate(
                 .map(|p| (i, p))
         })
         .ok_or(ConfigurationError::NotFound)
+}
+
+fn move_button(
+    data: &mut ConfigurationData,
+    button: EntityIdentity,
+    folder: EntityIdentity,
+    position: usize,
+) -> Result<(), ConfigurationError> {
+    let (source, source_position) = locate(data, button)?;
+    let destination = data
+        .folders
+        .iter()
+        .position(|f| f.binding.identity() == folder)
+        .ok_or(ConfigurationError::NotFound)?;
+    let displaced = *data.folders[destination]
+        .slots
+        .get(position)
+        .ok_or(ConfigurationError::InvalidPosition)?;
+    if source != destination
+        && [Some(button), displaced].into_iter().flatten().any(|id| {
+            data.buttons.iter().any(|b| {
+                b.binding.identity() == id && b.actions.iter().any(|a| a.kind == ActionKind::Return)
+            })
+        })
+    {
+        return Err(ConfigurationError::ProtectedNavigation);
+    }
+    data.folders[source].slots[source_position] = displaced;
+    data.folders[destination].slots[position] = Some(button);
+    for id in [Some(button), displaced].into_iter().flatten() {
+        let b = get_button(data, id)?;
+        if let Some(ActionData {
+            kind: ActionKind::EnterFolder(child),
+            ..
+        }) = b.actions.first()
+        {
+            let child = *child;
+            let (owner, _) = locate(data, id)?;
+            let parent = data.folders[owner].binding.identity();
+            data.folders
+                .iter_mut()
+                .find(|f| f.binding.identity() == child)
+                .ok_or(ConfigurationError::NotFound)?
+                .parent = Some(parent);
+        }
+    }
+    Ok(())
 }
 
 fn is_navigation(button: &ButtonData) -> bool {

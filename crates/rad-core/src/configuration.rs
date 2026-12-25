@@ -24,6 +24,7 @@ pub enum ConfigurationError {
     RegistryMismatch,
     NotFound,
     Occupied,
+    FolderFull,
     InvalidPosition,
     NotAllowed,
     PermissionDenied,
@@ -315,6 +316,10 @@ pub enum Edit {
         folder: EntityIdentity,
         position: usize,
     },
+    MoveIntoFolder {
+        button: EntityIdentity,
+        folder: EntityIdentity,
+    },
     AddAction {
         button: EntityIdentity,
         kind: ActionKind,
@@ -433,4 +438,4 @@ impl ConfigurationData {
 }
 
 mod text_style;
-pub use text_style::{ResolvedText, TextStyle};
+pub use text_style::{RETURN_NAME, ResolvedText, TextStyle};
