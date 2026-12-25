@@ -246,6 +246,13 @@ pub(super) fn appearance(
         native_icon,
     }
 }
+pub fn usability(a: &Authority, button: &ButtonView) -> rad_api::Usability {
+    match a.usability(button) {
+        rad_authority::Usability::Usable => rad_api::Usability::Usable,
+        rad_authority::Usability::Partial => rad_api::Usability::Partial,
+        rad_authority::Usability::Unusable => rad_api::Usability::Unusable,
+    }
+}
 fn navigation_icon(button: &ButtonView) -> Option<rad_api::NativeIcon> {
     button.actions.iter().find_map(|action| match action {
         Visible::Visible(a) if a.kind == ActionType::EnterFolder => {
@@ -298,10 +305,14 @@ impl Protocol {
                 Some(Slot::Restricted {}) => return Err("permission_denied"),
                 Some(Slot::Visible { id }) => {
                     let (b, source) = read_button(a, c, parse_id(id)?)?;
-                    let visual = match source.visual {
+                    let usability = usability(a, &b);
+                    let mut visual = match source.visual {
                         rad_authority::VisualView::Static => None,
                         rad_authority::VisualView::External(_) => resolve(&b, &source.appearance)?,
                     };
+                    if let Some(visual) = &mut visual {
+                        visual.usability = usability;
+                    }
                     let mut appearance = appearance(a, &b, source);
                     if let Some(v) = &visual {
                         if let Some(state) = &v.state {
@@ -317,6 +328,7 @@ impl Protocol {
                         appearance,
                         visual,
                         navigation: navigation(&b, fields.parent_id.as_deref()),
+                        usability,
                     })
                 }
             });

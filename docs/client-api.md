@@ -99,7 +99,7 @@ la respuesta correlacionada y después frames de aviso independientes:
 ```
 
 `kind` es `board`, `inspector`, `overview`, `catalog`, `dependencies`, `execution`
-o `plugins`. Board incluye cambios de visuales/vigencia; execution invalida el
+o `plugins`. Board incluye cambios de visuales, vigencia y `usability`; execution invalida el
 resultado de ejecución observado; plugins invalida el estado administrativo.
 Se emite un aviso inicial por tipo para cerrar la carrera suscribir/leer.
 `revision` del aviso es una época de invalidación, no una revisión durable ni un
@@ -565,6 +565,31 @@ Estas adiciones conservan el framing y JSON CLI en v1. Un cliente con DTO cerrad
 necesita actualizarse para leer `navigation` y los valores nuevos de `native_icon`.
 Un runtime anterior rechaza `move_into` con `invalid_request`; editor y runtime se
 distribuyen juntos. El documento guardado no cambia.
+
+## Teclas no disponibles o parciales
+
+`usability` indica qué haría una pulsación en este momento, según la
+[regla del dominio](domain.md#tecla-no-disponible-o-parcial):
+
+| Valor | Significado |
+|---|---|
+| `usable` | Funciona. Es el valor de un campo ausente y nunca se envía. |
+| `partial` | Una parte del plan se ejecutaría, o falta el dato que muestra la tecla. |
+| `unusable` | Tocarla no haría nada. |
+
+Aparece en cada elemento ocupado de `keys` en `board`, para cualquier carpeta, y en el
+visual de esa tecla y de `plugin_visual`. Si cambia por la fuente, aumenta la
+`revision` del visual, sin tocar `view_revision`. Si cambia por los plugins instalados,
+aumenta `view_revision`. En ambos casos se emite un aviso Board. Es solo presentación:
+el cliente puede pedir `run` con cualquier valor.
+
+No equivale a `availability`, que conserva su significado y describe la observación
+actual del visual. Puede valer `unavailable` con una tecla `usable`: mientras se
+asienta una suscripción nueva o si no se pudo decodificar la imagen del plugin.
+
+La adición conserva el framing y el JSON de la CLI en v1. Un cliente con DTO cerrado
+necesita actualizarse para leer `usability`. Con un runtime anterior el campo falta y
+la tecla se interpreta como `usable`; editor y runtime se distribuyen juntos.
 
 ## Duplicar una tecla
 

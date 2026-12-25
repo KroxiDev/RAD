@@ -396,7 +396,7 @@ impl Server {
         let (Some(native), Some(visuals)) = (&mut self.native, &mut self.plugin_visuals) else {
             return false;
         };
-        let changed = visuals.poll(&self.actor, native.plugin_host_mut());
+        let changed = visuals.poll(&mut self.actor, native.plugin_host_mut());
         self.display_dirty |= changed;
         changed
     }
@@ -777,6 +777,12 @@ impl Server {
             .chain(transfer_deadline)
             .chain(self.waiting_options.iter().map(|w| w.deadline))
             .chain(self.native.as_ref().and_then(|n| n.next_plugin_poll()))
+            .chain(
+                self.plugin_visuals
+                    .as_ref()
+                    .filter(|_| !self.shutting_down)
+                    .and_then(|visuals| visuals.next_deadline()),
+            )
             .min()
             .map_or(maximum, |time| {
                 maximum.min(Duration::from_millis(time.saturating_sub(now)))

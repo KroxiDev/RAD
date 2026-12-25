@@ -239,8 +239,34 @@ el estado del dispositivo y el acceso a Ajustes o la vuelta a las teclas.
   en curso ni soltar un «mantener» antes de que termine el plan. El aviso
   acompaña a la tecla si se mueve y no aparece sobre otra al cambiar de carpeta.
   En reposo no se muestra ni despierta el deck. «Abrir aplicación» solo detecta
-  un fallo al lanzarla. La X roja sigue indicando que algo no está disponible y
-  la marca ámbar, que el último dato puede estar desactualizado.
+  un fallo al lanzarla. Una tecla no disponible muestra su símbolo en vez del borde.
+- **Teclas no disponibles.** Una tecla se apaga solo si tocarla ahora no haría nada:
+  falta el plugin de una de sus acciones, o la fuente que muestra no responde y el
+  plan no puede empezar. Toda la cara, con su texto, queda en gris y con poca luz,
+  sin marcas. El aspecto nunca impide la acción, que se intenta igual.
+  Al tocarla en el Stream Deck aparece enseguida un enchufe tachado sobre un disco
+  rojo, con el texto de la tecla legible debajo. Dura 3 s desde que se suelta y se
+  funde en 0,25 s. Otra pulsación reinicia la cuenta. Desaparece al instante si la
+  tecla vuelve a servir, y también en reposo o al desconectar el deck.
+  En el editor, un clic solo selecciona la tecla. «Probar», con el botón o con doble
+  clic, muestra el mismo símbolo en la rejilla y no en el Stream Deck. Tocar el
+  Stream Deck tampoco lo muestra en el editor.
+  Al entrar en una carpeta, cada tecla aparece encendida o apagada como estaba la
+  última vez hasta que la fuente responde, o durante 1 s como máximo.
+  Una acción con apariencia manual no observa su fuente: con OBS cerrado, la tecla
+  sigue encendida y falla con el borde rojo.
+- **Teclas que funcionan en parte.** Si la fuente no responde, pero algún paso se
+  ejecutaría, la tecla sigue encendida con un triángulo ámbar en la esquina. Ocurre
+  con «abrir OBS, esperar, cambiar de escena» mientras OBS está cerrado.
+- **Imagen rota.** Si no se puede cargar la imagen propia, la tecla sigue encendida.
+  Muestra una imagen tachada en gris, el triángulo ámbar y debajo su texto o, si
+  falta, su nombre, aunque se haya elegido «Sin texto». Si el plugin aporta un icono,
+  se conserva el icono y solo se añade el triángulo.
+- **Una sola marca por tecla.** Una tecla apagada no lleva ninguna. El triángulo
+  prevalece sobre la marca ámbar de dos barras, que indica que el último dato puede
+  estar desactualizado. En la rejilla del editor, solo esta última lleva una etiqueta
+  de texto. La vista previa del panel no se apaga, para poder editar la cara, y
+  conserva las etiquetas de ambos estados.
 - **Opciones de los plugins.** Cada opción se muestra con su nombre, nunca con
   su valor interno. Una opción obligatoria empieza en la primera, que el plugin
   pone como recomendada; en OBS y Audio es «Alternar». Una opción fija opcional
@@ -272,11 +298,9 @@ el estado del dispositivo y el acceso a Ajustes o la vuelta a las teclas.
   imágenes de las carpetas visitadas y precargan las de la carpeta superior y las
   subcarpetas, con un tope de 8 MB cada uno fuera de la carpeta visible. Una imagen
   que aún no llegó aparece en el editor con un fundido de 0,15 s, junto con las
-  demás; en el Stream Deck, todas a la vez y nunca marcadas como no disponibles
-  mientras cargan. Al seleccionar una tecla, el panel dice «Cargando…» solo si
-  tarda más de 0,4 s. Tras un cambio de tablero, el editor espera un segundo
-  antes de marcar como no disponible un visual de plugin
-  cuya primera lectura todavía no llegó.
+  demás; en el Stream Deck, todas a la vez y nunca como imagen rota mientras
+  cargan. Al seleccionar una tecla, el panel dice «Cargando…» solo si
+  tarda más de 0,4 s.
   Una actualización de otra parte de la configuración conserva el borrador de la
   tecla seleccionada y actualiza sus campos intactos contra la nueva lectura.
   Si se sigue editando la tecla mientras se guarda, el editor conserva los
@@ -445,8 +469,9 @@ aplicación» solo se ofrece en apariencia manual: ese atajo escribe la imagen b
 no una cara externa. Las caras conservan importación de imagen y biblioteca.
 
 Cada estado trae un icono reemplazable. Sin texto propio, solo icono, también en
-escenas. Una fuente no disponible muestra el segundo estado con marca roja; una
-observación vencida conserva la marca ámbar. No se cuenta cuántas veces se pulsó.
+escenas. Una fuente no disponible muestra el segundo estado con el aspecto de una
+[tecla no disponible o parcial](#comportamientos). Una observación vencida conserva la
+marca ámbar. No se cuenta cuántas veces se pulsó.
 
 ## Estilo del texto
 

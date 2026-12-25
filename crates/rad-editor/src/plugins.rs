@@ -404,6 +404,7 @@ pub struct Visual {
     pub color: Option<[u8; 4]>,
     pub pixels: Option<crate::preview::Pixels>,
     pub has_image: bool,
+    pub usability: rad_api::Usability,
     pub fault: bool,
 }
 fn bad() -> Error {
@@ -767,6 +768,7 @@ impl<P: Port> Session<P> {
                 color,
                 pixels,
                 has_image,
+                usability: d.usability,
                 fault: false,
             });
         }
@@ -943,6 +945,7 @@ impl<P: Port> Session<P> {
                     color: None,
                     pixels: None,
                     has_image: false,
+                    usability: Default::default(),
                     fault: true,
                 }),
             }

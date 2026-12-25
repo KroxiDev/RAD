@@ -223,6 +223,8 @@ pub struct Authority {
     input: rad_core::input::Input,
     physical: BTreeMap<ExecutionId, PhysicalRun>,
     feedback: feedback::Feedback,
+    unavailable_sources:
+        BTreeMap<rad_core::identity::ShortId, rad_core::configuration::ExternalType>,
     holds: [Option<ExecutionId>; 32],
     releasing_holds: std::collections::BTreeSet<ExecutionId>,
     engine: rad_core::execution::Engine,
@@ -284,6 +286,7 @@ impl Authority {
             input: rad_core::input::Input::default(),
             physical: BTreeMap::new(),
             feedback: Default::default(),
+            unavailable_sources: BTreeMap::new(),
             holds: [None; 32],
             releasing_holds: Default::default(),
             engine: rad_core::execution::Engine::new(session.get(), 1)
@@ -390,8 +393,10 @@ mod input;
 mod navigation;
 mod publication;
 mod queries;
+mod usability;
 pub use feedback::KeyFeedback;
 pub use queries::*;
+pub use usability::Usability;
 
 pub mod plugins;
 

@@ -781,7 +781,7 @@ impl App {
                         .on_hover_text(tr(self.es, "Run this key now (or double-click it)"))
                         .clicked()
                         {
-                            self.try_selected();
+                            self.try_selected(ui.ctx());
                         }
                     }
                 });
@@ -973,6 +973,7 @@ mod brightness_tests {
                 },
                 color: None,
                 texture: None,
+                usability: Default::default(),
             },
         );
         app.draft.style.position = Some(rad_api::TextPosition::Hidden);

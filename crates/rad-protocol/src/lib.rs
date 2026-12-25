@@ -16,6 +16,7 @@ use rad_core::{
 };
 use serde_json::{Map, Value, json};
 use std::num::NonZeroU128;
+pub use views::usability;
 
 const _: () = assert!(rad_api::MAX_BUTTON_ACTIONS == rad_core::configuration::MAX_ACTIONS);
 const _: () = assert!(rad_api::MAX_WAIT_MS == rad_core::configuration::MAX_WAIT_MS);

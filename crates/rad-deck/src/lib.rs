@@ -36,6 +36,9 @@ pub struct KeyVisual {
     text_band: bool,
     image: Option<Arc<rad_media::DisplayImage>>,
     unavailable: bool,
+    symbol_percent: u8,
+    attention: bool,
+    broken_image: bool,
     stale: bool,
     background: Option<[u8; 4]>,
     generic_launcher: bool,
@@ -65,6 +68,9 @@ impl KeyVisual {
             text_band: true,
             image,
             unavailable,
+            symbol_percent: 0,
+            attention: false,
+            broken_image: false,
             stale: false,
             background: None,
             generic_launcher,
@@ -87,6 +93,18 @@ impl KeyVisual {
     }
     pub fn navigation_icon(mut self, icon: Option<NavigationIcon>) -> Self {
         self.navigation_icon = icon;
+        self
+    }
+    pub fn symbol(mut self, percent: u8) -> Self {
+        self.symbol_percent = percent.min(100);
+        self
+    }
+    pub fn attention(mut self, attention: bool) -> Self {
+        self.attention = attention;
+        self
+    }
+    pub fn broken_image(mut self, broken: bool) -> Self {
+        self.broken_image = broken;
         self
     }
     /// Last known content is not live. Presentation only; never an execution gate.

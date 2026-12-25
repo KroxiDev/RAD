@@ -307,7 +307,12 @@ impl Authority {
             .iter()
             .find(|f| f.binding.identity() == self.active)
             .map(|f| f.binding);
+        let mut installed_changed = false;
         if self.editor_projection.as_ref() != Some(&editor) {
+            installed_changed = self
+                .editor_projection
+                .as_ref()
+                .is_some_and(|shown| shown.installed != editor.installed);
             self.editor_revision = self.editor_revision.and_then(|v| v.checked_add(1));
             self.editor_projection = Some(editor);
         }
@@ -328,6 +333,9 @@ impl Authority {
             self.automation_results = results;
             self.automation_folders = folders;
             self.automation_active = active;
+        }
+        if installed_changed {
+            self.installed_changed();
         }
     }
 }

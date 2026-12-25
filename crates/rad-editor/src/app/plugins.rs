@@ -1,6 +1,8 @@
 use super::{
     App, Job, PendingIndicator,
+    deck::{Cover, GridFace, text_or_name},
     look::{Icon, Look, icon_button, paint_icon, single_line},
+    pictures::Picture,
     settings::layout,
     string, tr,
 };
@@ -12,7 +14,6 @@ use serde_json::Value;
 #[cfg(test)]
 use serde_json::json;
 use std::collections::BTreeMap;
-const PENDING_FACE: std::time::Duration = std::time::Duration::from_secs(1);
 #[derive(Default)]
 pub(super) struct PluginUi {
     pub state_icons: BTreeMap<String, (String, egui::TextureHandle)>,
@@ -374,7 +375,15 @@ pub(super) struct Face {
     pub style: rad_api::TextStyle,
     pub source_text: Option<String>,
     pub color: Option<[u8; 4]>,
-    pub texture: Option<egui::TextureHandle>,
+    pub texture: Option<Picture>,
+    pub usability: rad_api::Usability,
+}
+impl Face {
+    pub fn fill(&self) -> Option<egui::Color32> {
+        let [r, g, b, a] = self.color?.map(u16::from);
+        let [r, g, b] = [r, g, b].map(|channel| (channel * a / 255) as u8);
+        Some(egui::Color32::from_rgb(r, g, b))
+    }
 }
 fn label(code: &str, es: impl Into<crate::preferences::Language> + Copy) -> &str {
     match code {
@@ -1762,20 +1771,16 @@ impl App {
                 }
                 continue;
             }
-            let texture = v.pixels.map(|p| {
-                ctx.load_texture(
-                    format!("plugin:{}:{}", v.id, v.revision),
-                    egui::ColorImage::from_rgba_unmultiplied(p.size, &p.rgba),
-                    Default::default(),
-                )
-            });
+            let texture = v
+                .pixels
+                .map(|p| Picture::load(ctx, &format!("plugin:{}:{}", v.id, v.revision), &p));
             let texture = texture.or_else(|| {
                 if v.has_image {
                     self.plugins
                         .visuals
-                        .get(&v.id)
+                        .remove(&v.id)
                         .filter(|old| old.revision == v.revision)
-                        .and_then(|old| old.texture.clone())
+                        .and_then(|old| old.texture)
                 } else {
                     None
                 }
@@ -1796,65 +1801,52 @@ impl App {
                     source_text: v.source_text,
                     color: v.color,
                     texture,
+                    usability: v.usability,
                 },
             );
         }
     }
-    pub(super) fn plugin_face(
-        &self,
-        ui: &egui::Ui,
-        view: &crate::session::KeyView,
-        rect: egui::Rect,
-    ) -> bool {
-        if !view.appearance["visual_type"].is_string() {
-            return false;
+    pub(super) fn plugin_visual(&self, view: &crate::session::KeyView) -> Option<&Face> {
+        view.appearance["visual_type"].as_str()?;
+        self.plugins.visuals.get(view.entity["id"].as_str()?)
+    }
+    pub(super) fn plugin_face<'a>(
+        &'a self,
+        look: &Look,
+        view: &'a crate::session::KeyView,
+        unusable: bool,
+        now: f64,
+    ) -> GridFace<'a> {
+        let face = self.plugin_visual(view);
+        let state = face.and_then(|face| face.visual_state.as_deref());
+        let image = custom_image(&view.appearance, state);
+        let broken = image.is_some_and(|reference| self.pictures.broken(reference));
+        let picture = image
+            .and_then(|reference| self.pictures.get(reference, now))
+            .or_else(|| Some((face?.texture.as_ref()?, 1.)));
+        let cover = match picture {
+            Some(picture) => Cover::picture(picture, unusable),
+            None if broken && !unusable => Cover::Broken,
+            None => Cover::Plain,
+        };
+        let style = face.map(|face| face.style).unwrap_or_default();
+        let text = face
+            .and_then(|face| face.text.as_deref())
+            .unwrap_or_default();
+        let text = style.resolve(text, picture.is_some(), None, None);
+        let text = if broken && picture.is_none() {
+            let name = view.entity["fields"]["name"].as_str().unwrap_or_default();
+            text_or_name(text, custom_text(&view.appearance, state), name)
+        } else {
+            text
+        };
+        GridFace {
+            fill: face.and_then(Face::fill).unwrap_or(look.key),
+            text,
+            cover,
+            broken,
+            stale: face.is_some_and(|face| face.state == "stale"),
         }
-        let id = view.entity["id"].as_str().unwrap_or("");
-        let face = self.plugins.visuals.get(id);
-        let settling = PENDING_FACE.saturating_sub(self.board_since.elapsed());
-        if face.is_none() && !settling.is_zero() {
-            ui.ctx().request_repaint_after(settling);
-        }
-        let state = face
-            .map(|f| f.state.as_str())
-            .unwrap_or(if settling.is_zero() {
-                "unavailable"
-            } else {
-                "current"
-            });
-        let text = face.and_then(|f| f.text.as_deref()).unwrap_or("");
-        let mut look = super::look::Look::new(&self.palette);
-        if let Some(c) = face.and_then(|f| f.color) {
-            look.key = egui::Color32::from_rgb(
-                (u16::from(c[0]) * u16::from(c[3]) / 255) as u8,
-                (u16::from(c[1]) * u16::from(c[3]) / 255) as u8,
-                (u16::from(c[2]) * u16::from(c[3]) / 255) as u8,
-            );
-        }
-        let custom = custom_image(
-            &view.appearance,
-            face.and_then(|face| face.visual_state.as_deref()),
-        );
-        let custom_picture = custom.and_then(|key| self.pictures.get(key, ui.input(|i| i.time)));
-        super::deck::paint_key(
-            ui,
-            &look,
-            rect,
-            face.map(|f| f.style).unwrap_or_default().resolve(
-                text,
-                face.is_some_and(|f| f.texture.is_some()) || custom_picture.is_some(),
-                None,
-                None,
-            ),
-            true,
-            custom_picture.or_else(|| {
-                face.and_then(|f| f.texture.as_ref())
-                    .map(|texture| (texture, 1.))
-            }),
-            None,
-        );
-        self.paint_plugin_status(ui, &look, rect, state);
-        true
     }
     pub(super) fn paint_plugin_status(
         &self,
@@ -2066,6 +2058,14 @@ fn custom_image<'a>(appearance: &'a Value, state: Option<&str>) -> Option<&'a st
         Some(state) => appearance["states"][state]["image"].as_str(),
         None => appearance["image"].as_str(),
     }
+}
+fn custom_text<'a>(appearance: &'a Value, state: Option<&str>) -> &'a str {
+    match state {
+        Some(state) => &appearance["states"][state]["text"],
+        None => &appearance["text"],
+    }
+    .as_str()
+    .unwrap_or_default()
 }
 #[cfg(test)]
 mod image_priority_tests {

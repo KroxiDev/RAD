@@ -1,9 +1,17 @@
 use super::{
     App, Drag, FolderMove,
-    look::{Icon, KEY_RADIUS, Look, icon_button, paint_icon, single_line},
+    look::{Icon, KEY_RADIUS, KeyMark, Look, icon_button, paint_icon, paint_mark, single_line},
+    pictures::{Picture, gray},
     string, tr,
 };
-use eframe::egui::{self, CornerRadius, Stroke, StrokeKind};
+use eframe::egui::{
+    self, Color32, CornerRadius, Stroke, StrokeKind, epaint::shape_transform::adjust_colors,
+};
+use rad_api::{ResolvedText, TextPosition, Usability};
+use std::{
+    collections::BTreeMap,
+    time::{Duration, Instant},
+};
 
 use crate::session::KeyView;
 const GAP_RATIO: f32 = 0.126;
@@ -11,6 +19,12 @@ const BEZEL_RATIO: f32 = 0.185;
 const HEADING: f32 = 36.;
 const FOOTER: f32 = 25.;
 const SPACING: f32 = 19.;
+const UNUSABLE_LIGHT: f32 = 0.3;
+const BEHIND_SYMBOL_LIGHT: f32 = 0.22;
+const UNPLUGGED_SIDE: f32 = 54.;
+const BROKEN_IMAGE_SIDE: f32 = 52.;
+const SYMBOL_HOLD: Duration = Duration::from_secs(3);
+const SYMBOL_FADE: Duration = Duration::from_millis(250);
 
 fn key_radius(rect: egui::Rect) -> u8 {
     (rect.height() * 0.15).round() as u8
@@ -37,68 +51,262 @@ enum KeyDrop {
     Unknown,
 }
 
-pub(super) fn paint_key(
-    ui: &egui::Ui,
-    look: &Look,
-    rect: egui::Rect,
-    text: rad_api::ResolvedText<'_>,
-    grid: bool,
-    picture: Option<(&egui::TextureHandle, f32)>,
-    native_icon: Option<rad_api::NativeIcon>,
-) {
-    let label = text.text;
-    let text_position = super::text_style::position_name(Some(text.position));
-    let text_color = egui::Color32::from_rgb(text.color[0], text.color[1], text.color[2]);
-    let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
-    let radius = CornerRadius::same(key_radius(rect));
-    painter.rect_filled(rect, radius, look.key);
-    let unit = rect.height() / 96.;
-    let text_band = (32. * f32::from(text.size) / 13.).ceil();
-    let picture_height = 96. - text_band - 2.;
-    let area = match (label.is_empty(), text_position) {
-        (false, "above_image") => rect.with_min_y(rect.top() + (96. - picture_height) * unit),
-        (false, "below_image") => rect.with_max_y(rect.top() + picture_height * unit),
-        _ => rect,
-    };
-    if let Some((texture, shown)) = picture {
-        let size = texture.size_vec2();
-        let fitted = size * (area.width() / size.x).min(area.height() / size.y);
-        egui::Image::from_texture((texture.id(), fitted))
-            .corner_radius(radius)
-            .tint(egui::Color32::WHITE.gamma_multiply(shown))
-            .paint_at(ui, egui::Rect::from_center_size(area.center(), fitted));
+#[derive(Default)]
+pub(super) struct UnavailableSymbols(BTreeMap<String, Instant>);
+
+impl UnavailableSymbols {
+    pub(super) fn show(&mut self, button: String) {
+        self.0.insert(button, Instant::now());
     }
-    if picture.is_none() {
-        let icon_radius = 22. * unit * (area.height() / (62. * unit)).min(1.);
-        match native_icon {
-            Some(rad_api::NativeIcon::Sleep) => {
-                super::look::paint_moon(
-                    &painter,
-                    area.center(),
-                    icon_radius,
-                    egui::Color32::from_rgb(175, 206, 255),
-                );
-            }
-            Some(rad_api::NativeIcon::Brightness) => {
-                super::look::paint_sun(
-                    &painter,
-                    area.center(),
-                    icon_radius,
-                    egui::Color32::from_rgb(255, 217, 147),
-                );
-            }
-            Some(rad_api::NativeIcon::Folder) => {
-                super::look::paint_folder(&painter, area.center(), icon_radius);
-            }
-            Some(rad_api::NativeIcon::Return) => {
-                super::look::paint_return(&painter, area.center(), icon_radius);
-            }
-            None => {}
+    fn retain(&mut self, unusable: impl Fn(&str) -> bool) {
+        self.0.retain(|button, since| {
+            since.elapsed() < SYMBOL_HOLD + SYMBOL_FADE && unusable(button)
+        });
+    }
+    fn opacity(&self, button: &str) -> f32 {
+        self.0.get(button).map_or(0., |since| {
+            let fading = since.elapsed().saturating_sub(SYMBOL_HOLD);
+            1. - fading.div_duration_f32(SYMBOL_FADE).min(1.)
+        })
+    }
+    fn next_change(&self) -> Option<Duration> {
+        self.0
+            .values()
+            .map(|since| SYMBOL_HOLD.saturating_sub(since.elapsed()))
+            .min()
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Cover<'a> {
+    Plain,
+    Picture(&'a egui::TextureHandle, f32),
+    Native(rad_api::NativeIcon),
+    Broken,
+}
+
+impl<'a> Cover<'a> {
+    pub(super) fn picture((picture, shown): (&'a Picture, f32), unusable: bool) -> Self {
+        let texture = if unusable {
+            picture.gray()
+        } else {
+            picture.color()
+        };
+        Self::Picture(texture, shown)
+    }
+    fn behind_text(self) -> Option<f32> {
+        match self {
+            Self::Picture(_, shown) => Some(shown),
+            Self::Native(_) => Some(1.),
+            Self::Plain | Self::Broken => None,
         }
     }
-    if label.is_empty() || text.position == rad_api::TextPosition::Hidden {
-        return;
+}
+
+pub(super) struct GridFace<'a> {
+    pub fill: Color32,
+    pub text: ResolvedText<'a>,
+    pub cover: Cover<'a>,
+    pub broken: bool,
+    pub stale: bool,
+}
+
+pub(super) fn text_or_name<'a>(
+    text: ResolvedText<'a>,
+    own: &'a str,
+    name: &'a str,
+) -> ResolvedText<'a> {
+    ResolvedText {
+        text: [text.text, own, name]
+            .into_iter()
+            .find(|text| !text.is_empty())
+            .unwrap_or_default(),
+        position: match text.position {
+            TextPosition::Hidden => TextPosition::Bottom,
+            position => position,
+        },
+        ..text
     }
+}
+
+pub(super) fn paint_key(
+    ui: &egui::Ui,
+    fill: Color32,
+    rect: egui::Rect,
+    text: ResolvedText<'_>,
+    grid: bool,
+    cover: Cover<'_>,
+) {
+    paint_cover(ui, fill, rect, text, cover);
+    if matches!(cover, Cover::Broken) {
+        let mark = (KeyMark::BrokenImage, BROKEN_IMAGE_SIDE);
+        paint_mark_above_text(ui, rect, text, grid, mark);
+    } else {
+        paint_text(ui, rect, text, grid, cover.behind_text());
+    }
+}
+
+pub(super) fn paint_warning(ui: &egui::Ui, rect: egui::Rect) {
+    let unit = rect.height() / 96.;
+    let corner = egui::Rect::from_min_size(
+        rect.min + egui::vec2(64., 0.) * unit,
+        egui::Vec2::splat(32. * unit),
+    );
+    paint_mark(ui.painter(), corner, KeyMark::Warning);
+}
+
+fn paint_unusable(ui: &egui::Ui, rect: egui::Rect, face: &GridFace<'_>, symbol: f32) {
+    let light = UNUSABLE_LIGHT + (BEHIND_SYMBOL_LIGHT - UNUSABLE_LIGHT) * symbol;
+    recolor(
+        ui,
+        move |color| dimmed(color, light),
+        || paint_cover(ui, face.fill, rect, face.text, face.cover),
+    );
+    recolor(
+        ui,
+        move |color| dimmed(color, UNUSABLE_LIGHT).gamma_multiply(1. - symbol),
+        || {
+            paint_text(ui, rect, face.text, true, face.cover.behind_text());
+        },
+    );
+    if symbol > 0. {
+        recolor(
+            ui,
+            move |color| color.gamma_multiply(symbol),
+            || {
+                let mark = (KeyMark::Unplugged, UNPLUGGED_SIDE);
+                paint_mark_above_text(ui, rect, face.text, true, mark);
+            },
+        );
+    }
+}
+
+fn paint_mark_above_text(
+    ui: &egui::Ui,
+    rect: egui::Rect,
+    text: ResolvedText<'_>,
+    grid: bool,
+    (mark, side): (KeyMark, f32),
+) {
+    let text = ResolvedText {
+        position: TextPosition::Bottom,
+        ..text
+    };
+    let unit = rect.height() / 96.;
+    let room = paint_text(ui, rect, text, grid, None) - rect.top();
+    let area = egui::Rect::from_center_size(
+        egui::pos2(rect.center().x, rect.top() + room / 2.),
+        egui::Vec2::splat((side * unit).min(room - 4. * unit).max(0.)),
+    );
+    paint_mark(ui.painter(), area, mark);
+}
+
+fn dimmed(color: Color32, light: f32) -> Color32 {
+    let [r, g, b, a] = gray(color).to_array();
+    let [r, g, b] = [r, g, b].map(|channel| (f32::from(channel) * light).round() as u8);
+    Color32::from_rgba_premultiplied(r, g, b, a)
+}
+
+fn recolor(
+    ui: &egui::Ui,
+    adjust: impl Fn(Color32) -> Color32 + Copy + Send + Sync + 'static,
+    paint: impl FnOnce(),
+) {
+    let layer = ui.layer_id();
+    let next = || {
+        ui.ctx()
+            .graphics_mut(|layers| layers.entry(layer).next_idx())
+    };
+    let start = next();
+    paint();
+    let end = next();
+    ui.ctx().graphics_mut(|layers| {
+        let shapes = layers.entry(layer);
+        for index in start.0..end.0 {
+            shapes.mutate_shape(egui::layers::ShapeIdx(index), |painted| {
+                adjust_colors(&mut painted.shape, move |color| {
+                    if *color != Color32::PLACEHOLDER {
+                        *color = adjust(*color);
+                    }
+                });
+            });
+        }
+    });
+}
+
+fn paint_cover(
+    ui: &egui::Ui,
+    fill: Color32,
+    rect: egui::Rect,
+    text: ResolvedText<'_>,
+    cover: Cover<'_>,
+) {
+    let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+    let radius = CornerRadius::same(key_radius(rect));
+    painter.rect_filled(rect, radius, fill);
+    let unit = rect.height() / 96.;
+    let picture_height = 96. - text_band(text) - 2.;
+    let area = match (text.text.is_empty(), text.position) {
+        (false, TextPosition::AboveImage) => {
+            rect.with_min_y(rect.top() + (96. - picture_height) * unit)
+        }
+        (false, TextPosition::BelowImage) => rect.with_max_y(rect.top() + picture_height * unit),
+        _ => rect,
+    };
+    let icon_radius = 22. * unit * (area.height() / (62. * unit)).min(1.);
+    match cover {
+        Cover::Picture(texture, shown) => {
+            let size = texture.size_vec2();
+            let fitted = size * (area.width() / size.x).min(area.height() / size.y);
+            egui::Image::from_texture((texture.id(), fitted))
+                .corner_radius(radius)
+                .tint(Color32::WHITE.gamma_multiply(shown))
+                .paint_at(ui, egui::Rect::from_center_size(area.center(), fitted));
+        }
+        Cover::Native(rad_api::NativeIcon::Sleep) => {
+            super::look::paint_moon(
+                &painter,
+                area.center(),
+                icon_radius,
+                Color32::from_rgb(175, 206, 255),
+            );
+        }
+        Cover::Native(rad_api::NativeIcon::Brightness) => {
+            super::look::paint_sun(
+                &painter,
+                area.center(),
+                icon_radius,
+                Color32::from_rgb(255, 217, 147),
+            );
+        }
+        Cover::Native(rad_api::NativeIcon::Folder) => {
+            super::look::paint_folder(&painter, area.center(), icon_radius);
+        }
+        Cover::Native(rad_api::NativeIcon::Return) => {
+            super::look::paint_return(&painter, area.center(), icon_radius);
+        }
+        Cover::Plain | Cover::Broken => {}
+    }
+}
+
+fn text_band(text: ResolvedText<'_>) -> f32 {
+    (32. * f32::from(text.size) / 13.).ceil()
+}
+
+fn paint_text(
+    ui: &egui::Ui,
+    rect: egui::Rect,
+    text: ResolvedText<'_>,
+    grid: bool,
+    behind: Option<f32>,
+) -> f32 {
+    let label = text.text;
+    if label.is_empty() || text.position == TextPosition::Hidden {
+        return rect.bottom();
+    }
+    let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+    let unit = rect.height() / 96.;
+    let text_color = Color32::from_rgb(text.color[0], text.color[1], text.color[2]);
     let font = egui::FontId::proportional(text_font_size(text.size, rect.height(), grid));
     let mut job = egui::text::LayoutJob::simple(
         label.chars().take(128).collect(),
@@ -113,26 +321,25 @@ pub(super) fn paint_key(
     let height = galley.size().y;
     let clamp_text_top_to_key =
         |top: f32| top.min(rect.bottom() - height - 2. * unit).max(rect.top());
-    let (top, band) = match text_position {
-        "top" => {
+    let (top, band) = match text.position {
+        TextPosition::Top => {
             let top = clamp_text_top_to_key(rect.top() + 2. * unit);
             (top, Some((rect.top(), top + height + 3. * unit)))
         }
-        "bottom" => {
+        TextPosition::Bottom => {
             let top = clamp_text_top_to_key(rect.bottom() - height - 3. * unit);
             (top, Some((top - 3. * unit, rect.bottom())))
         }
-        "above_image" => (clamp_text_top_to_key(rect.top() + 2. * unit), None),
-        "below_image" => (
-            clamp_text_top_to_key(rect.top() + (96. - text_band) * unit),
+        TextPosition::AboveImage => (clamp_text_top_to_key(rect.top() + 2. * unit), None),
+        TextPosition::BelowImage => (
+            clamp_text_top_to_key(rect.top() + (96. - text_band(text)) * unit),
             None,
         ),
-        _ => {
+        TextPosition::Middle | TextPosition::Hidden => {
             let top = rect.center().y - height / 2.;
             (top, Some((top - 3. * unit, top + height + 3. * unit)))
         }
     };
-    let behind = picture.map_or(native_icon.map(|_| 1.), |(_, shown)| Some(shown));
     if text.band
         && let (Some((from, to)), Some(behind)) = (band, behind)
     {
@@ -163,10 +370,11 @@ pub(super) fn paint_key(
         painter.rect_filled(
             band,
             corners,
-            egui::Color32::from_black_alpha((153. * behind) as u8),
+            Color32::from_black_alpha((153. * behind) as u8),
         );
     }
     painter.galley(egui::pos2(rect.center().x, top), galley, text_color);
+    top
 }
 
 const LIFTED: f32 = 0.35;
@@ -220,37 +428,78 @@ impl App {
         painter.rect_filled(rect, CornerRadius::same(KEY_RADIUS), look.accent);
         painter.galley(rect.min + egui::vec2(8., 5.), galley, look.on_accent);
     }
-    fn key_view(&self, id: &str) -> Option<&KeyView> {
+    pub(super) fn key_view(&self, id: &str) -> Option<&KeyView> {
         self.board
             .as_ref()?
             .buttons
             .iter()
             .find(|b| b.entity["id"] == id)
     }
+    pub(super) fn usability(&self, view: &KeyView) -> Usability {
+        self.plugin_visual(view)
+            .map_or(view.usability, |face| face.usability)
+    }
     fn key_face(&self, ui: &egui::Ui, look: &Look, view: &KeyView, rect: egui::Rect) {
-        if self.plugin_face(ui, view, rect) {
+        let usability = self.usability(view);
+        let unusable = usability == Usability::Unusable;
+        let now = ui.input(|i| i.time);
+        let face = if view.appearance["visual_type"].is_string() {
+            self.plugin_face(look, view, unusable, now)
+        } else {
+            self.own_face(look, view, unusable, now)
+        };
+        if unusable {
+            let button = view.entity["id"].as_str().unwrap_or_default();
+            paint_unusable(ui, rect, &face, self.symbols.opacity(button));
             return;
         }
+        paint_key(ui, face.fill, rect, face.text, true, face.cover);
+        if face.broken || usability == Usability::Partial {
+            paint_warning(ui, rect);
+        } else if face.stale {
+            self.paint_plugin_status(ui, look, rect, "stale");
+        }
+    }
+    fn own_face<'a>(
+        &'a self,
+        look: &Look,
+        view: &'a KeyView,
+        unusable: bool,
+        now: f64,
+    ) -> GridFace<'a> {
         let style = super::text_style::from_view(&view.appearance);
-        let label = string(&view.appearance["text"]);
-        let name = string(&view.entity["fields"]["name"]);
+        let label = view.appearance["text"].as_str().unwrap_or_default();
+        let name = view.entity["fields"]["name"].as_str().unwrap_or_default();
         let icon = native_icon(&view.appearance);
+        let image = view.appearance["image"].as_str();
+        let broken = image.is_some_and(|reference| self.pictures.broken(reference));
+        let cover = match (
+            image.and_then(|reference| self.pictures.get(reference, now)),
+            icon,
+        ) {
+            (Some(picture), _) => Cover::picture(picture, unusable),
+            (None, Some(icon)) => Cover::Native(icon),
+            (None, None) if broken && !unusable => Cover::Broken,
+            (None, None) => Cover::Plain,
+        };
         let text = match icon {
             Some(icon @ (rad_api::NativeIcon::Folder | rad_api::NativeIcon::Return)) => {
-                style.resolve_navigation(&label, &name, icon == rad_api::NativeIcon::Return)
+                style.resolve_navigation(label, name, icon == rad_api::NativeIcon::Return)
             }
-            _ => style.resolve(
-                &label,
-                view.appearance["image"].is_string() || icon.is_some(),
-                None,
-                Some(&name),
-            ),
+            _ => style.resolve(label, image.is_some() || icon.is_some(), None, Some(name)),
         };
-        let now = ui.input(|i| i.time);
-        let picture = view.appearance["image"]
-            .as_str()
-            .and_then(|reference| self.pictures.get(reference, now));
-        paint_key(ui, look, rect, text, true, picture, icon);
+        let text = if broken {
+            text_or_name(text, label, name)
+        } else {
+            text
+        };
+        GridFace {
+            fill: look.key,
+            text,
+            cover,
+            broken,
+            stale: false,
+        }
     }
     fn key_drop(&self, source: &str, target: Option<&str>) -> KeyDrop {
         use rad_api::KeyNavigation;
@@ -307,6 +556,12 @@ impl App {
             }
             return;
         };
+        let mut symbols = std::mem::take(&mut self.symbols);
+        symbols.retain(|button| {
+            self.key_view(button)
+                .is_none_or(|view| self.usability(view) == Usability::Unusable)
+        });
+        self.symbols = symbols;
         let columns = model.columns();
         let rows = model.rows();
         egui::ScrollArea::both().auto_shrink(false).show(ui, |ui| {
@@ -370,6 +625,9 @@ impl App {
         });
         if self.pictures.fading(ui.input(|i| i.time)) {
             ui.ctx().request_repaint();
+        }
+        if let Some(wait) = self.symbols.next_change() {
+            ui.ctx().request_repaint_after(wait);
         }
     }
     fn board_footer(&mut self, ui: &mut egui::Ui, look: &Look) {
@@ -554,7 +812,7 @@ impl App {
             }
             self.last_key_click = Some((position, self.selection));
             if response.double_clicked() && id.is_some() && previous == self.last_key_click {
-                self.try_selected();
+                self.try_selected(ui.ctx());
             }
         }
         if accepts_drop && let Some(drag) = response.dnd_release_payload::<Drag>() {
@@ -877,12 +1135,11 @@ mod style_tests {
                 };
                 paint_key(
                     ui,
-                    &Look::new(&crate::theme::Palette::default()),
+                    Look::new(&crate::theme::Palette::default()).key,
                     egui::Rect::from_min_size(egui::pos2(10., 10.), egui::Vec2::splat(side)),
                     style.resolve("X", true, None, None),
                     false,
-                    Some((&texture, 1.)),
-                    None,
+                    Cover::Picture(&texture, 1.),
                 );
             });
             let mut band = None;
@@ -922,12 +1179,11 @@ mod style_tests {
                     };
                     paint_key(
                         ui,
-                        &Look::new(&crate::theme::Palette::default()),
+                        Look::new(&crate::theme::Palette::default()).key,
                         egui::Rect::from_min_size(egui::pos2(10., 10.), egui::Vec2::splat(96.)),
                         style.resolve("TEXT", true, None, None),
                         false,
-                        None,
-                        Some(icon),
+                        Cover::Native(icon),
                     );
                 });
                 let (top, bottom) = if position == rad_api::TextPosition::AboveImage {
@@ -967,12 +1223,11 @@ mod style_tests {
             };
             paint_key(
                 ui,
-                &Look::new(&crate::theme::Palette::default()),
+                Look::new(&crate::theme::Palette::default()).key,
                 egui::Rect::from_min_size(egui::pos2(10., 10.), egui::Vec2::splat(48.)),
                 style.resolve(&"i".repeat(140), false, None, None),
                 false,
-                None,
-                None,
+                Cover::Plain,
             );
         });
         let text = output

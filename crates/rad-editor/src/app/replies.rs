@@ -1,11 +1,11 @@
 use super::{App, FolderMove, PendingIndicator, string, tr, visual_type};
 use crate::{
-    native::{Job, Reply, TransferKind},
+    native::{Job, PictureImage, Reply, TransferKind},
     worker::Polled,
 };
 use eframe::egui;
 use serde_json::{Value, json};
-use std::{ops::ControlFlow, time::Instant};
+use std::ops::ControlFlow;
 
 impl App {
     pub(super) fn pump_replies(&mut self, ctx: &egui::Context) -> ControlFlow<()> {
@@ -347,7 +347,6 @@ impl App {
                         });
                         self.pictures.changed();
                         if changed_revision || changed_folder {
-                            self.board_since = Instant::now();
                             let old = self.board.as_ref();
                             self.plugins.visuals.retain(|id, _| {
                                 old.is_some_and(|old| {
@@ -545,9 +544,14 @@ impl App {
                 }
                 Ok(Reply::Pictures(read)) => {
                     let now = ctx.input(|i| i.time);
-                    for (reference, pixels) in read {
-                        let Some(pixels) = pixels else {
-                            continue;
+                    for (reference, image) in read {
+                        let pixels = match image {
+                            PictureImage::Ready(pixels) => pixels,
+                            PictureImage::Broken => {
+                                self.pictures.failed(reference);
+                                continue;
+                            }
+                            PictureImage::Unread => continue,
                         };
                         let on_show = self.board.as_ref().is_some_and(|board| {
                             board
@@ -555,12 +559,9 @@ impl App {
                                 .iter()
                                 .any(|key| key.appearance["image"] == reference.as_str())
                         });
-                        let image =
-                            egui::ColorImage::from_rgba_unmultiplied(pixels.size, &pixels.rgba);
-                        let texture =
-                            ctx.load_texture(reference.clone(), image, Default::default());
+                        let picture = super::pictures::Picture::load(ctx, &reference, &pixels);
                         self.pictures
-                            .arrived(reference, texture, on_show.then_some(now));
+                            .arrived(reference, picture, on_show.then_some(now));
                     }
                 }
                 Ok(Reply::ImagesDropped(result)) => self.image_cleanup_result(result),

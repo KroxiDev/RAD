@@ -128,8 +128,7 @@ pub enum Reply {
         response: Response,
     },
     Theme,
-    /// Each picture asked for, with its pixels unless it could not be read.
-    Pictures(Vec<(String, Option<crate::preview::Pixels>)>),
+    Pictures(Vec<(String, PictureImage)>),
     FolderBoard(Board),
     MoveDestinationChanged,
     TransferProgress(u64),
@@ -149,6 +148,11 @@ pub struct PictureRead {
     pub reference: String,
     pub revision: String,
 }
+pub enum PictureImage {
+    Ready(crate::preview::Pixels),
+    Broken,
+    Unread,
+}
 /// Reads pictures one after another. One that cannot be read is reported missing; a lost
 /// connection fails the whole read.
 fn read_pictures<P: crate::session::Port>(
@@ -157,14 +161,15 @@ fn read_pictures<P: crate::session::Port>(
 ) -> Result<Reply, Error> {
     let mut read = Vec::with_capacity(pictures.len());
     for picture in pictures {
-        let pixels = s
-            .media_bytes_for(&picture.button, &picture.revision, Some(&picture.reference))
-            .and_then(|bytes| crate::preview::decode(&bytes));
-        match pixels {
-            Ok(pixels) => read.push((picture.reference, Some(pixels))),
-            Err(error) if !s.is_open() => return Err(error),
-            Err(_) => read.push((picture.reference, None)),
-        }
+        let image =
+            match s.media_bytes_for(&picture.button, &picture.revision, Some(&picture.reference)) {
+                Ok(bytes) => bytes
+                    .and_then(|bytes| crate::preview::decode(&bytes).ok())
+                    .map_or(PictureImage::Broken, PictureImage::Ready),
+                Err(error) if !s.is_open() => return Err(error),
+                Err(_) => PictureImage::Unread,
+            };
+        read.push((picture.reference, image));
     }
     Ok(Reply::Pictures(read))
 }

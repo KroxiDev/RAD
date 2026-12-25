@@ -2,9 +2,10 @@ use super::{Page, labeled_button};
 use crate::{
     app::{
         App,
-        deck::{native_icon, paint_key},
+        deck::{Cover, native_icon, paint_key, paint_warning, text_or_name},
         icon_library,
         look::{Icon, Look, paint_icon},
+        plugins::Face,
         text_style, tr,
     },
     native::{Job, TransferKind},
@@ -324,7 +325,10 @@ impl App {
             .icon_library
             .preview(id)
             .map(|texture| (texture, 1.))
-            .or_else(|| self.pictures.get(&self.draft.image, now))
+            .or_else(|| {
+                let (picture, shown) = self.pictures.get(&self.draft.image, now)?;
+                Some((picture.color(), shown))
+            })
             .or_else(|| {
                 state_key
                     .as_ref()
@@ -334,28 +338,35 @@ impl App {
             .or_else(|| {
                 face.filter(|face| state.is_none() || face.visual_state.as_ref() == state)
                     .and_then(|face| face.texture.as_ref())
-                    .map(|texture| (texture, 1.))
+                    .map(|texture| (texture.color(), 1.))
             });
-        let native = self.draft_native_icon();
-        let mut preview_look = Look::new(&self.palette);
-        if let Some(c) = face.and_then(|face| face.color) {
-            preview_look.key = egui::Color32::from_rgb(
-                (u16::from(c[0]) * u16::from(c[3]) / 255) as u8,
-                (u16::from(c[1]) * u16::from(c[3]) / 255) as u8,
-                (u16::from(c[2]) * u16::from(c[3]) / 255) as u8,
-            );
-        }
-        paint_key(
-            ui,
-            &preview_look,
-            preview,
-            self.draft_resolved_text(),
-            false,
-            picture,
-            native,
-        );
+        let broken =
+            self.icon_library.preview(id).is_none() && self.pictures.broken(&self.draft.image);
+        let cover = match (picture, self.draft_native_icon()) {
+            (Some((texture, shown)), _) => Cover::Picture(texture, shown),
+            (None, Some(icon)) => Cover::Native(icon),
+            (None, None) if broken => Cover::Broken,
+            (None, None) => Cover::Plain,
+        };
+        let text = self.draft_resolved_text();
+        let text = if matches!(cover, Cover::Broken) {
+            text_or_name(text, &self.draft.text, &self.draft.name)
+        } else {
+            text
+        };
+        let fill = face.and_then(Face::fill).unwrap_or(look.key);
+        paint_key(ui, fill, preview, text, false, cover);
         if let Some(face) = face {
-            self.paint_plugin_status(ui, look, preview, &face.state);
+            let below_warning = preview.top() + preview.height() / 3.;
+            let area = if broken {
+                preview.with_min_y(below_warning)
+            } else {
+                preview
+            };
+            self.paint_plugin_status(ui, look, area, &face.state);
+        }
+        if broken {
+            paint_warning(ui, preview);
         }
     }
     fn draft_native_icon(&self) -> Option<NativeIcon> {

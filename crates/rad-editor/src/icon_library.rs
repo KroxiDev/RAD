@@ -122,6 +122,12 @@ impl Renderer {
 }
 fn mask(icon: usize, size: u32, scale: u8) -> Result<Vec<u8>, String> {
     let entry = ENTRIES.get(icon).ok_or("unknown bundled icon")?;
+    let percent = f32::from(scale.clamp(*SCALES.start(), *SCALES.end())) / 100.;
+    let pixels = draw(entry.svg, size, FULL_SCALE_ICON_FRACTION * percent)
+        .map_err(|e| format!("{}: {e}", entry.id))?;
+    Ok(pixels.iter().map(|p| p[3]).collect())
+}
+pub(crate) fn draw(svg: &str, side: u32, fraction: f32) -> Result<Vec<[u8; 4]>, String> {
     let options = resvg::usvg::Options {
         image_href_resolver: resvg::usvg::ImageHrefResolver {
             resolve_data: Box::new(|_, _, _| None),
@@ -129,23 +135,15 @@ fn mask(icon: usize, size: u32, scale: u8) -> Result<Vec<u8>, String> {
         },
         ..Default::default()
     };
-    let tree = resvg::usvg::Tree::from_str(entry.svg, &options)
-        .map_err(|e| format!("{}: {e}", entry.id))?;
-    let mut pixmap = resvg::tiny_skia::Pixmap::new(size, size).ok_or("icon image allocation")?;
-    let percent = f32::from(scale.clamp(*SCALES.start(), *SCALES.end())) / 100.;
-    let room = size as f32 * FULL_SCALE_ICON_FRACTION * percent;
-    let offset = (size as f32 - room) / 2.;
+    let tree = resvg::usvg::Tree::from_str(svg, &options).map_err(|e| e.to_string())?;
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(side, side).ok_or("icon image allocation")?;
+    let room = side as f32 * fraction;
+    let offset = (side as f32 - room) / 2.;
     let factor = room / tree.size().width().max(tree.size().height());
     resvg::render(
         &tree,
         resvg::tiny_skia::Transform::from_row(factor, 0., 0., factor, offset, offset),
         &mut pixmap.as_mut(),
     );
-    Ok(pixmap
-        .data()
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .map(|p| p[3])
-        .collect())
+    Ok(pixmap.data().as_chunks::<4>().0.to_vec())
 }

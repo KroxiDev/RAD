@@ -131,6 +131,8 @@ pub struct VisualView {
     pub text_band: bool,
     pub color: Option<[u8; 4]>,
     pub image: bool,
+    #[serde(default, skip_serializing_if = "Usability::is_usable")]
+    pub usability: Usability,
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -140,6 +142,21 @@ pub struct KeyView {
     pub visual: Option<VisualView>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub navigation: Option<KeyNavigation>,
+    #[serde(default, skip_serializing_if = "Usability::is_usable")]
+    pub usability: Usability,
+}
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Usability {
+    #[default]
+    Usable,
+    Partial,
+    Unusable,
+}
+impl Usability {
+    pub fn is_usable(&self) -> bool {
+        *self == Self::Usable
+    }
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
