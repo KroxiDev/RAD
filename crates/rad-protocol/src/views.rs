@@ -340,13 +340,49 @@ impl Protocol {
                 })
             })
             .transpose()?;
-        Ok(InspectorView {
+        let mut view = InspectorView {
             view_revision: rev,
             entity,
             appearance,
             actions,
             plugin,
-        })
+        };
+        attach_plugin_parameters(a, c, &mut view);
+        Ok(view)
+    }
+}
+
+fn attach_plugin_parameters(a: &Authority, c: IncomingContext, view: &mut InspectorView) {
+    const ENVELOPE_BYTES: usize = 1024;
+    let mut found = Vec::new();
+    for (index, action) in view.actions.iter().enumerate() {
+        let rad_api::ActionView::Visible { id, .. } = action else {
+            continue;
+        };
+        if let Some((_, bytes, false)) = parse_id(id)
+            .ok()
+            .and_then(|id| a.plugin_configuration(c.origin, id))
+            && let Ok(parameters) = serde_json::from_slice::<rad_api::PluginParameters>(bytes)
+            && let Ok(encoded) = serde_json::to_vec(&parameters)
+        {
+            found.push((index, encoded.len(), parameters));
+        }
+    }
+    if found.is_empty() {
+        return;
+    }
+    let used = serde_json::to_vec(view).map_or(rad_api::MAX_PAGE_BYTES, |bytes| bytes.len());
+    let mut free = rad_api::MAX_PAGE_BYTES.saturating_sub(used + ENVELOPE_BYTES);
+    for (index, size, parameters) in found {
+        if size <= free
+            && let rad_api::ActionView::Visible {
+                entity: EntityFields::Action(fields),
+                ..
+            } = &mut view.actions[index]
+        {
+            free -= size;
+            fields.parameters = Some(rad_api::ActionParameters::Plugin(parameters));
+        }
     }
 }
 

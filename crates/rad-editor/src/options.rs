@@ -89,7 +89,7 @@ impl OptionLists {
     }
 }
 
-fn parse_list(data: &Value, field: &str) -> Option<ChoiceList> {
+pub(crate) fn parse_list(data: &Value, field: &str) -> Option<ChoiceList> {
     let text = |v: &Value| {
         v.as_str()
             .filter(|s| !s.is_empty() && s.len() <= 256 && !s.chars().any(char::is_control))

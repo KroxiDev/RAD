@@ -110,6 +110,7 @@ impl App {
                 Ok(Reply::PluginCatalog(catalog)) => {
                     self.plugins.catalog = catalog;
                     self.plugins.catalog_loaded = true;
+                    self.plugins.details.opened();
                 }
                 Ok(Reply::Plugins { catalog, status }) => {
                     self.plugins.catalog_loaded = true;
@@ -129,7 +130,9 @@ impl App {
                     if previous_version.as_ref() != self.plugins.version_for_log() {
                         self.recent_log.dismiss_plugin();
                     }
+                    self.plugins.details.opened();
                     if selection_changed {
+                        self.plugins.details.retry();
                         self.plugins.dependencies.reset();
                     }
                 }
@@ -290,6 +293,7 @@ impl App {
                         _ => {}
                     }
                     self.plugins.reconnect();
+                    self.plugins.details.retry();
                     self.credentials.clear();
                     self.attempted = true;
                     self.connected = true;

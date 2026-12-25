@@ -35,6 +35,7 @@ impl PluginUi {
                 {
                     form.accept_answer(event.ticket, event.result);
                 }
+                self.learn_form_names();
                 Pulse::Answered
             }
             Polled::Failed { .. } | Polled::Closed { .. } => {
