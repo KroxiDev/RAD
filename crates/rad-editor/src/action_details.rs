@@ -13,6 +13,7 @@ use std::{
 };
 
 const FRESH: Duration = Duration::from_secs(30);
+const FRESH_EMPTY: Duration = Duration::from_secs(5);
 const MAX_LISTS: usize = 64;
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -69,6 +70,16 @@ struct Names {
     labels: BTreeMap<String, String>,
 }
 
+impl Names {
+    fn fresh(&self) -> Duration {
+        if self.labels.is_empty() {
+            FRESH_EMPTY
+        } else {
+            FRESH
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct ActionDetails {
     lists: BTreeMap<Question, Names>,
@@ -96,7 +107,7 @@ impl ActionDetails {
             let recent = self
                 .lists
                 .get(&question)
-                .is_some_and(|names| names.asked.elapsed() < FRESH);
+                .is_some_and(|names| names.asked.elapsed() < names.fresh());
             if !recent
                 && self.asking.as_ref() != Some(&question)
                 && !self.waiting.contains(&question)
@@ -162,6 +173,7 @@ impl ActionDetails {
         names.labels.extend(
             options
                 .iter()
+                .filter(|option| option.label != option.value)
                 .map(|option| (option.value.clone(), option.label.clone())),
         );
     }
