@@ -129,5 +129,6 @@ publica el identificador del estado observado mediante la capacidad negociada
 dos etiquetas traducibles e iconos PNG por visual, con fuentes originales SVG en
 `icons/`. Las imágenes propias y textos por estado se editan desde las pestañas de
 la tecla. Por defecto se muestra solo el icono; sin fuente disponible se usa el
-segundo estado con marca roja. Los iconos caben en el límite existente de 64 KiB
-del manifest. El texto anterior sigue como respaldo para un host sin la capacidad.
+segundo estado, apagado si tocar la tecla no haría nada. Los iconos caben en el
+límite existente de 64 KiB del manifest. El texto anterior sigue como respaldo para
+un host sin la capacidad.

@@ -14,6 +14,8 @@ use std::{
     thread,
 };
 
+const SOURCE_SETTLES_MS: u64 = 1_000;
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum Availability {
     Current,
@@ -38,6 +40,7 @@ pub(crate) struct VisualView {
     pub text: Option<String>,
     pub color: Option<[u8; 4]>,
     pub image: bool,
+    pub invalid_image: bool,
 }
 pub(crate) struct ResolvedVisual {
     pub view: VisualView,
@@ -71,6 +74,7 @@ struct Entry {
     credential_revision: Option<u64>,
     key: Option<Correlation>,
     raw: VisualState,
+    settles_at: Option<u64>,
     revision: u64,
     image_revision: u64,
     image_waiting: bool,
@@ -121,7 +125,10 @@ impl Visuals {
             _worker: worker,
         }
     }
-    pub fn poll(&mut self, actor: &Authority, host: &mut Host) -> bool {
+    pub fn next_deadline(&self) -> Option<u64> {
+        self.entries.values().filter_map(|e| e.settles_at).min()
+    }
+    pub fn poll(&mut self, actor: &mut Authority, host: &mut Host) -> bool {
         self.icons
             .retain(|id, _| actor.plugin_manifests().any(|(m, _, _)| &m.id == id));
         for (manifest, selection, _) in actor.plugin_manifests() {
@@ -196,6 +203,7 @@ impl Visuals {
             }
         }
         let mut changed = false;
+        let now = actor.input_clock_ms();
         self.entries.retain(|id, e| {
             let keep = desired.get(id).is_some_and(|(p, s, b, g, r, settings)| {
                 self.icons.get(p).map(|c| c.selection) == e.selection
@@ -231,6 +239,7 @@ impl Visuals {
                     credential_revision,
                     key: None,
                     raw: VisualState::Unavailable,
+                    settles_at: Some(now.saturating_add(SOURCE_SETTLES_MS)),
                     revision: self.next,
                     image_revision: 0,
                     image_waiting: false,
@@ -241,7 +250,7 @@ impl Visuals {
             );
             changed = true;
         }
-        for e in self.entries.values_mut() {
+        for (id, e) in &mut self.entries {
             if e.key.is_none() && e.generation.is_some() {
                 e.key = subscribe(
                     host,
@@ -251,6 +260,9 @@ impl Visuals {
                     e.credential_revision,
                     e.settings.as_deref(),
                 );
+                if e.key.is_some() && e.settles_at.is_some() {
+                    e.settles_at = Some(now.saturating_add(SOURCE_SETTLES_MS));
+                }
             }
             let raw = e
                 .key
@@ -277,6 +289,18 @@ impl Visuals {
                     }
                 }
                 e.raw = raw;
+                changed = true;
+            }
+            let unavailable = e.raw == VisualState::Unavailable;
+            if !unavailable || e.settles_at.is_some_and(|at| at <= now) {
+                e.settles_at = None;
+            }
+            if e.settles_at.is_none()
+                && actor.settle_source(*id, unavailable)
+                && let Some(revision) = self.next.checked_add(1)
+            {
+                self.next = revision;
+                e.revision = revision;
                 changed = true;
             }
         }
@@ -361,6 +385,7 @@ impl Visuals {
             text: c.and_then(|c| c.text.clone()),
             color: c.and_then(|c| c.color),
             image: self.image(id).is_some(),
+            invalid_image: e.invalid_image,
         }
     }
     fn selected_state(&self, id: ShortId) -> Option<&rad_plugin_contract::VisualStateDefinition> {
@@ -437,7 +462,11 @@ impl VisualView {
 impl ResolvedVisual {
     pub fn into_ipc(self) -> Value {
         let v = self.view;
-        json!({"state":v.state,"availability":v.availability.as_str(),"revision":v.revision.to_string(),"text":self.text,"source_text":v.text,"text_position":position_name(self.position),"text_size":self.size,"text_color":format!("#{:02X}{:02X}{:02X}",self.text_color[0],self.text_color[1],self.text_color[2]),"text_band":self.band,"color":v.color,"image":v.image})
+        let mut view = json!({"state":v.state,"availability":v.availability.as_str(),"revision":v.revision.to_string(),"text":self.text,"source_text":v.text,"text_position":position_name(self.position),"text_size":self.size,"text_color":format!("#{:02X}{:02X}{:02X}",self.text_color[0],self.text_color[1],self.text_color[2]),"text_band":self.band,"color":v.color,"image":v.image});
+        if v.invalid_image {
+            view["broken_image"] = json!(true);
+        }
+        view
     }
 }
 fn position_name(position: rad_core::configuration::TextPosition) -> &'static str {
@@ -574,7 +603,7 @@ mod two_state_tests {
             .register_plugin(manifest, "x86_64-unknown-linux-gnu")
             .unwrap();
         let mut visuals = Visuals::new(Arc::new(|| {}));
-        visuals.poll(&actor, &mut Host::default());
+        visuals.poll(&mut actor, &mut Host::default());
         let view = visuals.ipc_view(&actor, b.short());
         assert_eq!(view["state"], "unmuted");
         assert_eq!(view["text"], "");
@@ -669,7 +698,7 @@ mod text_style_tests {
             .register_plugin(manifest, "x86_64-unknown-linux-gnu")
             .unwrap();
         let mut visuals = Visuals::new(Arc::new(|| {}));
-        visuals.poll(&actor, &mut Host::default());
+        visuals.poll(&mut actor, &mut Host::default());
         (actor, visuals, b.short())
     }
     #[test]

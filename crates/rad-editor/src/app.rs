@@ -458,10 +458,10 @@ pub struct App {
     application_icons: application_icons::ApplicationIcons,
     expanded: std::collections::BTreeSet<actions::Category>,
     pictures: pictures::Pictures,
+    symbols: deck::UnavailableSymbols,
     ahead: ahead::Ahead,
     selected_at: Instant,
     selection: u64,
-    board_since: Instant,
     plugins: plugins::PluginUi,
     /// Owner of every call to systemd; absent where the editor must not touch the system.
     service_worker: Option<Worker<crate::service::Job, crate::service::Outcome>>,
@@ -597,10 +597,10 @@ impl App {
             application_icons: Default::default(),
             expanded: [actions::Category::Native].into(),
             pictures: Default::default(),
+            symbols: Default::default(),
             ahead: Default::default(),
             selected_at: Instant::now(),
             selection: 0,
-            board_since: Instant::now(),
             plugins: Default::default(),
             service_worker: None,
             service: Default::default(),
@@ -851,7 +851,7 @@ impl App {
         self.unknown_saves.clear();
     }
     /// Runs the selected key now, through the same admission as a physical press.
-    fn try_selected(&mut self) {
+    fn try_selected(&mut self, ctx: &egui::Context) {
         if self.unsaved() || self.editing_action() || self.key_form_open() || self.icon_library.open
         {
             self.warn(tr(self.es, "Finish editing before trying this key."));
@@ -868,8 +868,14 @@ impl App {
         }) {
             self.pending_paste = None;
         }
-        if let Some(request) = self.control.try_selected() {
-            self.send(request);
+        if let Some(request) = self.control.try_selected()
+            && self.command(Job::Request(request))
+            && let Some(id) = self.selected()
+            && let Some(view) = self.key_view(&id)
+            && self.usability(view) == rad_api::Usability::Unusable
+        {
+            self.symbols.show(id);
+            ctx.request_repaint();
         }
     }
     fn folder(&self) -> Option<String> {

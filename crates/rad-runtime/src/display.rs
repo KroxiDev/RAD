@@ -1,4 +1,4 @@
-use rad_authority::{ActionType, Authority, EntityView, Visible, VisualView};
+use rad_authority::{ActionType, Authority, EntityView, Usability, Visible, VisualView};
 use rad_core::configuration::{Origin, TextPosition};
 use rad_deck::{Desired, KeyVisual, NavigationIcon, TextPlacement};
 pub trait DeckPort {
@@ -44,11 +44,6 @@ pub(crate) fn project(
         let Some(view) = actor.appearance(Origin::Editor, binding.short()) else {
             return KeyVisual::default();
         };
-        let mut image = view
-            .appearance
-            .image
-            .as_deref()
-            .and_then(|key| pictures.get(key));
         let external = matches!(view.visual, VisualView::External(_));
         let plugin = if external {
             visuals.map(|v| {
@@ -58,35 +53,32 @@ pub(crate) fn project(
         } else {
             None
         };
-        if external {
-            let custom = plugin
-                .as_ref()
-                .and_then(|p| p.view.state.as_ref())
-                .and_then(|state| view.appearance.states.get(state))
-                .and_then(|face| face.image.as_deref())
-                .or_else(|| {
-                    plugin
-                        .as_ref()
-                        .filter(|p| p.view.state.is_none())
-                        .and(view.appearance.image.as_deref())
-                });
-            image = custom
-                .and_then(|key| pictures.get(key))
-                .or_else(|| visuals.and_then(|v| v.image(binding.short())));
-        }
-        let unavailable = plugin.as_ref().is_some_and(|v| {
-            v.view.availability == crate::plugin_visuals::Availability::Unavailable
-        }) || (external && plugin.is_none())
-            || (!external
-                && view
-                    .appearance
-                    .image
-                    .as_deref()
-                    .is_some_and(|key| pictures.failed(key)))
-            || button
-                .actions
-                .iter()
-                .any(|a| matches!(a,Visible::Visible(a) if !a.executor_installed));
+        let state = plugin.as_ref().and_then(|p| p.view.state.as_ref());
+        let (own_text, own_image) = match state {
+            Some(state) => view
+                .appearance
+                .states
+                .get(state)
+                .map_or(("", None), |face| {
+                    (face.text.as_str(), face.image.as_deref())
+                }),
+            None => (
+                view.appearance.text.as_str(),
+                view.appearance.image.as_deref(),
+            ),
+        };
+        let image = own_image.and_then(|key| pictures.get(key)).or_else(|| {
+            visuals
+                .filter(|_| external)
+                .and_then(|v| v.image(binding.short()))
+        });
+        let broken = match own_image {
+            Some(key) => pictures.failed(key),
+            None => plugin.as_ref().is_some_and(|v| v.view.invalid_image),
+        };
+        let nothing_to_show = broken && image.is_none();
+        let usability = actor.usability(&button);
+        let unavailable = usability == Usability::Unusable;
         let launcher = button
             .actions
             .iter()
@@ -134,6 +126,13 @@ pub(crate) fn project(
             .as_ref()
             .map(|v| v.text.as_str())
             .unwrap_or(native_text.text);
+        let text = if !nothing_to_show || !text.is_empty() {
+            text
+        } else if own_text.is_empty() {
+            &button.name
+        } else {
+            own_text
+        };
         let stale = plugin
             .as_ref()
             .is_some_and(|v| v.view.availability == crate::plugin_visuals::Availability::Stale);
@@ -161,6 +160,9 @@ pub(crate) fn project(
             .navigation_icon(navigation)
             .text_at(placement)
             .text_style(size, text_color, band)
+            .symbol(feedback[key].symbol_percent)
+            .attention(broken || usability == Usability::Partial)
+            .broken_image(nothing_to_show && !unavailable)
             .stale(stale)
             .background_color(color)
             .pressed(feedback[key].pressed)

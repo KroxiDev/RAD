@@ -631,6 +631,7 @@ fn unapplied_permissions_survive_other_edits_but_do_not_use_key_save() {
             entity: view.button.clone(),
             appearance: view.appearance.clone(),
             navigation: None,
+            usability: Default::default(),
         }],
     };
     app.ahead.follow(&board);
@@ -856,6 +857,7 @@ fn automation_browses_folders_without_navigating_or_retargeting_an_action() {
                     }}),
                     appearance: Value::Null,
                     navigation: None,
+                    usability: Default::default(),
                 }
             })
             .collect();

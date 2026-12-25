@@ -170,7 +170,11 @@ físico lo producen, una vez por ejecución. Hay como máximo 32 avisos y el que
 antes cede su lugar. `Busy` no es un fallo. Al soltar un mantener, los inicios que aún
 no se enviaron terminan con `job_canceled`, que conserva el resultado de la
 ejecución sin generar un aviso. Con el almacenamiento sin confirmar, la pulsación
-no se admite y también avisa. El reposo y la desconexión descartan ambos efectos.
+no se admite y también avisa. El símbolo de no disponible aparece al presionar un
+botón [no disponible](#tecla-no-disponible-o-parcial) y reemplaza al aviso de fallo.
+También pertenece a la identidad del botón, con el mismo límite de 32, y termina en
+cuanto el botón deja de estar no disponible. El reposo y la desconexión descartan
+los tres efectos.
 
 Fuentes: [feedback.rs](../crates/rad-authority/src/feedback.rs), `Input` en [input.rs](../crates/rad-core/src/input.rs), `Snapshot` y
 `Engine::admit` en [execution.rs](../crates/rad-core/src/execution.rs), y
@@ -215,7 +219,35 @@ Son tres distinciones que evitan inferir efectos a partir de lo mostrado:
   cliente relee; no repite automáticamente una acción.
   Contrato: [API de clientes](client-api.md#suscripción-sin-sondeo).
 
-Pruebas de referencia:
+### Tecla no disponible o parcial
+
+`Usability` resume qué haría una pulsación en este momento. Es presentación derivada:
+no se guarda y la admisión no la consulta.
+
+1. Si falta el ejecutor de alguna acción externa, el botón es `Unusable`, porque se
+   rechaza el plan entero.
+2. Si la fuente de su visual externo está disponible, es `Usable`.
+3. Con la fuente no disponible, un paso está afectado si pertenece al mismo plugin que
+   el visual. Las esperas no cuentan. Es `Unusable` si no hay pasos, si el primero de
+   un plan secuencial está afectado o si lo están todos los de uno paralelo. En los
+   demás casos es `Partial`.
+
+Una fuente deja de estar disponible cuando el plugin informa `Unavailable`, o cuando
+no hay suscripción, y ese valor se asienta. Authority conserva el último valor
+asentado de cada botón mientras no cambie su tipo de visual, también fuera de la
+carpeta activa. Una suscripción nueva lo reemplaza con su primera observación o tras
+1 s. Un botón sin valor anterior cuenta como disponible.
+Un dato vencido (`Stale`) o una imagen que no se pudo decodificar no apagan la tecla.
+
+**Escenario límite:** «abrir OBS, esperar, cambiar de escena» con OBS cerrado es
+`Partial`, porque el primer paso se ejecuta. El mismo plan sin el lanzador es
+`Unusable`. Con apariencia manual es `Usable`, ya que RAD no observa la fuente.
+
+Fuentes: [usability.rs](../crates/rad-authority/src/usability.rs),
+[plugin_visuals.rs](../crates/rad-runtime/src/plugin_visuals.rs) y
+[ADR 0032](adr/0032-teclas-no-disponibles-parciales-y-con-imagen-rota.md).
+
+Pruebas de referencia de la sección:
 `sleep_is_an_ordered_native_plan_step_and_does_not_stop_the_remaining_plan` y
 `physical_sleep_preserves_folder_and_brightness_and_consumes_the_whole_wake_press`
 en [runtime.rs](../crates/rad-authority/tests/runtime.rs);
@@ -238,6 +270,10 @@ imagen y texto, lo coloca abajo; sin imagen, lo centra. En la cara base se
 conserva la prioridad del texto del plugin sobre el propio y, cuando no hay texto
 ni imagen, el nombre como respaldo. Una cara de estado solo usa su texto propio,
 sin recurrir al nombre ni al texto del plugin.
+
+Si la imagen que debía mostrar la cara no se pudo cargar y no hay otra que la
+reemplace, el texto identifica la tecla: se usa el resuelto, el propio o el nombre,
+en ese orden y también con `hidden`.
 
 La posición explícita `hidden` oculta todo el texto sin borrar el contenido
 guardado. Tamaño y color afectan a cualquier texto resuelto. La barra solo se

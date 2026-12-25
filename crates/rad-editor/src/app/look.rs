@@ -194,34 +194,97 @@ pub(super) enum Icon {
 }
 
 fn symbol(painter: &egui::Painter, center: egui::Pos2, name: &'static str, tint: Color32) {
+    let side = if name == "rad" { 26. } else { 22. };
+    let rect = egui::Rect::from_center_size(center, egui::Vec2::splat(side));
+    bundled_image(painter, rect, name, tint, || {
+        if name == "rad" {
+            return egui::ColorImage::from_rgba_unmultiplied(
+                [52, 52],
+                &crate::app_icon::png_rgba(52),
+            );
+        }
+        let index = crate::icon_library::ENTRIES
+            .iter()
+            .position(|icon| icon.id == name)
+            .unwrap_or_else(|| panic!("unknown bundled icon {name}"));
+        let mask = crate::icon_library::Renderer::default()
+            .thumbnail(index)
+            .expect("valid bundled icon");
+        egui::ColorImage::from_rgba_unmultiplied(mask.size, &mask.rgba)
+    });
+}
+
+fn bundled_image(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    name: &'static str,
+    tint: Color32,
+    pixels: impl FnOnce() -> egui::ColorImage,
+) {
     let ctx = painter.ctx();
     let id = egui::Id::new(("rad-symbol", name));
     let texture = ctx
         .data(|d| d.get_temp::<egui::TextureHandle>(id))
         .unwrap_or_else(|| {
-            let pixels = if name == "rad" {
-                egui::ColorImage::from_rgba_unmultiplied([52, 52], &crate::app_icon::png_rgba(52))
-            } else {
-                let index = crate::icon_library::ENTRIES
-                    .iter()
-                    .position(|icon| icon.id == name)
-                    .unwrap_or_else(|| panic!("unknown bundled icon {name}"));
-                let mask = crate::icon_library::Renderer::default()
-                    .thumbnail(index)
-                    .expect("valid bundled icon");
-                egui::ColorImage::from_rgba_unmultiplied(mask.size, &mask.rgba)
-            };
-            let texture = ctx.load_texture(name, pixels, egui::TextureOptions::LINEAR);
+            let texture = ctx.load_texture(name, pixels(), egui::TextureOptions::LINEAR);
             ctx.data_mut(|d| d.insert_temp(id, texture.clone()));
             texture
         });
-    let side = if name == "rad" { 26. } else { 22. };
     painter.image(
         texture.id(),
-        egui::Rect::from_center_size(center, egui::Vec2::splat(side)),
+        rect,
         egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
         tint,
     );
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum KeyMark {
+    Unplugged,
+    BrokenImage,
+    Warning,
+}
+
+const UNPLUGGED: &str = concat!(
+    r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="-27 -27 54 54">
+<circle r="27" fill="#d63031"/>
+<svg x="-19" y="-19" width="38" height="38" viewBox="0 0 256 256" color="#fff" stroke="#fff" stroke-width="7" stroke-linecap="round">"##,
+    include_str!("../../assets/phosphor/regular/plug.svg"),
+    r##"<path d="M44 44 212 212" stroke="#d63031" stroke-width="58"/>
+<path d="M44 44 212 212" stroke-width="24"/>
+</svg></svg>"##
+);
+const BROKEN_IMAGE: &str = concat!(
+    r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" color="#969cb0" stroke-linecap="round">
+<mask id="gap" maskUnits="userSpaceOnUse" x="0" y="0" width="256" height="256">
+<rect width="256" height="256" fill="#fff"/><path d="M40 28 216 228" stroke="#000" stroke-width="52"/>
+</mask>
+<g mask="url(#gap)">"##,
+    include_str!("../../assets/phosphor/regular/image.svg"),
+    r##"</g><path d="M40 28 216 228" stroke="#969cb0" stroke-width="18"/></svg>"##
+);
+const WARNING: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="64 0 32 32" stroke-linejoin="round">
+<path d="M80 6.36 90.56 24.29 69.44 24.29Z" stroke="#000" stroke-width="8.88"/>
+<path d="M80 6.36 90.56 24.29 69.44 24.29Z" fill="#ffbe2d" stroke="#ffbe2d" stroke-width="2.88"/>
+<rect x="78.8" y="11.2" width="2.4" height="6.97" rx="1.2" fill="#1a1300"/>
+<circle cx="80" cy="21.34" r="1.44" fill="#1a1300"/></svg>"##;
+
+pub(super) fn paint_mark(painter: &egui::Painter, rect: egui::Rect, mark: KeyMark) {
+    let (name, svg, side) = match mark {
+        KeyMark::Unplugged => ("key-unplugged", UNPLUGGED, 128),
+        KeyMark::BrokenImage => ("key-broken-image", BROKEN_IMAGE, 128),
+        KeyMark::Warning => ("key-warning", WARNING, 64),
+    };
+    bundled_image(painter, rect, name, Color32::WHITE, || {
+        let pixels = crate::icon_library::draw(svg, side, 1.).expect("valid bundled mark");
+        egui::ColorImage::new(
+            [side as usize; 2],
+            pixels
+                .into_iter()
+                .map(|[r, g, b, a]| Color32::from_rgba_premultiplied(r, g, b, a))
+                .collect(),
+        )
+    });
 }
 
 pub(super) fn paint_icon(painter: &egui::Painter, center: egui::Pos2, icon: Icon, color: Color32) {

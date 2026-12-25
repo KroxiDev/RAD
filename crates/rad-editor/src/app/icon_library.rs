@@ -1049,6 +1049,7 @@ mod tests {
                     entity: view.button.clone(),
                     appearance: view.appearance.clone(),
                     navigation: None,
+                    usability: Default::default(),
                 }],
             }
         };

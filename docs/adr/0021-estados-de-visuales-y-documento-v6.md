@@ -5,6 +5,8 @@
 La posición compartida y el documento v6 descritos aquí evolucionan a estilo
 independiente por cara y documento v7 en
 [ADR 0022](0022-estilo-del-texto-y-documento-v7.md), que define su migración.
+[ADR 0032](0032-teclas-no-disponibles-parciales-y-con-imagen-rota.md) reemplaza la
+marca roja de una fuente no disponible.
 
 Una acción con estado debe mostrar la fuente observada sin configurar otro visual.
 El estado no cuenta pulsaciones: el plugin conserva la autoridad sobre la fuente;
