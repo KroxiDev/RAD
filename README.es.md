@@ -16,7 +16,9 @@ y combina acciones. El deck sigue funcionando al cerrar el editor.
 
 ## Funciones
 
-- Distribución de 32 teclas con carpetas, arrastrar y soltar, y deshacer/rehacer.
+- Una rejilla de 32 teclas con carpetas, deshacer/rehacer y arrastrar y soltar, también
+  dentro de carpetas.
+- Teclas que reaccionan al pulsarlas y muestran un borde rojo si su acción falla.
 - Hasta 20 acciones por tecla, en secuencia o en paralelo.
 - Aplicaciones del catálogo del escritorio, abiertas con una tecla.
 - Texto propio, imágenes PNG/JPEG y una biblioteca de iconos integrada.
@@ -34,7 +36,9 @@ Las capturas usan una configuración demo.
 ## Instalar
 
 RAD se distribuye como el paquete Arch `rust-action-deck`, construido para
-**Omarchy 4.0.6 x86-64**. Descarga `rust-action-deck-<version>-<pkgrel>-x86_64.pkg.tar.zst` de la
+**Omarchy x86-64**. Mantén el sistema actualizado: pacman rechaza el paquete si tu
+glibc es más antigua de lo que necesita. Descarga
+`rust-action-deck-<version>-<pkgrel>-x86_64.pkg.tar.zst` de la
 [última release](https://github.com/KroxiDev/RAD/releases/latest) e instálalo:
 
 ```bash
