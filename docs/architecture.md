@@ -266,3 +266,4 @@ Estas piezas parecen simplificables y no lo son:
 | [0028](adr/0028-archivos-privados-compartidos.md) | Publicación y lectura compartidas de archivos privados pequeños |
 | [0029](adr/0029-construccion-en-omarchy-4-6-1.md) | Construcción en Omarchy 4.6.1 con la misma identidad de actualización |
 | [0030](adr/0030-teclas-de-navegacion-reconocibles.md) | Iconos nativos de carpeta y de volver, con el nombre debajo |
+| [0031](adr/0031-construccion-en-omarchy-sin-lista-de-versiones.md) | Construcción en cualquier Omarchy desde 4.0.6 |
