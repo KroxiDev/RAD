@@ -226,6 +226,21 @@ el estado del dispositivo y el acceso a Ajustes o la vuelta a las teclas.
   cada ejecución cambia el brillo vigente en diez puntos porcentuales, con
   saturación en 10% y 100%. El valor se guarda y se refleja en Ajustes; no hay
   cantidad ni paso configurables, y alcanzar un límite no genera otra escritura.
+- **Respuesta de la tecla física.** Mientras se presiona una tecla del Stream Deck,
+  su cara se ve algo más pequeña y oscura. Al soltar vuelve a su aspecto normal,
+  y un toque breve se muestra durante al menos 0,12 s. Las posiciones vacías no
+  cambian. Las teclas de carpeta y de volver responden con la navegación y la
+  presión que despierta el deck solo lo despierta. Si la tecla deja de ocupar
+  esa posición mientras se presiona, el efecto no pasa a la que la reemplaza.
+- **Aviso de fallo en la tecla física.** Si falla o vence una acción iniciada desde
+  el deck, o RAD no puede admitirla, la tecla muestra un borde rojo durante 2 s.
+  Otra pulsación de la misma tecla lo quita antes. El éxito no muestra nada.
+  Tampoco avisan «Probar», la automatización, pulsar una tecla cuya acción sigue
+  en curso ni soltar un «mantener» antes de que termine el plan. El aviso
+  acompaña a la tecla si se mueve y no aparece sobre otra al cambiar de carpeta.
+  En reposo no se muestra ni despierta el deck. «Abrir aplicación» solo detecta
+  un fallo al lanzarla. La X roja sigue indicando que algo no está disponible y
+  la marca ámbar, que el último dato puede estar desactualizado.
 - **Opciones de los plugins.** Cada opción se muestra con su nombre, nunca con
   su valor interno. Una opción obligatoria empieza en la primera, que el plugin
   pone como recomendada; en OBS y Audio es «Alternar». Una opción fija opcional

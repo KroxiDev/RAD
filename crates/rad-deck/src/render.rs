@@ -2,6 +2,8 @@ use crate::{DeckError, KeyVisual, TextPlacement};
 
 const SIDE: u32 = 96;
 const PICTURE: u32 = 62;
+const PRESSED_SIDE: u32 = 84;
+const FAILURE_BORDER: u32 = 4;
 
 pub fn rgb(key: &KeyVisual) -> Result<image::RgbImage, DeckError> {
     let rgba = key.background.unwrap_or([0, 0, 0, 255]);
@@ -120,8 +122,33 @@ pub fn rgb(key: &KeyVisual) -> Result<image::RgbImage, DeckError> {
             }
         }
     }
+    if key.pressed {
+        canvas = pressed(&canvas);
+    }
+    if key.failed {
+        for (x, y, p) in canvas.enumerate_pixels_mut() {
+            if x.min(y).min(SIDE - 1 - x).min(SIDE - 1 - y) < FAILURE_BORDER {
+                *p = image::Rgb([255, 45, 45]);
+            }
+        }
+    }
     image::imageops::rotate180_in_place(&mut canvas);
     Ok(canvas)
+}
+fn pressed(face: &image::RgbImage) -> image::RgbImage {
+    let mut small = image::imageops::resize(
+        face,
+        PRESSED_SIDE,
+        PRESSED_SIDE,
+        image::imageops::FilterType::Triangle,
+    );
+    for p in small.pixels_mut() {
+        p.0 = p.0.map(|c| (u16::from(c) * 13 / 20) as u8);
+    }
+    let mut canvas = image::RgbImage::new(SIDE, SIDE);
+    let margin = i64::from((SIDE - PRESSED_SIDE) / 2);
+    image::imageops::replace(&mut canvas, &small, margin, margin);
+    canvas
 }
 fn text(canvas: &mut image::RgbImage, key: &KeyVisual, over_picture: bool) {
     use epaint::{
