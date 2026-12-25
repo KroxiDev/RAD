@@ -84,6 +84,7 @@ impl<P: Port> Session<P> {
 pub struct KeyView {
     pub entity: Value,
     pub appearance: Value,
+    pub navigation: Option<rad_api::KeyNavigation>,
 }
 /// Client projection of the only currently supported model, never domain state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -225,6 +226,7 @@ impl<P: Port> Session<P> {
                         entity: serde_json::to_value(key.entity).map_err(|_| Error::protocol())?,
                         appearance: serde_json::to_value(key.appearance)
                             .map_err(|_| Error::protocol())?,
+                        navigation: key.navigation,
                     })
                 })
                 .collect::<Result<_, Error>>()?,

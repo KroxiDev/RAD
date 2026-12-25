@@ -1,5 +1,5 @@
 use rad_client::connection::{Client, Endpoint};
-use rad_deck::{DeckError, Desired, Event, KeyVisual, TextPlacement};
+use rad_deck::{DeckError, Desired, Event, KeyVisual, NavigationIcon, TextPlacement};
 use rad_runtime::{display::DeckPort, server::Server};
 use serde_json::json;
 use std::{
@@ -76,7 +76,9 @@ fn physical_reports_navigate_and_reconnect_repaints_without_replaying() {
     }
     client.join().unwrap();
     let mut keys = std::array::from_fn(|_| KeyVisual::default());
-    keys[2] = KeyVisual::new("Tools", None, false, false).text_at(TextPlacement::Middle);
+    keys[2] = KeyVisual::new("Tools", None, false, false)
+        .text_at(TextPlacement::BelowPicture)
+        .navigation_icon(Some(NavigationIcon::Folder));
     server.turn().unwrap();
     assert_eq!(
         state.lock().unwrap().desired,
@@ -91,7 +93,8 @@ fn physical_reports_navigate_and_reconnect_repaints_without_replaying() {
     ]);
     server.turn().unwrap();
     let mut inside = std::array::from_fn(|_| KeyVisual::default());
-    inside[0] = KeyVisual::new("Return", None, false, false).text_at(TextPlacement::Middle);
+    inside[0] =
+        KeyVisual::new("", None, false, false).navigation_icon(Some(NavigationIcon::Return));
     assert_eq!(
         state.lock().unwrap().desired,
         Some(Desired::new(inside.clone(), 100, false).unwrap())

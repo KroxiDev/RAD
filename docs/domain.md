@@ -36,6 +36,13 @@ relación de esa carpeta con su padre; moverlo dentro de su propia descendencia
 crearía un ciclo y se rechaza. Intercambiar posiciones ocupadas no autoriza a
 desplazar el retorno a otra carpeta.
 
+Mover un botón dentro de otra carpeta (`Edit::MoveIntoFolder`) no indica posición:
+el dominio elige el primer hueco libre al aplicar la edición y nunca intercambia.
+Conserva las identidades y, si es una entrada, su subárbol. Sin huecos se rechaza
+con `FolderFull`. El retorno y los ciclos se rechazan igual que en `MoveButton`.
+Si el botón ya está en esa carpeta, no hay cambio. Solo el editor puede pedirlo,
+como cualquier movimiento entre carpetas.
+
 Duplicar con reemplazo captura primero el botón fuente y después retira al
 ocupante, incluida su carpeta y descendencia si es una entrada. Así se puede
 pegar una tecla sobre la carpeta que la contiene. La copia recibe identidades
@@ -227,7 +234,15 @@ guardado. Tamaño y color afectan a cualquier texto resuelto. La barra solo se
 dibuja cuando el texto está sobre una imagen; apagarla no añade contorno ni sombra.
 Una cara nueva usa el estilo predeterminado, independiente de las demás.
 
-Fuentes: `TextStyle::resolve` en
+Los botones de entrada y de retorno sin imagen ni visual externo muestran un icono
+nativo y resuelven su texto con `resolve_navigation`: usan el texto propio o,
+si falta, el nombre, y en automático lo colocan debajo del icono. El nombre con el
+que se crea el retorno (`RETURN_NAME`) identifica una tecla sin personalizar:
+solo se muestra si se eligió una posición visible. Un nombre distinto siempre
+cuenta como elección del usuario. La regla se calcula al mostrar la tecla y no
+cambia el documento guardado.
+
+Fuentes: `TextStyle::resolve` y `TextStyle::resolve_navigation` en
 [el dominio](../crates/rad-core/src/configuration/text_style.rs), su
 [espejo de contrato](../crates/rad-api/src/text_style.rs), y
 [ADR 0022](adr/0022-estilo-del-texto-y-documento-v7.md).

@@ -658,7 +658,7 @@ fn configuration_error(e: &rad_core::configuration::ConfigurationError) -> &'sta
         E::NotFound => "not_found",
         E::Occupied => "busy",
         E::NotAllowed | E::ProtectedNavigation | E::ConfirmationRequired => "operation_not_allowed",
-        E::ResourceExhausted => "resource_exhausted",
+        E::ResourceExhausted | E::FolderFull => "resource_exhausted",
         E::Identity(I::ShortIdExhausted | I::SerialExhausted) => "resource_exhausted",
         E::Identity(I::ShortIdCollision | I::IdentityCollision | I::ConflictingRetirement) => {
             "identity_collision"
@@ -678,6 +678,10 @@ fn rejection_details(effect: &Effect) -> Value {
             reason: Rejection::Configuration(E::ResourceExhausted),
             ..
         } => "entity_limit",
+        Effect::Rejected {
+            reason: Rejection::Configuration(E::FolderFull),
+            ..
+        } => "folder_full",
         Effect::Rejected {
             reason: Rejection::Configuration(E::Identity(I::ShortIdExhausted | I::SerialExhausted)),
             ..

@@ -22,6 +22,11 @@ pub enum TextPlacement {
     AbovePicture,
     BelowPicture,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NavigationIcon {
+    Folder,
+    Return,
+}
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KeyVisual {
     text: String,
@@ -36,6 +41,7 @@ pub struct KeyVisual {
     generic_launcher: bool,
     sleep_icon: bool,
     brightness_icon: bool,
+    navigation_icon: Option<NavigationIcon>,
 }
 impl Default for KeyVisual {
     fn default() -> Self {
@@ -62,6 +68,7 @@ impl KeyVisual {
             generic_launcher,
             sleep_icon: false,
             brightness_icon: false,
+            navigation_icon: None,
         }
     }
     /// Native fallback only: a custom image always takes precedence.
@@ -72,6 +79,10 @@ impl KeyVisual {
     /// Native fallback only: a custom image always takes precedence.
     pub fn brightness_icon(mut self, brightness: bool) -> Self {
         self.brightness_icon = brightness;
+        self
+    }
+    pub fn navigation_icon(mut self, icon: Option<NavigationIcon>) -> Self {
+        self.navigation_icon = icon;
         self
     }
     /// Last known content is not live. Presentation only; never an execution gate.

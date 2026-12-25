@@ -11,6 +11,7 @@ use crate::{
     plugins::CatalogEntry,
 };
 use eframe::egui;
+use rad_api::NativeIcon;
 use std::path::PathBuf;
 
 fn style_choice<T: Copy + Eq>(
@@ -155,7 +156,13 @@ impl App {
                             .color(look.sub),
                     );
                 }
-                let placeholder = if self.draft.state.is_none() && !self.draft_has_image() {
+                let named = match self.draft_native_icon() {
+                    Some(NativeIcon::Folder | NativeIcon::Return) => {
+                        !self.draft_resolved_text().text.is_empty()
+                    }
+                    _ => !self.draft_has_image(),
+                };
+                let placeholder = if self.draft.state.is_none() && named {
                     self.draft.name.as_str()
                 } else {
                     tr(self.es, "No text")
@@ -329,21 +336,7 @@ impl App {
                     .and_then(|face| face.texture.as_ref())
                     .map(|texture| (texture, 1.))
             });
-        let native = self
-            .inspection
-            .as_ref()
-            .filter(|view| view.appearance["visual_type"].is_null())
-            .and_then(|view| {
-                native_icon(&view.appearance).or_else(|| {
-                    view.actions
-                        .iter()
-                        .find_map(|a| match a["fields"]["type"].as_str() {
-                            Some("sleep") => Some(rad_api::NativeIcon::Sleep),
-                            Some("brightness") => Some(rad_api::NativeIcon::Brightness),
-                            _ => None,
-                        })
-                })
-            });
+        let native = self.draft_native_icon();
         let mut preview_look = Look::new(&self.palette);
         if let Some(c) = face.and_then(|face| face.color) {
             preview_look.key = egui::Color32::from_rgb(
@@ -364,6 +357,26 @@ impl App {
         if let Some(face) = face {
             self.paint_plugin_status(ui, look, preview, &face.state);
         }
+    }
+    fn draft_native_icon(&self) -> Option<NativeIcon> {
+        if !self.draft.image.is_empty() || self.icon_library.preview(&self.draft.id).is_some() {
+            return None;
+        }
+        let view = self
+            .inspection
+            .as_ref()
+            .filter(|view| view.appearance["visual_type"].is_null())?;
+        native_icon(&view.appearance).or_else(|| {
+            view.actions
+                .iter()
+                .find_map(|a| match a["fields"]["type"].as_str() {
+                    Some("sleep") => Some(NativeIcon::Sleep),
+                    Some("brightness") => Some(NativeIcon::Brightness),
+                    Some("enter_folder") => Some(NativeIcon::Folder),
+                    Some("return") => Some(NativeIcon::Return),
+                    _ => None,
+                })
+        })
     }
     fn draft_has_image(&self) -> bool {
         if !self.draft.image.is_empty() || self.icon_library.preview(&self.draft.id).is_some() {
@@ -387,13 +400,7 @@ impl App {
                 .visuals
                 .get(&self.draft.id)
                 .is_some_and(|face| face.texture.is_some())
-                || self.inspection.as_ref().is_some_and(|view| {
-                    native_icon(&view.appearance).is_some()
-                        || (view.appearance["visual_type"].is_null()
-                            && view.actions.iter().any(|a| {
-                                matches!(a["fields"]["type"].as_str(), Some("sleep" | "brightness"))
-                            }))
-                })
+                || self.draft_native_icon().is_some()
         }
     }
     pub(super) fn draft_resolved_text(&self) -> rad_api::ResolvedText<'_> {
@@ -404,6 +411,16 @@ impl App {
             .then(|| self.plugins.visuals.get(&self.draft.id))
             .flatten()
             .and_then(|face| face.source_text.as_deref());
+        if plugin.is_none()
+            && self.draft.state.is_none()
+            && let Some(icon @ (NativeIcon::Folder | NativeIcon::Return)) = self.draft_native_icon()
+        {
+            return self.draft.style.resolve_navigation(
+                &self.draft.text,
+                &self.draft.name,
+                icon == NativeIcon::Return,
+            );
+        }
         self.draft.style.resolve(
             &self.draft.text,
             self.draft_has_image(),

@@ -176,6 +176,7 @@ enum Change {
     Parameters(ShortId, ActionParameters),
     Order(ShortId, Vec<usize>),
     Move(ShortId, usize),
+    MoveInto(ShortId, ShortId),
 }
 fn convert_change(change: &rad_api::Change) -> Checked<Change> {
     use rad_api::{Change as C, FieldEdit as F};
@@ -194,6 +195,14 @@ fn convert_change(change: &rad_api::Change) -> Checked<Change> {
         }
         C::Order { id, indices } => Change::Order(parse_id(id)?, indices.clone()),
         C::Move { id, position: pos } => Change::Move(parse_id(id)?, position(*pos)?),
+        C::MoveInto { id, folder_id } => {
+            let id = parse_id(id)?;
+            let folder = parse_id(folder_id)?;
+            if id.kind() != EntityKind::Button || folder.kind() != EntityKind::Folder {
+                return Err("invalid_request");
+            }
+            Change::MoveInto(id, folder)
+        }
         C::Set { id, edit } => {
             let target = parse_id(id)?;
             let max = if matches!(edit, F::Appearance(_)) {
@@ -381,6 +390,10 @@ impl Change {
                     position,
                 }
             }
+            Self::MoveInto(id, folder) => Edit::MoveIntoFolder {
+                button: button(cfg, id)?.binding.identity(),
+                folder: resolve(cfg, folder)?,
+            },
         };
         Ok(vec![e])
     }

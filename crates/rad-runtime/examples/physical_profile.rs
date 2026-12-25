@@ -1,7 +1,7 @@
 //! Explicitly opted-in XL instrument. --dry-run NEVER opens hardware.
 //! Report dequeue -> expected Desired publication is NOT HID/contact/pixel latency.
 use rad_client::connection::{Client, Endpoint};
-use rad_deck::{Deck, DeckError, Desired, Event, KeyVisual, TextPlacement};
+use rad_deck::{Deck, DeckError, Desired, Event, KeyVisual, NavigationIcon, TextPlacement};
 use rad_runtime::{display::DeckPort, lifecycle::ShutdownSignals, server::Server};
 use serde_json::{Value, json};
 use std::{
@@ -77,6 +77,11 @@ impl Expected {
                 let mut keys = std::array::from_fn(|_| KeyVisual::default());
                 keys[0] =
                     KeyVisual::new(if child { "VOLVER" } else { "ENTRAR" }, None, false, false)
+                        .navigation_icon(Some(if child {
+                            NavigationIcon::Return
+                        } else {
+                            NavigationIcon::Folder
+                        }))
                         .text_at(TextPlacement::Middle);
                 keys[2] = KeyVisual::new("", None, false, false)
                     .sleep_icon(true)

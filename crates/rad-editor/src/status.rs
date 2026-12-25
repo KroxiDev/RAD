@@ -83,6 +83,7 @@ pub fn describe_failure(
         Some("entity_limit") => {
             "No more buttons can be created: maximum reached — remove unused items"
         }
+        Some("folder_full") => "No free positions in this folder.",
         Some("identity_counter_exhausted") => {
             "No new identities are available — export a backup and contact support"
         }
