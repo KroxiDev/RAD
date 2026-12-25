@@ -396,7 +396,7 @@ impl Server {
         let (Some(native), Some(visuals)) = (&mut self.native, &mut self.plugin_visuals) else {
             return false;
         };
-        let changed = visuals.poll(&self.actor, native.plugin_host_mut());
+        let changed = visuals.poll(&mut self.actor, native.plugin_host_mut());
         self.display_dirty |= changed;
         changed
     }
@@ -527,7 +527,17 @@ impl Server {
                 Ok(status)
             }
             External::PluginVisual { id } => Ok(self.plugin_visuals.as_ref()
-                .map(|visuals| visuals.ipc_view(&self.actor, id))
+                .map(|visuals| {
+                    let mut view = visuals.ipc_view(&self.actor, id);
+                    if context.origin == Origin::Editor
+                        && let Some(rad_authority::EntityView::Button(button)) = self.actor.get(context.origin, id)
+                        && let usability = rad_protocol::usability(&self.actor, &button)
+                        && !usability.is_usable()
+                    {
+                        view["usability"] = json!(usability);
+                    }
+                    view
+                })
                 .unwrap_or(json!({"availability":"unavailable","revision":"0","text":null,"text_position":"bottom","text_size":13,"text_color":"#FFFFFF","text_band":true,"color":null,"image":false}))),
             External::PluginVisualRead { id, revision, offset } => self.plugin_visuals.as_ref()
                 .ok_or("executor_unavailable")?.read(id, revision, offset),
@@ -777,6 +787,12 @@ impl Server {
             .chain(transfer_deadline)
             .chain(self.waiting_options.iter().map(|w| w.deadline))
             .chain(self.native.as_ref().and_then(|n| n.next_plugin_poll()))
+            .chain(
+                self.plugin_visuals
+                    .as_ref()
+                    .filter(|_| !self.shutting_down)
+                    .and_then(|visuals| visuals.next_deadline()),
+            )
             .min()
             .map_or(maximum, |time| {
                 maximum.min(Duration::from_millis(time.saturating_sub(now)))

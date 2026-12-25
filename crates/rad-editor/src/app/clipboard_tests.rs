@@ -70,6 +70,7 @@ fn app() -> App {
             entity: json!({"id":"b2","view_revision":"1","fields":{"name":"Original"}}),
             appearance: json!({"text":"Original"}),
             navigation: None,
+            usability: Default::default(),
         }],
     });
     select(&mut app, 1, "b2", vec![]);

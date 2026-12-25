@@ -85,6 +85,7 @@ pub struct KeyView {
     pub entity: Value,
     pub appearance: Value,
     pub navigation: Option<rad_api::KeyNavigation>,
+    pub usability: rad_api::Usability,
 }
 /// Client projection of the only currently supported model, never domain state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -227,6 +228,7 @@ impl<P: Port> Session<P> {
                         appearance: serde_json::to_value(key.appearance)
                             .map_err(|_| Error::protocol())?,
                         navigation: key.navigation,
+                        usability: key.usability,
                     })
                 })
                 .collect::<Result<_, Error>>()?,
@@ -300,11 +302,23 @@ impl<P: Port> Session<P> {
         id: &str,
         revision: &str,
         reference: Option<&str>,
-    ) -> Result<Vec<u8>, Error> {
+    ) -> Result<Option<Vec<u8>>, Error> {
         same_entity_revision(
             &self.request(Request::Get { id: id.into() })?.data,
             revision,
         )?;
+        let bytes = match self.media_bytes(id, reference) {
+            Ok(bytes) => Some(bytes),
+            Err(error) if matches!(error.code.as_str(), "not_found" | "invalid_request") => None,
+            Err(error) => return Err(error),
+        };
+        same_entity_revision(
+            &self.request(Request::Get { id: id.into() })?.data,
+            revision,
+        )?;
+        Ok(bytes)
+    }
+    fn media_bytes(&mut self, id: &str, reference: Option<&str>) -> Result<Vec<u8>, Error> {
         let mut bytes = Vec::new();
         loop {
             let data = self
@@ -324,14 +338,9 @@ impl<P: Port> Session<P> {
             }
             bytes.extend(chunk);
             if eof {
-                break;
+                return Ok(bytes);
             }
         }
-        same_entity_revision(
-            &self.request(Request::Get { id: id.into() })?.data,
-            revision,
-        )?;
-        Ok(bytes)
     }
 }
 
