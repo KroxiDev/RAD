@@ -1,11 +1,9 @@
 # Experiencia de usuario
 
-Norma de cómo se comporta y cómo habla el editor. El estilo visual (simple, oscuro
-y profesional, cercano a Elgato sin clonar su identidad) está en
-[AGENTS.md](../AGENTS.md); la arquitectura que lo sostiene, en
-[architecture.md](architecture.md). Es una norma de diseño para quienes mantienen
-la interfaz, no un manual de usuario ni una afirmación de que todo esté terminado.
-Los pendientes y su aplazamiento están en el [roadmap](roadmap.md#ux-pendiente).
+Esta norma define el aspecto, el comportamiento y los textos del editor.
+El estilo visual debe ser simple, oscuro y profesional, cercano a Elgato sin
+clonar su identidad. La [arquitectura](architecture.md) define las responsabilidades
+del editor y el [roadmap](roadmap.md#ux-pendiente) recoge los cambios pendientes.
 
 ## Principio
 
@@ -228,12 +226,40 @@ el estado del dispositivo y el acceso a Ajustes o la vuelta a las teclas.
   cada ejecución cambia el brillo vigente en diez puntos porcentuales, con
   saturación en 10% y 100%. El valor se guarda y se refleja en Ajustes; no hay
   cantidad ni paso configurables, y alcanzar un límite no genera otra escritura.
+- **Respuesta de la tecla física.** Mientras se presiona una tecla del Stream Deck,
+  su cara se ve algo más pequeña y oscura. Al soltar vuelve a su aspecto normal,
+  y un toque breve se muestra durante al menos 0,12 s. Las posiciones vacías no
+  cambian. Las teclas de carpeta y de volver responden con la navegación y la
+  presión que despierta el deck solo lo despierta. Si la tecla deja de ocupar
+  esa posición mientras se presiona, el efecto no pasa a la que la reemplaza.
+- **Aviso de fallo en la tecla física.** Si falla o vence una acción iniciada desde
+  el deck, o RAD no puede admitirla, la tecla muestra un borde rojo durante 2 s.
+  Otra pulsación de la misma tecla lo quita antes. El éxito no muestra nada.
+  Tampoco avisan «Probar», la automatización, pulsar una tecla cuya acción sigue
+  en curso ni soltar un «mantener» antes de que termine el plan. El aviso
+  acompaña a la tecla si se mueve y no aparece sobre otra al cambiar de carpeta.
+  En reposo no se muestra ni despierta el deck. «Abrir aplicación» solo detecta
+  un fallo al lanzarla. La X roja sigue indicando que algo no está disponible y
+  la marca ámbar, que el último dato puede estar desactualizado.
 - **Opciones de los plugins.** Cada opción se muestra con su nombre, nunca con
   su valor interno. Una opción obligatoria empieza en la primera, que el plugin
   pone como recomendada; en OBS y Audio es «Alternar». Una opción fija opcional
   se elige directamente en el menú, sin casilla «Fijar». Si falta el valor,
   el menú muestra la primera opción. El plugin debe usarla como predeterminada
   para que la selección visible coincida con su comportamiento.
+- **Detalle de las acciones de plugins.** En la lista de acciones de la tecla, la
+  segunda línea dice qué hace cada una: «Alternar» o «Micrófono USB · Alternar».
+  Reúne las opciones elegidas en el orden del formulario, separadas por « · », y se
+  recorta si no cabe, sin cambiar el tamaño de la fila. Una opción fija opcional sin
+  valor muestra la primera, igual que el formulario. Se omite todo dato sin nombre
+  legible: nunca aparece el valor interno, tampoco si el plugin lo repite como
+  etiqueta por no conocer otro nombre. Tampoco aparecen textos libres, números ni
+  casillas: fuera del formulario les falta contexto, y un texto podría ser privado.
+  La fila aparece al instante. Los nombres que da el plugin, como una escena o un
+  dispositivo, llegan después en segundo plano, sin aviso de carga ni de error, y se
+  conserva el último conocido durante la sesión. Se piden al abrir la tecla, al
+  cambiar lo guardado o al quedar listo el plugin, como máximo una vez cada 30
+  segundos por lista, o cada 5 si no llegó ningún nombre.
 - **Gestos.** El editor ofrece pulsar, mantener o pulsación larga solo si la acción
   los admite.
 - **Pantallas.** Ajustes y los formularios ocupan la ventana o el panel de la tecla,
@@ -290,7 +316,30 @@ el estado del dispositivo y el acceso a Ajustes o la vuelta a las teclas.
   mismo punto; la original queda atenuada hasta soltar. Las acciones y la carpeta
   de la paleta se arrastran con su nombre. Si la tecla seleccionada cambia de
   posición en el tablero, sigue seleccionada. Si desaparece, queda seleccionada
-  la posición, que puede recibir otra tecla.
+  la posición, que puede recibir otra tecla. Soltarla sobre una tecla normal
+  intercambia ambas y soltarla en un hueco la deja ahí.
+- **Mover una tecla a otra carpeta.** Al arrastrar una tecla sobre una carpeta,
+  esta se resalta con «Mover a» y su nombre. Sobre la tecla de volver, el resalte
+  dice «Mover a la carpeta superior». La tecla arrastrada se vuelve más
+  transparente para que se vea el destino. Al soltar, entra en el primer hueco
+  libre y el tablero no cambia de carpeta. Conserva sus acciones, permisos
+  y apariencia. Una carpeta arrastrada entra con todo su contenido.
+  La tecla de volver no sale de su carpeta: soltarla sobre otra tecla,
+  aunque sea una carpeta, las intercambia. Si no quedan huecos, el editor avisa
+  «No hay posiciones libres en esta carpeta» y nada cambia. Ctrl+Z deshace
+  cada movimiento en un paso.
+  Si la tecla arrastrada está seleccionada y tiene cambios sin guardar, no se
+  mueve: el editor ofrece «Seguir editando» o «Descartar», como al salir de ella.
+  Desde el envío hasta la siguiente lectura del tablero, su inspector queda en
+  modo de solo lectura.
+- **Carpetas y tecla de volver.** Sin imagen propia, una carpeta muestra un icono
+  de carpeta con su nombre debajo y la tecla de volver muestra una flecha.
+  La imagen, el texto, el estilo y los indicadores elegidos por el usuario tienen
+  prioridad. RAD crea la tecla de volver con el nombre «Return», que no se muestra.
+  Si se cambia ese nombre, se escribe un texto o se elige una posición visible en
+  «Estilo del texto», aparece junto a la flecha, debajo de ella por defecto.
+  Una posición elegida se respeta aunque el texto quede sobre el icono.
+  El editor, la vista previa y el Stream Deck siguen la misma regla.
 - **Mover una carpeta.** Sin cambios pendientes, el editor de su tecla de
   entrada ofrece «Mover carpeta». Se elige la carpeta de destino por nombre
   y una posición libre en su rejilla. La posición de la entrada distingue
@@ -422,8 +471,9 @@ oscurecimiento de fondo existente. El tamaño se escala respecto de una tecla de
 El automático es el estado inicial de cada cara. Si muestra cualquier imagen
 pero no tiene texto propio ni del plugin, el menú marca «Sin texto» y el campo
 permanece habilitado; escribir cambia inmediatamente la posición efectiva a
-Abajo. Sin imagen, el texto o el nombre aparece centrado. Los estados solo usan
-su texto propio. Elegir una posición la fija, sin opción de volver al automático.
+Abajo. Sin imagen, el texto o el nombre aparece centrado. Las carpetas y la tecla
+de volver sin imagen propia colocan el texto debajo de su icono.
+Los estados solo usan su texto propio. Elegir una posición la fija, sin opción de volver al automático.
 
 «Sin texto» elegido oculta el texto propio, el nombre y el texto del plugin solo
 en esa cara. El campo queda deshabilitado y muestra atenuado el texto guardado;

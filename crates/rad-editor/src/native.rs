@@ -741,17 +741,24 @@ pub fn start_options(runtime: PathBuf) -> Worker<OptionsJob, OptionsEvent> {
 /// [`start_options`] with the idle time after which its connection is replaced.
 pub fn start_options_idle(runtime: PathBuf, idle: Duration) -> Worker<OptionsJob, OptionsEvent> {
     let mut connection: Option<(Session<Client>, Instant)> = None;
-    Worker::spawn(move |job: OptionsJob| {
-        let result = options_session(&runtime, idle, &mut connection)
-            .and_then(|session| session.request(job.request))
-            .and_then(|response| {
-                serde_json::to_value(response.data).map_err(|_| Error::protocol())
-            });
-        OptionsEvent {
-            ticket: job.ticket,
-            result,
-        }
-    })
+    Worker::spawn(move |job: OptionsJob| ask_options(&runtime, idle, &mut connection, job))
+}
+pub fn start_action_names(runtime: PathBuf) -> Worker<OptionsJob, OptionsEvent> {
+    Worker::spawn(move |job: OptionsJob| ask_options(&runtime, OPTIONS_IDLE, &mut None, job))
+}
+fn ask_options(
+    runtime: &std::path::Path,
+    idle: Duration,
+    connection: &mut Option<(Session<Client>, Instant)>,
+    job: OptionsJob,
+) -> OptionsEvent {
+    let result = options_session(runtime, idle, connection)
+        .and_then(|session| session.request(job.request))
+        .and_then(|response| serde_json::to_value(response.data).map_err(|_| Error::protocol()));
+    OptionsEvent {
+        ticket: job.ticket,
+        result,
+    }
 }
 fn options_session<'a>(
     runtime: &std::path::Path,

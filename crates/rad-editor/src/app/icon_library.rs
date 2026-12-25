@@ -731,6 +731,7 @@ impl App {
         }
         self.draft = fresh;
         self.inspection = Some(view);
+        self.plugins.details.opened();
         self.inspect_needed = false;
     }
     pub(super) fn icon_library_panel(&mut self, ui: &mut egui::Ui, look: &Look, editable: bool) {
@@ -1047,6 +1048,7 @@ mod tests {
                 buttons: vec![KeyView {
                     entity: view.button.clone(),
                     appearance: view.appearance.clone(),
+                    navigation: None,
                 }],
             }
         };

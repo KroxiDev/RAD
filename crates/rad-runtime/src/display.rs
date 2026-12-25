@@ -1,6 +1,6 @@
 use rad_authority::{ActionType, Authority, EntityView, Visible, VisualView};
 use rad_core::configuration::{Origin, TextPosition};
-use rad_deck::{Desired, KeyVisual, TextPlacement};
+use rad_deck::{Desired, KeyVisual, NavigationIcon, TextPlacement};
 pub trait DeckPort {
     fn next_event(&mut self) -> Option<rad_deck::Event>;
     fn set_desired(&mut self, desired: Desired) -> Result<(), rad_deck::DeckError>;
@@ -32,9 +32,9 @@ pub(crate) fn project(
         .status(Origin::Editor)
         .active
         .and_then(|b| actor.folder(Origin::Editor, b.short()));
-    let keys = std::array::from_fn(|position| {
-        let Some(Some(Visible::Visible(binding))) =
-            folder.as_ref().and_then(|f| f.slots.get(position))
+    let feedback = actor.key_feedback();
+    let keys = std::array::from_fn(|key| {
+        let Some(Some(Visible::Visible(binding))) = folder.as_ref().and_then(|f| f.slots.get(key))
         else {
             return KeyVisual::default();
         };
@@ -104,12 +104,32 @@ pub(crate) fn project(
                 |a| matches!(a,Visible::Visible(a) if matches!(a.kind,ActionType::Brightness(_))),
             );
         let native_picture = native_sleep || native_brightness;
-        let native_text = view.appearance.text_style.resolve(
-            &view.appearance.text,
-            view.appearance.image.is_some() || native_picture,
-            None,
-            Some(&button.name),
-        );
+        let navigation = (!external && view.appearance.image.is_none())
+            .then(|| {
+                button.actions.iter().find_map(|a| match a {
+                    Visible::Visible(a) if a.kind == ActionType::EnterFolder => {
+                        Some(NavigationIcon::Folder)
+                    }
+                    Visible::Visible(a) if a.kind == ActionType::Return => {
+                        Some(NavigationIcon::Return)
+                    }
+                    _ => None,
+                })
+            })
+            .flatten();
+        let native_text = match navigation {
+            Some(icon) => view.appearance.text_style.resolve_navigation(
+                &view.appearance.text,
+                &button.name,
+                icon == NavigationIcon::Return,
+            ),
+            None => view.appearance.text_style.resolve(
+                &view.appearance.text,
+                view.appearance.image.is_some() || native_picture,
+                None,
+                Some(&button.name),
+            ),
+        };
         let text = plugin
             .as_ref()
             .map(|v| v.text.as_str())
@@ -138,10 +158,13 @@ pub(crate) fn project(
         KeyVisual::new(text, image, unavailable, launcher)
             .sleep_icon(native_sleep)
             .brightness_icon(native_brightness)
+            .navigation_icon(navigation)
             .text_at(placement)
             .text_style(size, text_color, band)
             .stale(stale)
             .background_color(color)
+            .pressed(feedback[key].pressed)
+            .failed(feedback[key].failed)
     });
     Desired::new(keys, brightness, asleep).expect("validated brightness")
 }

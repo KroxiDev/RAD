@@ -630,6 +630,7 @@ fn unapplied_permissions_survive_other_edits_but_do_not_use_key_save() {
         buttons: vec![KeyView {
             entity: view.button.clone(),
             appearance: view.appearance.clone(),
+            navigation: None,
         }],
     };
     app.ahead.follow(&board);
@@ -854,6 +855,7 @@ fn automation_browses_folders_without_navigating_or_retargeting_an_action() {
                         "effective_permissions":{"consult":true,"modify":false,"execute":true}
                     }}),
                     appearance: Value::Null,
+                    navigation: None,
                 }
             })
             .collect();

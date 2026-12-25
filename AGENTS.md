@@ -1,93 +1,75 @@
 # AGENTS.md — RAD · Rust Action Deck
 
-## Proyecto y alcance
+El runtime es la única autoridad de configuración, ejecución y navegación y el
+único dueño del Stream Deck. El editor y `rad-cli` son clientes del socket local.
+Cada plugin activo corre en su propio proceso.
 
-RAD configura y usa un Stream Deck mediante un editor visual y automatización local.
-El runtime sin GUI es la única autoridad de configuración, ejecución y navegación y
-el dueño del deck por hidraw. El editor eframe/egui (Glow) y `rad-cli` son clientes
-del socket local; cada plugin activo tiene su propio proceso.
+## Alcance
 
-Entrypoints: `crates/rad-runtime/src/bin/rad-runtime.rs`,
-`crates/rad-editor/src/main.rs` y `crates/rad-client/src/bin/rad-cli.rs`.
-El código y los tests son la fuente de verdad del comportamiento actual.
-
-La arquitectura aprobada está en [docs/architecture.md](docs/architecture.md),
-con sus decisiones en `docs/adr/` y los pendientes en
-[docs/roadmap.md](docs/roadmap.md). Cada ítem requiere encargo del usuario; figurar
-como pendiente no autoriza su ejecución. El editor debe ser simple, oscuro y
-profesional, cercano a Elgato sin clonar su identidad; cada control visible solo
-cuando se pueda usar. Lo que exceda esa arquitectura requiere pedido del usuario.
-Prioridades: estabilidad, respuesta percibida, UX y después ahorro marginal de
-recursos. Simple de cara al usuario; por dentro, robusto, con dueños y contratos
-claros.
+- Antes de editar, comprobar rama, `git status` y diff. Preservar cambios ajenos.
+- Antes de hacer cambios, preguntar hasta aclarar el objetivo y el cómo.
+  Preguntar también si falta un permiso o una decisión que cambie el resultado.
+- Consultar el [roadmap](docs/roadmap.md) antes de abordar un pendiente.
+  Los pendientes y los cambios fuera de la arquitectura aprobada requieren
+  encargo explícito.
+- Priorizar, en este orden, estabilidad, respuesta percibida, UX y ahorro marginal
+  de recursos. Justificar optimizaciones con [mediciones](docs/performance.md).
+- Mantener las interfaces acotadas, tratar los errores previstos y documentar
+  los motivos que el código no explica.
 
 ## Procedimientos
 
-- Antes de planificar o editar: leer `.agentic/golden-rules.md`.
-- Para incorporarse al desarrollo o encontrar documentación: `CONTRIBUTING.md` y
-  `docs/README.md`.
-- Antes de nombrar o cambiar conceptos del dominio: `CONTEXT.md`; para relaciones,
-  invariantes y trazabilidad al código, `docs/domain.md`.
-- Antes de crear, actualizar o reorganizar documentación: `docs/documentation.md`.
-- Antes de diseñar o cambiar la base estable (dominio, autoridad, runtime,
-  persistencia, contratos o alojamiento de plugins): leer `docs/architecture.md` y
-  los ADR afectados. Un cambio que los contradiga lleva un ADR nuevo.
-- Antes de trabajar en un pendiente: `docs/roadmap.md`.
-- Para pantallas o textos del editor: `docs/ux.md`.
-- Para comportamiento ejecutable: aplicar `.agentic/skills/tdd.md`.
-- Para clasificar o retirar comentarios de código: [.agentic/skills/delete-comment.md](.agentic/skills/delete-comment.md).
-- Para revisar estándares y requisitos: `.agentic/skills/code-review.md`.
-- Para recuperar o guardar contexto: `.agentic/skills/usar-engram.md`.
-- Para seguir un flujo, las relaciones de un símbolo o el impacto de un cambio:
-  `.agentic/skills/usar-codegraph.md`.
-- Para tareas complejas ya especificadas: `.agentic/skills/orquestar.md`, con los
-  roles de `.agentic/agents/`. Las tareas simples se resuelven directamente.
-- Para editar instrucciones de agentes: aplicar el skill de escritura para
-  agentes disponible en el entorno. La capa compartida vive en `.agentic/`.
+Consultar según la tarea. Para orientarse, ver [Contribuir](CONTRIBUTING.md)
+y el [índice técnico](docs/README.md).
 
-## Validación completa
+- Dominio y terminología → [glosario](CONTEXT.md) y [modelo](docs/domain.md).
+- Diseño o cambios de la base estable (dominio, autoridad, runtime, persistencia,
+  contratos o alojamiento de plugins) → [arquitectura](docs/architecture.md)
+  y ADR afectados. Contradecirlos requiere un ADR nuevo.
+- Pantallas y textos del editor → [UX](docs/ux.md).
+- Documentación → [estándar documental](docs/documentation.md). Para editar
+  instrucciones, aplicar también el skill de escritura para agentes del entorno.
+- Clasificar o retirar comentarios → [comentarios](.agentic/skills/delete-comment.md).
+- Revisar cambios → [revisión](.agentic/skills/code-review.md).
+- Seguir flujos, llamadas o impacto → [CodeGraph](.agentic/skills/usar-codegraph.md).
+- Recuperar o guardar contexto → [Engram](.agentic/skills/usar-engram.md).
+- Coordinar trabajo delegado → [orquestación](.agentic/skills/orquestar.md).
 
-Antes de compilar, probar o cerrar una entrega: aplicar
-[docs/testing.md](docs/testing.md). Es la fuente única del gate de ambos
-workspaces, variables de helpers, conformidades, requisitos y límites de evidencia.
+## Validación y tests
 
-## Ciclo de vida de los tests
-
-Antes de añadir o retirar tests: aplicar la
-[política de conservación](docs/testing.md#ciclo-de-vida-de-los-tests).
+- Para compilar, probar o cerrar una entrega, aplicar la
+  [comprobación correspondiente](docs/testing.md#elegir-la-comprobación).
+- **Crear tests, incluso temporales, solo si el usuario pide expresamente
+  tests nuevos o TDD.** Pedir una verificación no autoriza a crearlos.
+  Aplicar [TDD](.agentic/skills/tdd.md) solo si se pide.
+- Para añadir, modificar o retirar pruebas, seguir su
+  [ciclo de vida](docs/testing.md#ciclo-de-vida-de-los-tests).
+  Nunca omitir ni debilitar pruebas para que pasen.
 
 ## Git y GitHub
 
-- `origin` es `KroxiDev/RAD`, público. `beta` integra el trabajo y `main` recibe
-  las promociones desde `beta` para publicar. Antes de editar, comprobar rama,
-  status y diff; preservar cambios ajenos.
-- Toda entrega verificada se integra por PR: rama de trabajo desde `beta`, commit,
-  push de esa rama, PR hacia `beta` y merge cuando pasa el check `gate`. La
-  promoción `beta` → `main` sigue el mismo camino. El push directo a `beta` o
-  `main` queda para cuando el usuario lo pida explícitamente. Mensajes breves en
-  inglés con Conventional Commits (`fix:`, `feat:`, `docs:`, etc.).
-- Borrar ramas, reescribir historia o descartar cambios requiere autorización
-  explícita y específica, incluso clean/reset/restore destructivos y force-push,
-  igual que configurar remotos.
-- Para GitHub usar el MCP `github`. Usar `gh` solo si falta conexión/operación o
-  falla el MCP, explicando el motivo. El checkout se opera con `git`; con checkout
-  local no escribir archivos directamente al remoto mediante MCP.
-- Releases: título exactamente `RAD X.Y.Z-Q` y descripción vacía, sin notas
-  adicionales (`X.Y.Z` es la versión y `Q` el `pkgrel`).
+- En `KroxiDev/RAD`, crear la rama de trabajo desde `beta`. Usar Conventional
+  Commits breves en inglés. Subir la rama y abrir PR a `beta`. Hacer merge
+  cuando pase el check `gate`. Promover de `beta` a `main` solo para publicar
+  una versión, por el mismo flujo.
+- El push directo a `beta` o `main` requiere pedido explícito. Borrar ramas,
+  reescribir historia, forzar un push, descartar cambios o configurar remotos
+  requiere autorización explícita y específica.
+- Usar `git` para el checkout y el MCP `github` para GitHub. Con checkout local,
+  nunca escribir archivos en el remoto por MCP. Usar `gh` solo si falta conexión,
+  falta la operación o falla el MCP, explicando el motivo.
+- Publicar releases con título exacto `RAD X.Y.Z-Q` (versión y `pkgrel`) y cuerpo vacío.
 
 ## Seguridad
 
-- Preservar secretos: no leer ni mostrar tokens, claves o archivos `.env`.
-- Al operar el XL en pruebas, hacerlo solo con autorización y control exclusivo:
-  nunca RAD y StreamController escribiendo a la vez; preservar todos los datos de
-  StreamController, sin migrarlos ni modificarlos. Esta regla es para agentes: el
-  producto no tiene en cuenta otros programas (ADR 0006).
-- Probar fallos con escenarios sintéticos controlados, sin sondeos generales de
-  sensores ni reproducción de bloqueos del driver.
 - Instalar herramientas, publicar o acceder a remotos requiere autorización.
-  El repositorio es público: versionar solo contenido publicable, sin datos
-  personales, rutas locales ni secretos.
-- Aislamiento estricto: no tocar, reiniciar, reconstruir, migrar, detener ni leer
-  secretos de otros proyectos sin aprobación explícita y específica.
-- Al retirar archivos sin respaldo comprobado en un repo, usar la papelera,
-  no eliminación permanente.
+  El repo es público. Excluir datos personales, rutas locales y secretos.
+  Nunca leer ni mostrar tokens, claves ni archivos `.env`.
+- No tocar, reiniciar, reconstruir, migrar ni detener otros proyectos sin
+  aprobación explícita y específica. Usar la papelera para retirar archivos
+  sin respaldo comprobado.
+- Para probar el XL, exigir autorización y control exclusivo. Nunca permitir
+  escrituras simultáneas de RAD y StreamController ni migrar o modificar datos
+  de StreamController. [RAD no detecta otros programas](docs/adr/0006-dispositivo-por-modelo.md).
+- Simular fallos en escenarios controlados, sin sondeos generales de sensores
+  ni reproducción de bloqueos del driver.

@@ -174,7 +174,7 @@ pub(super) fn appearance(
     } else if button.actions.iter().any(|action| matches!(action, Visible::Visible(a) if matches!(a.kind, ActionType::Brightness(_)))) {
         Some(rad_api::NativeIcon::Brightness)
     } else {
-        None
+        navigation_icon(button)
     };
     let state_icons: std::collections::BTreeSet<String> = match &v.visual {
         rad_authority::VisualView::External(key) => a
@@ -193,16 +193,21 @@ pub(super) fn appearance(
         _ => Default::default(),
     };
     let style = v.appearance.text_style;
-    let text_position = text_position(
-        style
-            .resolve(
+    let resolved = match native_icon {
+        Some(icon @ (rad_api::NativeIcon::Folder | rad_api::NativeIcon::Return)) => style
+            .resolve_navigation(
                 &v.appearance.text,
-                v.appearance.image.is_some() || native_icon.is_some(),
-                None,
-                None,
-            )
-            .position,
-    );
+                &button.name,
+                icon == rad_api::NativeIcon::Return,
+            ),
+        _ => style.resolve(
+            &v.appearance.text,
+            v.appearance.image.is_some() || native_icon.is_some(),
+            None,
+            None,
+        ),
+    };
+    let text_position = text_position(resolved.position);
     let visual_type = match v.visual {
         rad_authority::VisualView::Static => None,
         rad_authority::VisualView::External(key) => {
@@ -240,6 +245,30 @@ pub(super) fn appearance(
         visual_type,
         native_icon,
     }
+}
+fn navigation_icon(button: &ButtonView) -> Option<rad_api::NativeIcon> {
+    button.actions.iter().find_map(|action| match action {
+        Visible::Visible(a) if a.kind == ActionType::EnterFolder => {
+            Some(rad_api::NativeIcon::Folder)
+        }
+        Visible::Visible(a) if a.kind == ActionType::Return => Some(rad_api::NativeIcon::Return),
+        _ => None,
+    })
+}
+fn navigation(button: &ButtonView, parent: Option<&str>) -> Option<rad_api::KeyNavigation> {
+    button.actions.iter().find_map(|action| match action {
+        Visible::Visible(a) if a.kind == ActionType::EnterFolder => {
+            Some(rad_api::KeyNavigation::EnterFolder {
+                folder_id: short(a.destination?.short()),
+            })
+        }
+        Visible::Visible(a) if a.kind == ActionType::Return => {
+            Some(rad_api::KeyNavigation::Return {
+                folder_id: parent?.into(),
+            })
+        }
+        _ => None,
+    })
 }
 impl Protocol {
     pub fn board_view(
@@ -287,6 +316,7 @@ impl Protocol {
                         entity: button(&b, &rev),
                         appearance,
                         visual,
+                        navigation: navigation(&b, fields.parent_id.as_deref()),
                     })
                 }
             });
@@ -340,13 +370,49 @@ impl Protocol {
                 })
             })
             .transpose()?;
-        Ok(InspectorView {
+        let mut view = InspectorView {
             view_revision: rev,
             entity,
             appearance,
             actions,
             plugin,
-        })
+        };
+        attach_plugin_parameters(a, c, &mut view);
+        Ok(view)
+    }
+}
+
+fn attach_plugin_parameters(a: &Authority, c: IncomingContext, view: &mut InspectorView) {
+    const ENVELOPE_BYTES: usize = 1024;
+    let mut found = Vec::new();
+    for (index, action) in view.actions.iter().enumerate() {
+        let rad_api::ActionView::Visible { id, .. } = action else {
+            continue;
+        };
+        if let Some((_, bytes, false)) = parse_id(id)
+            .ok()
+            .and_then(|id| a.plugin_configuration(c.origin, id))
+            && let Ok(parameters) = serde_json::from_slice::<rad_api::PluginParameters>(bytes)
+            && let Ok(encoded) = serde_json::to_vec(&parameters)
+        {
+            found.push((index, encoded.len(), parameters));
+        }
+    }
+    if found.is_empty() {
+        return;
+    }
+    let used = serde_json::to_vec(view).map_or(rad_api::MAX_PAGE_BYTES, |bytes| bytes.len());
+    let mut free = rad_api::MAX_PAGE_BYTES.saturating_sub(used + ENVELOPE_BYTES);
+    for (index, size, parameters) in found {
+        if size <= free
+            && let rad_api::ActionView::Visible {
+                entity: EntityFields::Action(fields),
+                ..
+            } = &mut view.actions[index]
+        {
+            free -= size;
+            fields.parameters = Some(rad_api::ActionParameters::Plugin(parameters));
+        }
     }
 }
 

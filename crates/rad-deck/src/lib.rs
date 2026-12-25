@@ -22,6 +22,11 @@ pub enum TextPlacement {
     AbovePicture,
     BelowPicture,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NavigationIcon {
+    Folder,
+    Return,
+}
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KeyVisual {
     text: String,
@@ -36,6 +41,9 @@ pub struct KeyVisual {
     generic_launcher: bool,
     sleep_icon: bool,
     brightness_icon: bool,
+    navigation_icon: Option<NavigationIcon>,
+    pressed: bool,
+    failed: bool,
 }
 impl Default for KeyVisual {
     fn default() -> Self {
@@ -62,6 +70,9 @@ impl KeyVisual {
             generic_launcher,
             sleep_icon: false,
             brightness_icon: false,
+            navigation_icon: None,
+            pressed: false,
+            failed: false,
         }
     }
     /// Native fallback only: a custom image always takes precedence.
@@ -74,6 +85,10 @@ impl KeyVisual {
         self.brightness_icon = brightness;
         self
     }
+    pub fn navigation_icon(mut self, icon: Option<NavigationIcon>) -> Self {
+        self.navigation_icon = icon;
+        self
+    }
     /// Last known content is not live. Presentation only; never an execution gate.
     pub fn stale(mut self, stale: bool) -> Self {
         self.stale = stale;
@@ -82,6 +97,14 @@ impl KeyVisual {
     /// Plugin color is independent of text/image and execution availability.
     pub fn background_color(mut self, color: Option<[u8; 4]>) -> Self {
         self.background = color;
+        self
+    }
+    pub fn pressed(mut self, pressed: bool) -> Self {
+        self.pressed = pressed;
+        self
+    }
+    pub fn failed(mut self, failed: bool) -> Self {
+        self.failed = failed;
         self
     }
     /// Text styling in device pixels; domain validation constrains size to 8–24.

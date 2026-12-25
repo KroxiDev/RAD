@@ -37,9 +37,28 @@ universal del runtime. La validación semántica y de permisos sigue en Authorit
   `view_revision`. No se infieren 32 teclas ni dimensiones en el cliente.
 - `inspector {id: string}`: entidad, apariencia cuando corresponde, todas las
   acciones y configuración del plugin cuando existe, con una `view_revision`.
+  Cada acción de plugin lleva en `parameters` sus parámetros guardados,
+  `{schema_version, values}`. Valen `null` si no se pueden leer o si no caben en el
+  presupuesto de la respuesta: nunca impiden abrir la tecla.
 - `overview {}`: `storage`, `deck`, `plugins` que requieren atención,
   `last_restart`, `previous_exit` (opcional), carpeta activa, ajustes y permisos
   globales e historial.
+
+`inspector` es exclusivo del editor. `get`, disponible en automatización, sigue
+devolviendo `parameters: null` en las acciones de plugins; `plugin_configuration`
+conserva sus permisos. El cambio usa un campo y una forma que v1 ya tenía: un editor
+anterior decodifica la vista nueva, y uno nuevo muestra las acciones sin detalle si
+el runtime devuelve `null`.
+
+El editor obtiene los nombres de las opciones dinámicas con `options` por tipo y
+contexto, sin operaciones nuevas. [`ActionDetails`](../crates/rad-editor/src/action_details.rs)
+agrupa las acciones con la misma pregunta, envía una cada vez y guarda hasta 64
+listas por sesión. Usa una conexión propia que se cierra tras cada respuesta, para no
+retener una plaza ni la conexión de los formularios, y no pregunta con un formulario
+abierto. Si una pregunta falla, descarta las demás de ese plugin. `options` puede
+arrancar un plugin detenido, así que el editor solo pregunta a los que
+`plugin_status` da por listos (`host: "ready"`). La carpeta visible ya mantiene
+activos los plugins de sus teclas.
 
 Cada proyección se construye sin ceder el actor ni hacer I/O entre componentes.
 El cliente no debe mezclar silenciosamente board e inspector de revisiones
@@ -510,6 +529,42 @@ Framing sigue en v1. Las variantes nuevas requieren actualizar lectores cerrados
 editor y runtime se distribuyen juntos. Compatibilidad documental y decisiones:
 [ADR 0021](adr/0021-estados-de-visuales-y-documento-v6.md) y
 [ADR 0022](adr/0022-estilo-del-texto-y-documento-v7.md).
+
+## Teclas de navegación y movimiento entre carpetas
+
+En `board`, cada elemento ocupado de `keys` incluye `navigation` solo si la tecla
+es de navegación: `{kind:"enter_folder", folder_id}` en la entrada de una carpeta
+y `{kind:"return", folder_id}` en el retorno, con el ID de la carpeta a la que
+llevan. Su ausencia indica una tecla ordinaria.
+
+`edit.changes` admite `{kind:"move_into", id, folder_id}`. Mueve el botón `id`
+al primer hueco libre de la carpeta `folder_id`. Authority elige el hueco al turno
+de la edición, así que un cambio simultáneo no puede provocar un intercambio.
+Una entrada se mueve con su subárbol y todas las identidades se conservan. Si el
+botón ya está en esa carpeta, responde `applied` sin crear una revisión.
+
+| Rechazo (`not_applied`) | Código |
+|---|---|
+| Carpeta sin huecos | `resource_exhausted`, con `details.cause` igual a `folder_full` |
+| Retorno, o petición de Automation | `operation_not_allowed` |
+| Carpeta dentro de sí misma o de una descendiente | `invalid_configuration` |
+| Botón o carpeta inexistentes | `not_found` |
+| ID de otra clase | `invalid_request` |
+
+Automation tampoco puede cambiar un botón de carpeta con `move`, que solo actúa
+dentro de la carpeta del botón, ni con `move_folder`. Por eso `rad-cli` no ofrece
+esta operación. Un cambio aplicado se deshace con un solo `undo`.
+
+`native_icon` añade `folder` y `return` para las teclas de navegación sin imagen ni
+visual externo, tanto en las apariencias compuestas como en `get_section`. Con
+posición automática, su `text_position` pasa de `middle` a `below_image`, o a
+`hidden` si el retorno conserva su nombre original y no tiene texto, según
+[ADR 0030](adr/0030-teclas-de-navegacion-reconocibles.md).
+
+Estas adiciones conservan el framing y JSON CLI en v1. Un cliente con DTO cerrado
+necesita actualizarse para leer `navigation` y los valores nuevos de `native_icon`.
+Un runtime anterior rechaza `move_into` con `invalid_request`; editor y runtime se
+distribuyen juntos. El documento guardado no cambia.
 
 ## Duplicar una tecla
 

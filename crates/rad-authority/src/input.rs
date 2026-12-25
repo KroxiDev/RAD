@@ -13,6 +13,7 @@ impl Authority {
             self.held = pressed;
             e.extend(self.reset_sleep_deadline());
         }
+        let presses = *self.input.presses();
         let output = match self.input.handle(now, Change::Report(pressed)) {
             Ok(output) => output,
             Err(InputError::DeadlineOverflow) => {
@@ -32,7 +33,9 @@ impl Authority {
             }
             Err(InputError::InvalidLayout) => unreachable!("a key report carries no layout"),
         };
+        self.note_presses(&presses);
         e.extend(self.input_effects(output));
+        self.settle_feedback();
         if self.state != StorageState::Ready {
             e.extend(self.invalidate_input());
         }
@@ -101,7 +104,12 @@ impl Authority {
                                 e.push(Effect::HardwareAccepted { execution });
                                 e.extend(intents);
                             }
-                            Err(reason) => e.push(Effect::InputRejected { reason }),
+                            Err(reason) => {
+                                if reason != ExecutionError::Busy {
+                                    self.note_failure(button.identity());
+                                }
+                                e.push(Effect::InputRejected { reason });
+                            }
                         }
                     }
                 }
@@ -170,6 +178,7 @@ impl Authority {
                 || self.holds.contains(&Some(*id))
                 || self.releasing_holds.contains(id)
         });
+        self.settle_feedback();
         self.refresh_views();
         e
     }
@@ -180,11 +189,13 @@ impl Authority {
             .handle(now, rad_core::input::Change::Disconnect)
             .expect("monotonic disconnect");
         self.held = [false; 32];
+        self.clear_feedback();
         e.extend(self.input_effects(output));
         Ok(e)
     }
     pub fn report_hold_end_failure(&mut self, execution: ExecutionId) {
         self.engine.report_cleanup_failure(execution);
+        self.note_execution_failure(execution);
         self.execution_revision = self.execution_revision.wrapping_add(1);
         self.refresh_views();
     }

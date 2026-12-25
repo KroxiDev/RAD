@@ -367,6 +367,33 @@ pub(super) fn paint_sun(painter: &egui::Painter, center: egui::Pos2, radius: f32
     }
 }
 
+const NAVIGATION: Color32 = Color32::from_rgb(225, 230, 245);
+
+pub(super) fn paint_folder(painter: &egui::Painter, center: egui::Pos2, radius: f32) {
+    let corner = CornerRadius::same((radius * 0.12).round() as u8);
+    let part = |left: f32, top: f32, right: f32, bottom: f32| {
+        egui::Rect::from_min_max(
+            center + egui::vec2(left, top) * radius,
+            center + egui::vec2(right, bottom) * radius,
+        )
+    };
+    let back = Color32::from_rgb(150, 156, 176);
+    painter.rect_filled(part(-1., -0.75, -0.1, 0.), corner, back);
+    painter.rect_filled(part(-1., -0.52, 1., 0.75), corner, back);
+    painter.rect_filled(part(-1., -0.26, 1., 0.75), corner, NAVIGATION);
+}
+
+pub(super) fn paint_return(painter: &egui::Painter, center: egui::Pos2, radius: f32) {
+    let at = |x: f32, y: f32| center + egui::vec2(x, y) * radius;
+    let stroke = Stroke::new(radius * 0.2, NAVIGATION);
+    let tip = at(-0.8, 0.);
+    for end in [at(0.8, 0.), at(-0.2, -0.6), at(-0.2, 0.6)] {
+        painter.line_segment([tip, end], stroke);
+        painter.circle_filled(end, radius * 0.1, NAVIGATION);
+    }
+    painter.circle_filled(tip, radius * 0.1, NAVIGATION);
+}
+
 pub(super) fn icon_button(
     ui: &mut egui::Ui,
     look: &Look,

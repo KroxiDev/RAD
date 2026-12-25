@@ -152,6 +152,10 @@ pub enum Change {
         id: String,
         position: usize,
     },
+    MoveInto {
+        id: String,
+        folder_id: String,
+    },
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

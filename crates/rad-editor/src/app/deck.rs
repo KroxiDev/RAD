@@ -1,6 +1,6 @@
 use super::{
-    App, Drag,
-    look::{Icon, KEY_RADIUS, Look, icon_button, paint_icon},
+    App, Drag, FolderMove,
+    look::{Icon, KEY_RADIUS, Look, icon_button, paint_icon, single_line},
     string, tr,
 };
 use eframe::egui::{self, CornerRadius, Stroke, StrokeKind};
@@ -20,8 +20,21 @@ pub(super) fn native_icon(appearance: &serde_json::Value) -> Option<rad_api::Nat
     match appearance["native_icon"].as_str() {
         Some("sleep") => Some(rad_api::NativeIcon::Sleep),
         Some("brightness") => Some(rad_api::NativeIcon::Brightness),
+        Some("folder") => Some(rad_api::NativeIcon::Folder),
+        Some("return") => Some(rad_api::NativeIcon::Return),
         _ => None,
     }
+}
+
+pub(super) struct DropHint {
+    key: egui::Rect,
+    label: String,
+}
+
+enum KeyDrop {
+    Swap,
+    Enter { folder: String, label: String },
+    Unknown,
 }
 
 pub(super) fn paint_key(
@@ -73,6 +86,12 @@ pub(super) fn paint_key(
                     icon_radius,
                     egui::Color32::from_rgb(255, 217, 147),
                 );
+            }
+            Some(rad_api::NativeIcon::Folder) => {
+                super::look::paint_folder(&painter, area.center(), icon_radius);
+            }
+            Some(rad_api::NativeIcon::Return) => {
+                super::look::paint_return(&painter, area.center(), icon_radius);
             }
             None => {}
         }
@@ -152,6 +171,7 @@ pub(super) fn paint_key(
 
 const LIFTED: f32 = 0.35;
 const CARRIED: f32 = 0.9;
+const CARRIED_OVER_FOLDER: f32 = 0.5;
 
 impl App {
     pub(super) fn drag_ghost(&self, ctx: &egui::Context, look: &Look) {
@@ -177,8 +197,15 @@ impl App {
                     egui::UiBuilder::new().layer_id(layer).max_rect(rect),
                 );
                 painter.add(ui.style().visuals.popup_shadow.as_shape(rect, KEY_RADIUS));
-                ui.multiply_opacity(CARRIED);
+                ui.multiply_opacity(if self.drop_hint.is_some() {
+                    CARRIED_OVER_FOLDER
+                } else {
+                    CARRIED
+                });
                 self.key_face(&ui, look, view, rect);
+                if let Some(hint) = &self.drop_hint {
+                    paint_drop_hint(&painter, look, hint);
+                }
                 return;
             }
             Drag::Add { label, .. } => label.clone(),
@@ -207,27 +234,73 @@ impl App {
         let style = super::text_style::from_view(&view.appearance);
         let label = string(&view.appearance["text"]);
         let name = string(&view.entity["fields"]["name"]);
-        let text = style.resolve(
-            &label,
-            view.appearance["image"].is_string() || native_icon(&view.appearance).is_some(),
-            None,
-            Some(&name),
-        );
+        let icon = native_icon(&view.appearance);
+        let text = match icon {
+            Some(icon @ (rad_api::NativeIcon::Folder | rad_api::NativeIcon::Return)) => {
+                style.resolve_navigation(&label, &name, icon == rad_api::NativeIcon::Return)
+            }
+            _ => style.resolve(
+                &label,
+                view.appearance["image"].is_string() || icon.is_some(),
+                None,
+                Some(&name),
+            ),
+        };
         let now = ui.input(|i| i.time);
         let picture = view.appearance["image"]
             .as_str()
             .and_then(|reference| self.pictures.get(reference, now));
-        paint_key(
-            ui,
-            look,
-            rect,
-            text,
-            true,
-            picture,
-            native_icon(&view.appearance),
-        );
+        paint_key(ui, look, rect, text, true, picture, icon);
+    }
+    fn key_drop(&self, source: &str, target: Option<&str>) -> KeyDrop {
+        use rad_api::KeyNavigation;
+        let Some(target) = target else {
+            return KeyDrop::Swap;
+        };
+        let Some(view) = self.key_view(target) else {
+            return KeyDrop::Unknown;
+        };
+        let returns = self
+            .key_view(source)
+            .is_some_and(|key| matches!(key.navigation, Some(KeyNavigation::Return { .. })));
+        match &view.navigation {
+            Some(KeyNavigation::EnterFolder { folder_id }) if !returns => {
+                let name = string(&view.entity["fields"]["name"]);
+                let name = if name.is_empty() {
+                    tr(self.es, "Folder")
+                } else {
+                    &name
+                };
+                KeyDrop::Enter {
+                    folder: folder_id.clone(),
+                    label: tr(self.es, "Move to {folder}").replace("{folder}", name),
+                }
+            }
+            Some(KeyNavigation::Return { folder_id }) if !returns => KeyDrop::Enter {
+                folder: folder_id.clone(),
+                label: tr(self.es, "Move to the parent folder").to_owned(),
+            },
+            _ => KeyDrop::Swap,
+        }
+    }
+    fn move_into(&mut self, source: &str, folder: String) {
+        if self.selected().as_deref() == Some(source) && !self.can_leave_key() {
+            return;
+        }
+        if self.command(crate::native::Job::Request(crate::Request::Edit {
+            expected_revision: None,
+            changes: vec![rad_api::Change::MoveInto {
+                id: source.to_owned(),
+                folder_id: folder,
+            }],
+        })) {
+            self.moving_keys
+                .insert(source.to_owned(), FolderMove::Submitted);
+            self.force = true;
+        }
     }
     pub(super) fn deck(&mut self, ui: &mut egui::Ui, look: &Look) {
+        self.drop_hint = None;
         let Some(model) = self.board.as_ref().map(|board| board.grid) else {
             if self.prepare_status(ui) {
                 self.status_line(ui, look);
@@ -391,6 +464,15 @@ impl App {
                 Drag::Folder => id.is_none(),
                 Drag::Reorder(_) => false,
             });
+        let carried = response
+            .dnd_hover_payload::<Drag>()
+            .and_then(|drag| match &*drag {
+                Drag::Button { id: source, .. } if accepts_drop => {
+                    Some(self.key_drop(source, id.as_deref()))
+                }
+                _ => None,
+            });
+        let enters = matches!(carried, Some(KeyDrop::Enter { .. }));
         if ui.is_rect_visible(rect) {
             let radius = CornerRadius::same(key_radius(rect));
             let selected = self.selected_slot == Some(position);
@@ -407,7 +489,10 @@ impl App {
                 } else {
                     self.key_face(ui, look, view, rect);
                 }
-                if response.hovered() {
+                if enters {
+                    ui.painter()
+                        .rect_filled(rect, radius, look.accent.gamma_multiply(0.3));
+                } else if response.hovered() {
                     ui.painter()
                         .rect_filled(rect, radius, egui::Color32::from_white_alpha(10));
                 }
@@ -449,6 +534,9 @@ impl App {
                 );
             }
         }
+        if let Some(KeyDrop::Enter { label, .. }) = carried {
+            self.drop_hint = Some(DropHint { key: rect, label });
+        }
         if response.drag_started() && id.is_some() {
             self.cancel_action_pick();
             self.last_key_click = None;
@@ -483,13 +571,20 @@ impl App {
                 }
             }
             match &*drag {
-                Drag::Button { id: source, .. } => self.send(crate::Request::Edit {
-                    expected_revision: None,
-                    changes: vec![rad_api::Change::Move {
-                        id: source.clone(),
-                        position,
-                    }],
-                }),
+                Drag::Button { id: source, .. } => match self.key_drop(source, id.as_deref()) {
+                    KeyDrop::Swap => self.send(crate::Request::Edit {
+                        expected_revision: None,
+                        changes: vec![rad_api::Change::Move {
+                            id: source.clone(),
+                            position,
+                        }],
+                    }),
+                    KeyDrop::Enter { folder, .. } => self.move_into(source, folder),
+                    KeyDrop::Unknown => self.warn(tr(
+                        self.es,
+                        "The deck changed. Choose the destination again.",
+                    )),
+                },
                 Drag::Folder => self.create(position, true),
                 Drag::Add { action, .. } => self.place_action(position, action),
                 Drag::Reorder(_) => {}
@@ -499,6 +594,26 @@ impl App {
             response.on_hover_text(name);
         }
     }
+}
+
+fn paint_drop_hint(painter: &egui::Painter, look: &Look, hint: &DropHint) {
+    let galley = single_line(painter, &hint.label, 240., 13., look.on_accent);
+    let size = galley.size() + egui::vec2(16., 10.);
+    let bounds = painter.ctx().content_rect().shrink(4.);
+    let above = hint.key.top() - 6. - size.y;
+    let min = egui::pos2(
+        (hint.key.center().x - size.x / 2.)
+            .min(bounds.right() - size.x)
+            .max(bounds.left()),
+        if above < bounds.top() {
+            hint.key.bottom() + 6.
+        } else {
+            above
+        },
+    );
+    let rect = egui::Rect::from_min_size(min, size);
+    painter.rect_filled(rect, CornerRadius::same(KEY_RADIUS), look.accent);
+    painter.galley(min + egui::vec2(8., 5.), galley, look.on_accent);
 }
 
 fn text_font_size(size: u8, side: f32, grid: bool) -> f32 {

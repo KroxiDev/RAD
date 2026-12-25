@@ -22,4 +22,4 @@ pub use response::{Error, Outcome, Response, Status};
 pub use response_data::*;
 
 mod text_style;
-pub use text_style::{ResolvedText, TextStyle};
+pub use text_style::{RETURN_NAME, ResolvedText, TextStyle};

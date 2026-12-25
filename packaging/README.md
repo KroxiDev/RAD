@@ -7,8 +7,8 @@ y [gate canónico](../docs/testing.md) fijan diseño y validación.
 ## Alcance y estado
 
 Nombre de paquete: **`rust-action-deck`**, arquitectura **x86_64**. Entornos de
-construcción admitidos: **Omarchy 4.0.6, 4.5.0 y 4.6.1**, según
-[ADR 0029](../docs/adr/0029-construccion-en-omarchy-4-6-1.md).
+construcción admitidos: **Omarchy 4.0.6 o posterior**, según
+[ADR 0031](../docs/adr/0031-construccion-en-omarchy-sin-lista-de-versiones.md).
 Omarchy es rolling: su versión no fija un snapshot de todas sus bibliotecas.
 Cada artefacto declara su ABI glibc mínima real y conserva información del entorno
 de construcción. No se presupone compatibilidad con instalaciones antiguas.

@@ -30,6 +30,10 @@ impl Authority {
             .advance(now)
             .map_err(|_| AdmissionError::Overflow)?;
         self.now = now;
+        self.settle_feedback();
+        if engine_due {
+            self.note_timeouts();
+        }
         let mut effects = if engine_due || !intents.is_empty() {
             self.dispatch_effects(intents)
         } else {
@@ -72,6 +76,7 @@ impl Authority {
             .chain(self.sleep_deadline)
             .chain(self.engine.next_deadline())
             .chain(self.input.next_deadline_ms())
+            .chain(self.feedback.next_deadline(self.input.presses()))
             .chain(self.exports.values().map(|p| p.idle.min(p.total)))
             .min()
     }

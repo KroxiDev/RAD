@@ -86,18 +86,12 @@ documentos no necesita un ADR.
 
 ## Mantener un cambio
 
-1. Encontrar la fuente canónica en la tabla; actualizar allí el significado.
-   Añadir un documento solo si tiene una responsabilidad propia y un lector claro.
-2. Contrastar las afirmaciones de comportamiento con código/tests y las de diseño
-   con arquitectura/ADR. Si divergen, explicar la discrepancia y resolverla dentro
-   del alcance autorizado, sin modificar producto por inferencia.
-3. Actualizar el índice y los enlaces afectados. Si cambia una ruta o encabezado
-   referenciado, actualizar sus consumidores o conservar un ancla de compatibilidad.
-   Para agentes, añadir un puntero condicionado en `AGENTS.md` solo si necesitan
-   alcanzar ese contenido para trabajar.
-4. Validar con la [comprobación documental](testing.md#elegir-la-comprobación):
-   archivos y anclas locales existentes, bloques cerrados, ejemplos consistentes,
-   diff sin errores y lectura de los archivos nuevos. Informar aparte los enlaces
-   remotos no verificados.
-5. Entregar qué cambió y qué se comprobó. Un plan, checklist marcado o documento
-   escrito no sustituye la evidencia de validación.
+1. Actualizar la fuente de la tabla. Crear un documento solo si tiene una
+   responsabilidad propia y un lector claro.
+2. Contrastar el comportamiento con código y tests, y el diseño con arquitectura
+   y ADR. Señalar las discrepancias que excedan el encargo.
+3. Actualizar el índice y los enlaces afectados por cambios de ruta o encabezado.
+   En [AGENTS.md](../AGENTS.md), enlazar solo las guías que el agente necesite
+   para una tarea concreta.
+4. Ejecutar la [comprobación documental](testing.md#elegir-la-comprobación)
+   e indicar qué enlaces remotos quedaron sin verificar.

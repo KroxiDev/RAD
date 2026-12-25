@@ -1,7 +1,6 @@
 //! Development tool, not a test: draws the real editor, connected to the runtime in
 //! `XDG_RUNTIME_DIR`, into PNG files without a window or GPU. Nothing is compared; the
 //! images are for looking at. Run it with `scripts/dev-run.sh --capture`
-//! (docs/testing.md). A task that needs another screen adds a scene here while it lasts.
 use super::App;
 use eframe::{
     App as _,

@@ -43,6 +43,7 @@ impl Authority {
             .input
             .handle(self.now, rad_core::input::Change::Sleep)
             .expect("monotonic sleep");
+        self.clear_feedback();
         let mut effects = self.input_effects(output);
         effects.push(self.display_effect());
         effects

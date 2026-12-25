@@ -204,6 +204,12 @@ Estas piezas parecen simplificables y no lo son:
   Con varios XL se elige el de menor número de serie válido, sin depender del
   puerto; si no hay una elección única, falla con `DeckError::Identity`
   ([`locate`](../crates/rad-deck/src/hidraw.rs)).
+- **Respuesta de la tecla.** Authority decide qué tecla se ve presionada o fallida
+  y solo programa el vencimiento de cada efecto, sin trabajo periódico. El worker
+  del deck termina la imagen que ya está enviando y adelanta los cambios de
+  presión al resto del repintado, sin alterar la rotación de las demás teclas
+  ([`next_upload`](../crates/rad-deck/src/worker.rs)). Si el dispositivo no llega
+  a mostrar una presión antes de que termine, la omite. La acción no espera al dibujo.
 - **Launcher.** Helper propio que lanza archivos `.desktop`; las órdenes por IPC
   nunca son un shell.
 
@@ -259,3 +265,5 @@ Estas piezas parecen simplificables y no lo son:
 | [0027](adr/0027-politica-de-comentarios.md) | Política de comentarios y excepciones del trinquete |
 | [0028](adr/0028-archivos-privados-compartidos.md) | Publicación y lectura compartidas de archivos privados pequeños |
 | [0029](adr/0029-construccion-en-omarchy-4-6-1.md) | Construcción en Omarchy 4.6.1 con la misma identidad de actualización |
+| [0030](adr/0030-teclas-de-navegacion-reconocibles.md) | Iconos nativos de carpeta y de volver, con el nombre debajo |
+| [0031](adr/0031-construccion-en-omarchy-sin-lista-de-versiones.md) | Construcción en cualquier Omarchy desde 4.0.6 |

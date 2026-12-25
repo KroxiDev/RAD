@@ -269,6 +269,15 @@ impl Engine {
                 result
             })
     }
+    pub fn timed_out(&self, id: ExecutionId) -> bool {
+        self.state
+            .runs
+            .iter()
+            .map(|r| &r.result)
+            .chain(self.state.results.iter().map(|r| &r.result))
+            .find(|r| r.id == id)
+            .is_some_and(|r| r.steps.iter().any(|s| s.status == StepStatus::TimedOut))
+    }
     /// Retain an execution while a bounded external cleanup obligation is outstanding.
     pub fn pin_result(&mut self, id: ExecutionId) -> Result<(), ExecutionError> {
         if self.state.result_pins.len() >= MAX_RESULTS {
