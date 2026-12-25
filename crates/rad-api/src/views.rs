@@ -131,6 +131,8 @@ pub struct VisualView {
     pub text_band: bool,
     pub color: Option<[u8; 4]>,
     pub image: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub broken_image: bool,
     #[serde(default, skip_serializing_if = "Usability::is_usable")]
     pub usability: Usability,
 }

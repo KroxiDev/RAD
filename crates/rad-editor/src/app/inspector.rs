@@ -974,6 +974,7 @@ mod brightness_tests {
                 color: None,
                 texture: None,
                 usability: Default::default(),
+                broken_image: false,
             },
         );
         app.draft.style.position = Some(rad_api::TextPosition::Hidden);

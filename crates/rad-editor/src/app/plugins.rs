@@ -377,6 +377,7 @@ pub(super) struct Face {
     pub color: Option<[u8; 4]>,
     pub texture: Option<Picture>,
     pub usability: rad_api::Usability,
+    pub broken_image: bool,
 }
 impl Face {
     pub fn fill(&self) -> Option<egui::Color32> {
@@ -1802,6 +1803,7 @@ impl App {
                     color: v.color,
                     texture,
                     usability: v.usability,
+                    broken_image: v.broken_image,
                 },
             );
         }
@@ -1820,7 +1822,10 @@ impl App {
         let face = self.plugin_visual(view);
         let state = face.and_then(|face| face.visual_state.as_deref());
         let image = custom_image(&view.appearance, state);
-        let broken = image.is_some_and(|reference| self.pictures.broken(reference));
+        let broken = match image {
+            Some(reference) => self.pictures.broken(reference),
+            None => face.is_some_and(|face| face.broken_image),
+        };
         let picture = image
             .and_then(|reference| self.pictures.get(reference, now))
             .or_else(|| Some((face?.texture.as_ref()?, 1.)));

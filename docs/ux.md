@@ -258,7 +258,8 @@ el estado del dispositivo y el acceso a Ajustes o la vuelta a las teclas.
 - **Teclas que funcionan en parte.** Si la fuente no responde, pero algún paso se
   ejecutaría, la tecla sigue encendida con un triángulo ámbar en la esquina. Ocurre
   con «abrir OBS, esperar, cambiar de escena» mientras OBS está cerrado.
-- **Imagen rota.** Si no se puede cargar la imagen propia, la tecla sigue encendida.
+- **Imagen rota.** Si no se puede cargar la imagen propia, o el plugin envía una que
+  no se puede leer, la tecla sigue encendida.
   Muestra una imagen tachada en gris, el triángulo ámbar y debajo su texto o, si
   falta, su nombre, aunque se haya elegido «Sin texto». Si el plugin aporta un icono,
   se conserva el icono y solo se añade el triángulo.

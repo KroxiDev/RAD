@@ -356,14 +356,7 @@ impl Visuals {
 
     /// JSON exists only at the IPC boundary; deck consumes the same typed resolution.
     pub fn ipc_view(&self, actor: &Authority, id: ShortId) -> Value {
-        let mut view = self.resolved(actor, id).into_ipc();
-        if let Some(rad_authority::EntityView::Button(button)) = actor.get(Origin::Editor, id) {
-            let usability = rad_protocol::usability(actor, &button);
-            if !usability.is_usable() {
-                view["usability"] = json!(usability);
-            }
-        }
-        view
+        self.resolved(actor, id).into_ipc()
     }
     pub fn view(&self, id: ShortId) -> VisualView {
         let Some(e) = self.entries.get(&id) else {
@@ -469,7 +462,11 @@ impl VisualView {
 impl ResolvedVisual {
     pub fn into_ipc(self) -> Value {
         let v = self.view;
-        json!({"state":v.state,"availability":v.availability.as_str(),"revision":v.revision.to_string(),"text":self.text,"source_text":v.text,"text_position":position_name(self.position),"text_size":self.size,"text_color":format!("#{:02X}{:02X}{:02X}",self.text_color[0],self.text_color[1],self.text_color[2]),"text_band":self.band,"color":v.color,"image":v.image})
+        let mut view = json!({"state":v.state,"availability":v.availability.as_str(),"revision":v.revision.to_string(),"text":self.text,"source_text":v.text,"text_position":position_name(self.position),"text_size":self.size,"text_color":format!("#{:02X}{:02X}{:02X}",self.text_color[0],self.text_color[1],self.text_color[2]),"text_band":self.band,"color":v.color,"image":v.image});
+        if v.invalid_image {
+            view["broken_image"] = json!(true);
+        }
+        view
     }
 }
 fn position_name(position: rad_core::configuration::TextPosition) -> &'static str {

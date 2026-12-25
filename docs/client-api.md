@@ -578,7 +578,8 @@ distribuyen juntos. El documento guardado no cambia.
 | `unusable` | Tocarla no haría nada. |
 
 Aparece en cada elemento ocupado de `keys` en `board`, para cualquier carpeta, y en el
-visual de esa tecla y de `plugin_visual`. Si cambia por la fuente, aumenta la
+visual de esa tecla. `plugin_visual` lo entrega solo al editor: para automatización
+podría revelar algo sobre acciones restringidas. Si cambia por la fuente, aumenta la
 `revision` del visual, sin tocar `view_revision`. Si cambia por los plugins instalados,
 aumenta `view_revision`. En ambos casos se emite un aviso Board. Es solo presentación:
 el cliente puede pedir `run` con cualquier valor.
@@ -587,9 +588,14 @@ No equivale a `availability`, que conserva su significado y describe la observac
 actual del visual. Puede valer `unavailable` con una tecla `usable`: mientras se
 asienta una suscripción nueva o si no se pudo decodificar la imagen del plugin.
 
+`broken_image` vale `true` en un visual cuando el plugin envió una imagen que no se
+pudo decodificar; en otro caso se omite. Una imagen propia que no carga se detecta al
+leerla con `media_read`.
+
 La adición conserva el framing y el JSON de la CLI en v1. Un cliente con DTO cerrado
-necesita actualizarse para leer `usability`. Con un runtime anterior el campo falta y
-la tecla se interpreta como `usable`; editor y runtime se distribuyen juntos.
+necesita actualizarse para leer `usability` y `broken_image`. Con un runtime anterior
+los campos faltan y la tecla se interpreta como `usable`, sin imagen rota; editor y
+runtime se distribuyen juntos.
 
 ## Duplicar una tecla
 

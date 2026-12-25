@@ -527,7 +527,17 @@ impl Server {
                 Ok(status)
             }
             External::PluginVisual { id } => Ok(self.plugin_visuals.as_ref()
-                .map(|visuals| visuals.ipc_view(&self.actor, id))
+                .map(|visuals| {
+                    let mut view = visuals.ipc_view(&self.actor, id);
+                    if context.origin == Origin::Editor
+                        && let Some(rad_authority::EntityView::Button(button)) = self.actor.get(context.origin, id)
+                        && let usability = rad_protocol::usability(&self.actor, &button)
+                        && !usability.is_usable()
+                    {
+                        view["usability"] = json!(usability);
+                    }
+                    view
+                })
                 .unwrap_or(json!({"availability":"unavailable","revision":"0","text":null,"text_position":"bottom","text_size":13,"text_color":"#FFFFFF","text_band":true,"color":null,"image":false}))),
             External::PluginVisualRead { id, revision, offset } => self.plugin_visuals.as_ref()
                 .ok_or("executor_unavailable")?.read(id, revision, offset),

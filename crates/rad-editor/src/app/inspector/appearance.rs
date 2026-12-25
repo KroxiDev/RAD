@@ -340,8 +340,12 @@ impl App {
                     .and_then(|face| face.texture.as_ref())
                     .map(|texture| (texture.color(), 1.))
             });
-        let broken =
-            self.icon_library.preview(id).is_none() && self.pictures.broken(&self.draft.image);
+        let broken = self.icon_library.preview(id).is_none()
+            && if self.draft.image.is_empty() {
+                face.is_some_and(|face| face.broken_image)
+            } else {
+                self.pictures.broken(&self.draft.image)
+            };
         let cover = match (picture, self.draft_native_icon()) {
             (Some((texture, shown)), _) => Cover::Picture(texture, shown),
             (None, Some(icon)) => Cover::Native(icon),
@@ -356,7 +360,7 @@ impl App {
         };
         let fill = face.and_then(Face::fill).unwrap_or(look.key);
         paint_key(ui, fill, preview, text, false, cover);
-        if let Some(face) = face {
+        if let Some(face) = face.filter(|face| !face.broken_image) {
             let below_warning = preview.top() + preview.height() / 3.;
             let area = if broken {
                 preview.with_min_y(below_warning)
