@@ -19,6 +19,8 @@ impl Controller {
 }
 
 #[cfg(feature = "gui")]
+mod action_details;
+#[cfg(feature = "gui")]
 pub mod app;
 pub mod app_icon;
 pub mod catalog;

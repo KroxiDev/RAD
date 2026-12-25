@@ -305,7 +305,7 @@ impl PluginTexts {
             })
             .unwrap_or_default()
     }
-    fn action_definition(&self, key: &str) -> Option<&Definition> {
+    pub(crate) fn action_definition(&self, key: &str) -> Option<&Definition> {
         let (plugin, action) = key.split_once(':')?;
         self.0
             .as_ref()

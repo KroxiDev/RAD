@@ -37,9 +37,28 @@ universal del runtime. La validación semántica y de permisos sigue en Authorit
   `view_revision`. No se infieren 32 teclas ni dimensiones en el cliente.
 - `inspector {id: string}`: entidad, apariencia cuando corresponde, todas las
   acciones y configuración del plugin cuando existe, con una `view_revision`.
+  Cada acción de plugin lleva en `parameters` sus parámetros guardados,
+  `{schema_version, values}`. Valen `null` si no se pueden leer o si no caben en el
+  presupuesto de la respuesta: nunca impiden abrir la tecla.
 - `overview {}`: `storage`, `deck`, `plugins` que requieren atención,
   `last_restart`, `previous_exit` (opcional), carpeta activa, ajustes y permisos
   globales e historial.
+
+`inspector` es exclusivo del editor. `get`, disponible en automatización, sigue
+devolviendo `parameters: null` en las acciones de plugins; `plugin_configuration`
+conserva sus permisos. El cambio usa un campo y una forma que v1 ya tenía: un editor
+anterior decodifica la vista nueva, y uno nuevo muestra las acciones sin detalle si
+el runtime devuelve `null`.
+
+El editor obtiene los nombres de las opciones dinámicas con `options` por tipo y
+contexto, sin operaciones nuevas. [`ActionDetails`](../crates/rad-editor/src/action_details.rs)
+agrupa las acciones con la misma pregunta, envía una cada vez y guarda hasta 64
+listas por sesión. Usa una conexión propia que se cierra tras cada respuesta, para no
+retener una plaza ni la conexión de los formularios, y no pregunta con un formulario
+abierto. Si una pregunta falla, descarta las demás de ese plugin. `options` puede
+arrancar un plugin detenido, así que el editor solo pregunta a los que
+`plugin_status` da por listos (`host: "ready"`). La carpeta visible ya mantiene
+activos los plugins de sus teclas.
 
 Cada proyección se construye sin ceder el actor ni hacer I/O entre componentes.
 El cliente no debe mezclar silenciosamente board e inspector de revisiones

@@ -25,6 +25,7 @@ pub(super) struct PluginUi {
     adding: bool,
     pub catalog_loaded: bool,
     pub visual_due: bool,
+    pub details: crate::action_details::ActionDetails,
     pub form: Option<(FormTarget, LoadedForm)>,
     initial_fields: Option<Vec<Option<String>>>,
     pub visuals: BTreeMap<String, Face>,
@@ -102,6 +103,67 @@ impl PluginUi {
             }
             self.form = Some((target, loaded));
         }
+    }
+    pub(super) fn learn_form_names(&mut self) {
+        if let Some((_, loaded)) = &self.form
+            && let Some(form) = &loaded.form
+        {
+            self.details.learn(&loaded.type_key, form);
+        }
+    }
+    pub(super) fn action_detail(
+        &self,
+        type_key: &str,
+        parameters: &Value,
+        language: crate::preferences::Language,
+    ) -> String {
+        self.details
+            .describe(type_key, &self.texts(type_key), parameters, language)
+    }
+    pub(super) fn pump_details(
+        &mut self,
+        worker: &mut crate::worker::Worker<crate::native::OptionsJob, crate::native::OptionsEvent>,
+        actions: Option<&[Value]>,
+        connected: bool,
+    ) {
+        if let Some(event) = worker.poll().ready() {
+            self.details.accept(event.result);
+        }
+        if !connected {
+            return;
+        }
+        if self.details.due()
+            && let Some(actions) = actions
+        {
+            let questions = actions
+                .iter()
+                .filter_map(|action| {
+                    let type_key = action["fields"]["type"].as_str()?;
+                    self.running(crate::plugins::plugin_id(type_key)?).then(|| {
+                        crate::action_details::questions(
+                            type_key,
+                            &self.texts(type_key),
+                            &action["fields"]["parameters"],
+                        )
+                    })
+                })
+                .flatten()
+                .collect::<Vec<_>>();
+            self.details.show(questions);
+        }
+        if self.form.is_some() || self.form_loading || self.form_pending || worker.busy() {
+            return;
+        }
+        if let Some(request) = self.details.next() {
+            let _ = worker.submit(crate::native::OptionsJob { ticket: 0, request });
+        }
+    }
+    fn running(&self, plugin: &str) -> bool {
+        self.status["items"].as_array().is_some_and(|items| {
+            items
+                .iter()
+                .any(|item| item["id"] == plugin && item["host"] == "ready")
+        })
     }
     pub fn texts(&self, type_key: &str) -> crate::plugins::PluginTexts {
         let plugin = crate::plugins::plugin_id(type_key).unwrap_or(type_key);

@@ -135,7 +135,8 @@ impl App {
         }
     }
 
-    fn step(&self, look: &Look, kind: &str, index: usize) -> Step {
+    fn step(&self, look: &Look, action: &Value, index: usize) -> Step {
+        let kind = action["fields"]["type"].as_str().unwrap_or("");
         let label = self.action_label(kind);
         let detail = match kind {
             "launcher" => self.application_label(&self.draft.entries[index]),
@@ -147,7 +148,9 @@ impl App {
                 };
                 tr(self.es, direction).to_owned()
             }
-            _ => String::new(),
+            _ => self
+                .plugins
+                .action_detail(kind, &action["fields"]["parameters"], self.es),
         };
         let (icon, color) = match kind {
             "launcher" => (Icon::Phosphor("arrow-square-out"), look.sub),
@@ -240,7 +243,7 @@ impl App {
         let index = self.draft.order[display_index];
         let many = self.draft.order.len() > 1;
         let removable = !matches!(kind, "enter_folder" | "return");
-        let step = self.step(look, kind, index);
+        let step = self.step(look, action, index);
         let (rect, frame) = ui.allocate_exact_size(
             egui::vec2(ui.available_width(), height),
             egui::Sense::hover(),
