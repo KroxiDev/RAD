@@ -32,9 +32,9 @@ pub(crate) fn project(
         .status(Origin::Editor)
         .active
         .and_then(|b| actor.folder(Origin::Editor, b.short()));
-    let keys = std::array::from_fn(|position| {
-        let Some(Some(Visible::Visible(binding))) =
-            folder.as_ref().and_then(|f| f.slots.get(position))
+    let feedback = actor.key_feedback();
+    let keys = std::array::from_fn(|key| {
+        let Some(Some(Visible::Visible(binding))) = folder.as_ref().and_then(|f| f.slots.get(key))
         else {
             return KeyVisual::default();
         };
@@ -163,6 +163,8 @@ pub(crate) fn project(
             .text_style(size, text_color, band)
             .stale(stale)
             .background_color(color)
+            .pressed(feedback[key].pressed)
+            .failed(feedback[key].failed)
     });
     Desired::new(keys, brightness, asleep).expect("validated brightness")
 }

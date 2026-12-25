@@ -696,6 +696,7 @@ impl Server {
         self.effects(effects)?;
         self.publish_notices()?;
         if !self.shutting_down {
+            self.display_dirty |= self.actor.take_feedback_change();
             self.paint();
             self.maintain_transfers()?;
         }

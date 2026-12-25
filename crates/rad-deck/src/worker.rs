@@ -149,6 +149,22 @@ struct Upload {
     visual: KeyVisual,
     packets: Vec<[u8; 1024]>,
     next: usize,
+    rotates: bool,
+}
+fn next_upload(
+    sent: &[Option<KeyVisual>; 32],
+    desired: &[KeyVisual; 32],
+    next_key: usize,
+) -> Option<(usize, bool)> {
+    (0..sent.len())
+        .find(|i| sent[*i].as_ref().is_some_and(|s| s.pressed) != desired[*i].pressed)
+        .map(|key| (key, false))
+        .or_else(|| {
+            (next_key..sent.len())
+                .chain(0..next_key)
+                .find(|i| sent[*i].as_ref() != Some(&desired[*i]))
+                .map(|key| (key, true))
+        })
 }
 fn wait(control: &UnixDatagram, link: Option<&dyn Link>, timeout: i32) -> Result<(), DeckError> {
     let mut fds = [
@@ -247,10 +263,7 @@ fn run(shared: Arc<Shared>, control: UnixDatagram, mut connect: Connector) {
                 brightness = Some(wanted);
             }
             if upload.is_none() {
-                if let Some(key) = (next_key..sent.len())
-                    .chain(0..next_key)
-                    .find(|i| sent[*i].as_ref() != Some(&desired.keys[*i]))
-                {
+                if let Some((key, rotates)) = next_upload(&sent, &desired.keys, next_key) {
                     let visual = desired.keys[key].clone();
                     let jpeg = render::jpeg(&visual)?;
                     upload = Some(Upload {
@@ -258,6 +271,7 @@ fn run(shared: Arc<Shared>, control: UnixDatagram, mut connect: Connector) {
                         visual,
                         packets: protocol::packets(key as u8, &jpeg)?,
                         next: 0,
+                        rotates,
                     });
                 } else {
                     return Ok(false);
@@ -272,7 +286,9 @@ fn run(shared: Arc<Shared>, control: UnixDatagram, mut connect: Connector) {
             if current.next == current.packets.len() {
                 let complete = upload.take().unwrap();
                 sent[complete.key] = Some(complete.visual);
-                next_key = (complete.key + 1) % sent.len();
+                if complete.rotates {
+                    next_key = (complete.key + 1) % sent.len();
+                }
             }
             Ok(true)
         })();

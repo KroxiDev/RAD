@@ -75,6 +75,7 @@ pub enum InputError {
 pub struct Input {
     folder: Option<Binding>,
     buttons: [Option<Binding>; KEY_COUNT],
+    presses: [Option<Binding>; KEY_COUNT],
     held: [bool; KEY_COUNT],
     pending: [Option<(Binding, u64, Gesture)>; KEY_COUNT],
     gestures: [Gesture; KEY_COUNT],
@@ -123,6 +124,7 @@ impl Input {
                 for (key, button) in buttons.iter().enumerate() {
                     if self.folder != Some(folder) || *button != self.buttons[key] {
                         self.pending[key] = None;
+                        self.presses[key] = None;
                         self.end_hold(key, &mut output);
                     }
                 }
@@ -146,12 +148,14 @@ impl Input {
                     if !down {
                         self.end_hold(key, &mut output);
                         self.pending[key] = None;
+                        self.presses[key] = None;
                     }
                     if down
                         && !self.held[key]
                         && !suppress
                         && let Some(button) = self.buttons[key]
                     {
+                        self.presses[key] = Some(button);
                         let gesture = self.gestures[key];
                         if gesture == Gesture::Hold {
                             self.active_holds[key] = Some(button);
@@ -224,6 +228,7 @@ impl Input {
 impl Input {
     fn cancel_gestures(&mut self, output: &mut Vec<Output>) {
         self.pending = [None; KEY_COUNT];
+        self.presses = [None; KEY_COUNT];
         for key in 0..KEY_COUNT {
             self.end_hold(key, output);
         }
@@ -236,6 +241,12 @@ impl Input {
                 gesture: ControlGesture::HoldEnd,
             });
         }
+    }
+    pub fn presses(&self) -> &[Option<Binding>; KEY_COUNT] {
+        &self.presses
+    }
+    pub fn buttons(&self) -> &[Option<Binding>; KEY_COUNT] {
+        &self.buttons
     }
     /// Earliest pending deadline; allows a runtime to sleep instead of polling.
     pub fn next_deadline_ms(&self) -> Option<u64> {

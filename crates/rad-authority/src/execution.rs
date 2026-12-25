@@ -1,7 +1,7 @@
 use super::{
     Authority, BTreeMap, Completion, DispatchId, DispatchIntent, Effect, ExecutionError,
-    ExecutionId, NativeBrightness, Origin, Phase, Rejection, RequestId, StorageState, Target,
-    VecDeque,
+    ExecutionId, NativeBrightness, Origin, Phase, PhysicalRun, Rejection, RequestId, StorageState,
+    Target, VecDeque,
 };
 
 impl Authority {
@@ -45,7 +45,16 @@ impl Authority {
         let plugins = plugins?;
         self.observed_executions.insert(a.id);
         if let Some(control) = control {
-            self.physical.insert(a.id, control);
+            if let Target::Button(button) = target {
+                self.physical.insert(
+                    a.id,
+                    PhysicalRun {
+                        control,
+                        button,
+                        failed: false,
+                    },
+                );
+            }
             if control.gesture == rad_core::input::ControlGesture::HoldStart {
                 self.engine
                     .pin_result(a.id)
@@ -90,20 +99,41 @@ impl Authority {
         id: DispatchId,
         result: Completion,
     ) -> Result<Vec<Effect>, ExecutionError> {
+        let intents = self.finish_job(id, result)?;
+        if result != Completion::Succeeded {
+            self.note_execution_failure(id.execution());
+        }
+        Ok(self.dispatch_effects(intents))
+    }
+    pub fn job_canceled(&mut self, id: DispatchId) -> Result<Vec<Effect>, ExecutionError> {
+        let intents = self.finish_job(
+            id,
+            Completion::Failed(rad_core::execution::Failure::ActionFailed),
+        )?;
+        Ok(self.dispatch_effects(intents))
+    }
+    fn finish_job(
+        &mut self,
+        id: DispatchId,
+        result: Completion,
+    ) -> Result<Vec<DispatchIntent>, ExecutionError> {
         if !self.jobs.contains_key(&id) {
             return Err(ExecutionError::UnknownDispatch);
         }
         let intents = self.engine.complete(id, result)?;
         self.jobs.remove(&id);
         self.plugin_jobs.remove(&id);
-        Ok(self.dispatch_effects(intents))
+        Ok(intents)
     }
     pub(super) fn dispatch_effects(&mut self, intents: Vec<DispatchIntent>) -> Vec<Effect> {
         self.execution_revision = self.execution_revision.wrapping_add(1);
         let mut e = vec![];
         let mut intents: VecDeque<_> = intents.into();
         while let Some(mut intent) = intents.pop_front() {
-            intent.control = self.physical.get(&intent.id.execution()).copied();
+            intent.control = self
+                .physical
+                .get(&intent.id.execution())
+                .map(|run| run.control);
             if let rad_core::execution::Operation::Navigate(folder) = intent.operation {
                 let exists = self
                     .published
@@ -117,6 +147,7 @@ impl Authority {
                     e.push(Effect::SelectionChanged { folder });
                     Completion::Succeeded
                 } else {
+                    self.note_execution_failure(intent.id.execution());
                     Completion::Failed(rad_core::execution::Failure::ActionFailed)
                 };
                 intents.extend(

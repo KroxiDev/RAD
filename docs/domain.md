@@ -162,7 +162,17 @@ ocupa esa posición, y soltar después no produce otro fin. Los pasos que aún n
 habían enviado su inicio se cancelan. El reposo y la desconexión también terminan
 el mantener; despertar o reconectar no repiten los inicios.
 
-Fuentes: `Input` en [input.rs](../crates/rad-core/src/input.rs), `Snapshot` y
+La respuesta visual de la tecla física es estado transitorio de Authority: no se
+guarda, no cambia la revisión de las vistas y no aparece en la API. El efecto de
+presión pertenece al botón en su posición y termina si otro la ocupa. El aviso
+de fallo pertenece a la identidad del botón. Solo las ejecuciones de origen
+físico lo producen, una vez por ejecución. Hay como máximo 32 avisos y el que vence
+antes cede su lugar. `Busy` no es un fallo. Al soltar un mantener, los inicios que aún
+no se enviaron terminan con `job_canceled`, que conserva el resultado de la
+ejecución sin generar un aviso. Con el almacenamiento sin confirmar, la pulsación
+no se admite y también avisa. El reposo y la desconexión descartan ambos efectos.
+
+Fuentes: [feedback.rs](../crates/rad-authority/src/feedback.rs), `Input` en [input.rs](../crates/rad-core/src/input.rs), `Snapshot` y
 `Engine::admit` en [execution.rs](../crates/rad-core/src/execution.rs), y
 [Authority](../crates/rad-authority/src/lib.rs).
 Pruebas de referencia:
